@@ -45,7 +45,7 @@ Try “Which model do visitors get and can they change it?”, “What changed i
 
 ### Review a proposed change
 
-In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Use the editor for skills, tools, integrations, enablement and publishing.
+In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Use the editor for shared resource definitions, integrations, enablement and publishing.
 
 - For a description or instruction edit, check **Share instructions and description with Haiku once** before sending. This includes the selected agent’s saved draft text (or published text if no draft exists) in that request. The checkbox resets after sending. Avoid including secrets. For long rewrites that exceed the response budget, use **Open editor**.
 - Try “Allow web search only on docs.example.com, up to three searches per turn” or “Allow two PDF attachments, 4 MiB each and 8 MiB total.” Check the complete new list when changing domains, origins, file types or model families. Choosing unrestricted search clears the domain filter.
@@ -56,7 +56,7 @@ In **My agents**, try “Change the widget title to Customer support” or “Se
 2. **Decline** leaves settings alone. **Approve and save draft** writes only the reviewed edit. Typing yes cannot authorize it. A new private question replaces the review. Reviews expire after ten minutes. Ask again if the saved revision changed.
 3. Reload any open editor after saving. Preview and review the full draft before publishing separately. Visitors keep the existing published version until you publish.
 
-Haiku receives your question, up to four recent exchanges for the selected agent and selected settings including model choices, limits, origins, colors, skill and tool names, and knowledge assignment summaries where available. The comparison stays in the signed-in interface. Haiku receives saved instructions and description only when you check the sharing option. Help cannot inspect document contents, visitor chats or credentials. Avoid secrets in your questions. Private answers stay separate from visitor transcripts. **New** starts fresh. Sign-out, an account switch or 30 minutes of Help inactivity ends access.
+Haiku receives your question, up to four recent exchanges for the selected agent and selected settings including model choices, limits, origins, colors, available and assigned skill, connection and tool names, and knowledge assignment summaries where available. The comparison stays in the signed-in interface. Haiku receives saved instructions and description only when you check the sharing option. Help cannot inspect document contents, visitor chats or credentials. Avoid secrets in your questions. Private answers stay separate from visitor transcripts. **New** starts fresh. Sign-out, an account switch or 30 minutes of Help inactivity ends access.
 
 ### Create a draft in one review
 
@@ -65,6 +65,17 @@ Sign in and choose **My agents → + New agent** in Blabbo Help. Try “Create a
 Check the name, locked model family, primary color (blue defaults to `#2563EB`) and optional preview library. Visitors cannot change the model. Other settings use editor defaults. **Approve and create draft** saves everything together. **Decline** creates nothing. If the name is in use or the library has changed, request another review. Avoid resubmitting after a lost connection until you check Agents.
 
 **Open editor** takes you to the new disabled draft. Add instructions and preview it there. Preview can use indexed sources and future updates in the assigned library. No sources are approved for visitors, even if another agent uses them. Approve sources, publish and enable separately.
+
+### Assign skills and tools through Blabbo Help
+
+In **My agents**, choose the agent you want to change. Ask “Which skills and tools are available?” Then use an exact name from your workspace. For example, try one request at a time.
+
+- “Assign the Tone skill.” Help appends the skill to the draft’s instructions. Removing a skill keeps the other skills in order.
+- “Assign the lookup HTTP tool.” New tool assignments are enabled and require confirmation before use.
+- “Assign the find MCP tool from Orders.” Discover tools in Connections first. Help attaches the connection if needed and selects only the requested tool. Use the editor for disabled connections or alias conflicts.
+- “Remove the find MCP tool from Orders.” Removing the last selected tool detaches that connection. “Remove the Orders MCP connection” detaches all its tools from this draft.
+
+Check the agent, resource, connection and access change on the review card. Declining makes no change. Approval updates the private draft only. Preview can use assigned tools and may contact external services after confirmation. Saving the assignment itself runs no tools. Removing an assignment preserves its shared definition. Published agents keep their current access until you publish again. If the catalog or agent changed, request a new review. Review changed MCP schemas in the editor.
 
 ### Add knowledge through Blabbo Help
 

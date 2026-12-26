@@ -443,12 +443,13 @@
     card.setAttribute('aria-label', 'Review draft changes');
     var page = review.action === 'add_page';
     var creating = review.action === 'create';
-    var heading = creating ? 'Create draft' : page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
+    var heading = review.action === 'binding' ? 'Review assignment' : creating ? 'Create draft' : page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
       review.action === 'approve' ? 'Review visitor access' : 'Review draft';
     card.append(el('strong', null, heading + ' · ' + review.agentName));
     appendSettings(card, review.changes, creating ? [null, 'Set'] : ['From', 'To']);
     var until = new Date(review.expires);
-    var scope = creating ? 'One approval creates this private draft with standard defaults elsewhere. Preview includes future library updates. No visitor access or publication.' :
+    var scope = review.action === 'binding' ? 'Draft only. Preview can use assigned skills and tools. No tool runs now. Shared definitions and published access stay unchanged.' :
+      creating ? 'One approval creates this private draft with standard defaults elsewhere. Preview includes future library updates. No visitor access or publication.' :
       page ? 'Approve only if you have permission to index this page in Bedrock. Indexing may incur charges.' :
       review.action === 'approve' ? 'Eligibility is shared across the workspace. Only this draft gets approval. Publish separately.' :
       'Only the private draft will change. Visitors keep the published version.';
