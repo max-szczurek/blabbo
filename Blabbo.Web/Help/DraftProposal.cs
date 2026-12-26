@@ -10,7 +10,7 @@ namespace Blabbo.Web.Help;
 
 // The model can describe an edit. It cannot address an account, select an agent,
 // decide a proposal, publish, or dispatch a management tool.
-internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null, SharedProposal? Shared = null)
+internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null, SharedProposal? Shared = null, HostedProposal? Hosted = null)
 {
     internal sealed record Created(Guid AgentId, bool Saved = true);
     internal sealed record Change(string Field, string Before, string After);
@@ -171,10 +171,17 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
             return await probe.RunAsync(this, db, services.GetRequiredService<Blabbo.Core.Mcp.IConnectionService>(), user, clock, ct);
         }
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-        if (Creation == null && Shared == null && db.Database.IsSqlServer())
+        if (Creation == null && Shared == null && Hosted == null && db.Database.IsSqlServer())
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT Id FROM dbo.Agent WITH (UPDLOCK) WHERE Id={id} AND AccountId={Owner}", ct);
         if (!await db.Accounts.AnyAsync(a => a.Id == Owner && a.OwnerUserId == user && a.Status == "Active", ct))
             return Results.StatusCode(403);
+        if (Hosted != null)
+        {
+            var result = await Hosted.ApplyAsync(this, db, services.GetRequiredService<HostedIntegrationService>(), help, user, clock, ct);
+            if (result == null) return Results.StatusCode(412);
+            await tx.CommitAsync(ct);
+            return result;
+        }
         if (Shared != null)
         {
             if (Card.Expires <= clock.GetUtcNow()) return Results.StatusCode(412);

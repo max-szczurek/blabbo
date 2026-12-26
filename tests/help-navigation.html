@@ -148,6 +148,29 @@ async function run() {
   discover.click();
   await until(() => doc().body.innerText.includes('lookup — <img src=x>') && decisions.length === 7, 'discovery results');
   check(!doc().querySelector('.draft-info img') && decisions[6] === true, 'untrusted markup or duplicate decision');
+  await ask(root, 'Create a hosted integration named Portal');
+  check(picker.selectedOptions[0].text === 'Hosted integrations' && decisions.length === 7 &&
+    card().querySelector('.approve').textContent === 'Approve creation', 'hosted review');
+  card().querySelector('.approve').click();
+  await until(() => doc().querySelector('a[href="/HostedIntegrations/Edit/portal"]') && decisions.length === 8, 'integration link');
+  await ask(root, 'Issue a hosted key for Portal');
+  check(!doc().querySelector('dialog') && decisions.length === 8, 'premature issuance');
+  const issue = card().querySelector('.approve');
+  issue.click();
+  issue.click();
+  await until(() => doc().querySelector('dialog[open]'), 'missing one-time key');
+  const dialog = doc().querySelector('dialog');
+  const secret = dialog.querySelector('input');
+  check(secret.type === 'password' && secret.value === 'ad_host_fixture' && decisions.length === 9, 'key visibility');
+  dialog.querySelector('button').click();
+  check(secret.type === 'text', 'show once');
+  dialog.querySelector('.approve').click();
+  check(!secret.value && !doc().querySelector('dialog') && !doc().body.innerText.includes('ad_host_fixture') &&
+    !JSON.stringify(sessionStorage).includes('ad_host_fixture'), 'retained key');
+  await ask(root, 'Revoke the hosted key for Portal');
+  check(card().querySelector('.approve').textContent === 'Approve revocation' && decisions.length === 9, 'premature revoke');
+  card().querySelector('.approve').click();
+  await until(() => doc().body.innerText.includes('Key revoked.') && decisions.length === 10, 'revocation');
   check(!JSON.stringify(sessionStorage).includes('private answer'), 'private response stored');
   mode().click();
   await until(() => doc().body.innerText.includes('restored question') && !mode().disabled, 'manual mode');

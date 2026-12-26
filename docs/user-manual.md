@@ -45,7 +45,7 @@ Try “Which model do visitors get and can they change it?”, “What changed i
 
 ### Review a proposed change
 
-In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Choose **Shared resources** for workspace definitions. Use the editor for integrations, enablement and publishing.
+In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Choose **Shared resources** for workspace definitions. Choose **Hosted integrations** to create an integration or manage server keys. Use the editor to edit existing integrations, enable agents or publish.
 
 - For a description or instruction edit, check **Share instructions and description with Haiku once** before sending. This includes the selected agent’s saved draft text (or published text if no draft exists) in that request. The checkbox resets after sending. Avoid including secrets. For long rewrites that exceed the response budget, use **Open editor**.
 - Try “Allow web search only on docs.example.com, up to three searches per turn” or “Allow two PDF attachments, 4 MiB each and 8 MiB total.” Check the complete new list when changing domains, origins, file types or model families. Choosing unrestricted search clears the domain filter.
@@ -144,6 +144,17 @@ To manage agents from a trusted MCP client, choose **Streamable HTTP**, set the 
 While the key is visible, expand **Test MCP publishing** and choose **Run MCP test**. Keep the dialog open until cleanup finishes. This creates a disabled agent, finds it in the list, edits a private draft, publishes it and removes it. If cleanup fails, find the named test agent in Agents and delete it. See the [MCP guide](https://github.com/max-szczurek/blabbo/blob/main/docs/management-mcp.md) for client instructions and errors.
 
 Send the key only through an HTTPS Authorization header using the Bearer scheme. Never put it in a URL, chat, browser application, widget, screenshot or repository. Personal keys can create, edit, publish, duplicate, enable, disable and delete agents. GET /api/v1/auth/check returns 204 for a valid key and 401 for a rejected key. GET /api/v1/agents lists your agents. Append /{id} for selected settings and /{id}/changes for differences in those settings. See the [management reference](https://github.com/max-szczurek/blabbo/blob/main/docs/management.md) for examples and coverage.
+
+### Create a hosted integration and manage its keys in Blabbo Help
+
+Sign in and choose **My agents → Hosted integrations**. No personal API key is needed. Help sends Haiku your question, agent names and statuses, integration names, history modes, enabled states and active key labels. Keep credentials out of messages and names. Blabbo Help itself is excluded.
+
+1. Ask “Create a disabled hosted integration named Portal for the Support Buddy agent. My host application will store history.” Choose **Host** if your application supplies history or **Blabbo** for Blabbo-managed history. The agent and history choice are permanent. Check the agent, status and history, then choose **Approve creation**. The default is disabled. No server key, MCP tools or page context are added. Only the integration is created.
+2. Ask “Issue a hosted key named Backend for Portal.” Review the integration and label, then choose **Approve key issuance**. In the separate one-time dialog, use **Copy** to store the key in your backend secret store. **Show** reveals the masked value. **Done** dismisses it permanently. Help cannot retrieve it again. If you lose the value, revoke the key and issue a new one.
+3. Use **Open integration** to configure MCP, page context or enablement. Publish and enable the agent separately. Each server key grants access to the integration across workspaces. Keep it off the client and derive user and workspace IDs from your authenticated backend.
+4. Ask “Revoke the hosted key named Backend for Portal.” Verify the label and issuance date. **Approve revocation** permanently invalidates that key for subsequent requests. Rotate a key in use by switching your backend to a new one first.
+
+Each change requires its own button click. **Decline** cancels it. A new question replaces a pending review. If the review expires after ten minutes or settings or keys change, request a fresh review. For duplicate names, select the exact integration or key in the editor. If an issuance response is interrupted, check **Hosted integrations → Server keys** before retrying.
 
 ### Issue and rotate hosted keys through the API
 

@@ -20,6 +20,20 @@ window.fetch = async (url, options) => {
   }
   if (url.endsWith('/help/agents') && options.headers.Authorization === 'Help opaque')
     return Response.json({items:[{id:'one',name:'Only mine',published:true,enabled:true}]});
+  const hosted = 'ffffffff-ffff-ffff-ffff-fffffffffffe';
+  if (url.endsWith('/help/agents/'+hosted+'/ask')) {
+    const action = JSON.parse(options.body).text.split(' ')[0].toLowerCase();
+    const review = {id:action,action:'hosted_'+action,agentId:hosted,agentName:'Portal',
+      expires:new Date(Date.now()+600000),changes:[{field:'Integration',after:'Portal'}]};
+    return new Response('event: draft.review\\ndata: '+JSON.stringify(review)+'\\n\\n',
+      {headers:{'Content-Type':'text/event-stream'}});
+  }
+  if (url.endsWith('/help/agents/'+hosted+'/decision')) {
+    const decision = JSON.parse(options.body);
+    parent.decisions.push(decision.approve);
+    return Response.json({saved:decision.approve,resourceId:'portal',
+      secret:decision.approve && decision.proposalId === 'issue' ? 'ad_host_fixture' : null});
+  }
   const shared = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
   if (url.endsWith('/help/agents/'+shared+'/ask')) {
     const review = {id:'shared-review',action:'shared',agentId:shared,agentName:'Update skill - welcome.md',

@@ -128,3 +128,8 @@ body { font: 14px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans
 .settings-comparison { font-size: 13px; border: 1px solid var(--border); }
 .settings-comparison summary { cursor: pointer; font-weight: 600; }
 .settings-comparison details { margin-top: 12px; }
+
+.hosted-secret { width: min(88%, 360px); padding: 20px; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 14px; }
+.hosted-secret::backdrop { background: rgb(15 23 42 / 55%); }
+.hosted-secret input { box-sizing: border-box; width: 100%; padding: 10px; margin-bottom: 12px; color: inherit; background: var(--inset); border: 1px solid var(--border); border-radius: 7px; }
+.hosted-secret button { min-height: 36px; }
