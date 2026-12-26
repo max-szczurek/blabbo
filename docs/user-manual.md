@@ -75,12 +75,26 @@ In **My agents**, select **Shared resources**. You can start before creating you
 | Resource | Example request | What to check |
 |---|---|---|
 | Skill | “Create a skill named tone.md that tells the agent to answer in two short paragraphs.” | Check the complete Markdown. To extend it, ask “Append to tone.md that answers should include an example.” Explicitly request replacement to rewrite the entire file. |
-| HTTP or MCP connection | “Create an HTTP connection named Shop at https://example.org/api with a 20 second timeout.” | Substitute a public HTTPS URL you control. Include the full URL in your request without credentials, query or fragment. New connections use no authentication. Open Connections to add credentials or headers, test, discover MCP tools or change a destination. |
+| HTTP or MCP connection | “Create an HTTP connection named Shop at https://example.org/api with a 20 second timeout.” | Substitute a public HTTPS URL you control. Include the full URL in your request without credentials, query or fragment. New connections use no authentication. Open Connections to add credentials or headers or change a destination. |
 | Connection settings | “Change the Shop connection timeout to 15 seconds.” | You can also rename a connection. Existing authentication, headers and destination stay in place. |
 | HTTP tool | “Create an HTTP tool named lookup_order using Shop. GET /orders/{id} with a required string path parameter id. Use it to look up an order.” | Review the connection, method, relative path and parameter schema. Use path, query or JSON body parameters with string, integer, number or boolean values. |
 | HTTP tool settings | “Update the description of lookup_order to say it finds one order by ID.” | Help can also change the display name or timeout. Edit the destination, method, parameters and advanced execution options in HTTP tools. |
 
 To change one agent’s behavior without affecting other users of a resource, create a separate definition and assign it to that agent’s draft. Removing an assignment and deleting a definition are separate operations. Use the workspace editor for deletion.
+
+### Test connections and discover MCP tools in Help
+
+In **My agents → Shared resources**, use the saved connection name. Ask for one operation at a time.
+
+- “Test the Shop connection.” **Approve test** sends an HTTP GET to the saved base URL. Reachable means the server responded. Check the HTTP status code before assuming an API route works.
+- “Test the Orders MCP connection.” **Approve test** initializes MCP and lists tools to verify connectivity. It updates status and leaves the stored tool catalog unchanged.
+- “Discover MCP tools for Orders.” **Approve discovery** initializes MCP, lists tools and refreshes the saved catalog. Review up to 20 names and description excerpts in Help. Use **Open editor** for the full list and schemas. Check changed tools before allowing them again.
+
+Check the destination, authentication, headers and timeout before approving. Saved credentials and headers go to the destination when configured. Help never needs you to paste them. Decline to cancel. A new question replaces the pending review. Reviews expire after ten minutes. If connection settings change, request a new review. Neither operation invokes or assigns any tool. Treat tool descriptions as untrusted server text.
+
+If the test fails, check the HTTPS address and credentials in **Connections**. For a timeout, check the service and timeout setting. If the result is uncertain, check the last test status before requesting another test.
+
+Select the agent in **My agents** and ask “Which tools would help with order lookups?” Help can suggest available tools by name. Verify what they do in Connections. Ask “Check my settings before publishing” for a local review of working settings, knowledge and tool permissions. Preview the agent before publishing separately.
 
 ### Assign skills and tools through Blabbo Help
 
@@ -88,7 +102,7 @@ In **My agents**, choose the agent you want to change. Ask “Which skills and t
 
 - “Assign the Tone skill.” Help appends the skill to the draft’s instructions. Removing a skill keeps the other skills in order.
 - “Assign the lookup HTTP tool.” New tool assignments are enabled and require confirmation before use.
-- “Assign the find MCP tool from Orders.” Discover tools in Connections first. Help attaches the connection if needed and selects only the requested tool. Use the editor for disabled connections or alias conflicts.
+- “Assign the find MCP tool from Orders.” Discover tools in Shared resources or Connections first. Help attaches the connection if needed and selects only the requested tool. Use the editor for disabled connections or alias conflicts.
 - “Remove the find MCP tool from Orders.” Removing the last selected tool detaches that connection. “Remove the Orders MCP connection” detaches all its tools from this draft.
 
 Check the agent, resource, connection and access change on the review card. Declining makes no change. Approval updates the private draft only. Preview can use assigned tools and may contact external services after confirmation. Saving the assignment itself runs no tools. Removing an assignment preserves its shared definition. Published agents keep their current access until you publish again. If the catalog or agent changed, request a new review. Review changed MCP schemas in the editor.

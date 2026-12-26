@@ -25,11 +25,18 @@ window.fetch = async (url, options) => {
     const review = {id:'shared-review',action:'shared',agentId:shared,agentName:'Update skill - welcome.md',
       expires:new Date(Date.now()+600000),changes:[{field:'Affected agents',before:'Live support',after:'Updated immediately'},
       {field:'Markdown',before:'Hello',after:'<b>Welcome</b>'}]};
+    if (JSON.parse(options.body).text.startsWith('Discover')) Object.assign(review, {
+      id:'discover',action:'discover',agentName:'Discover MCP tools',changes:[{field:'Destination',after:'https://example.org/mcp'}]});
     return new Response('event: draft.review\\ndata: '+JSON.stringify(review)+'\\n\\n',
       {headers:{'Content-Type':'text/event-stream'}});
   }
   if (url.endsWith('/help/agents/'+shared+'/decision')) {
     const decision = JSON.parse(options.body);
+    if (decision.proposalId === 'discover') {
+      parent.decisions.push(decision.approve);
+      return Response.json({saved:decision.approve,page:'Connections',resourceId:'demo',ok:true,
+        message:'Connected.',tools:[{name:'lookup',description:'<img src=x>'}]});
+    }
     if (decision.proposalId !== 'shared-review' || Object.keys(decision).length !== 2) return Response.error();
     parent.decisions.push(decision.approve);
     return Response.json({saved:decision.approve,page:'Skills',resourceId:'welcome'});

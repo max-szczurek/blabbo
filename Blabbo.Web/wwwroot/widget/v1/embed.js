@@ -389,6 +389,7 @@
   var pendingDraft;
   var sharedId = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
   function asksForShared(text) {
+    if (/^(?:(?:can|could|would) you |please )?(?:test\b.*\bconnection\b|discover\b.*\b(?:mcp|tools)\b)/i.test(text)) return true;
     return /^(?:(?:can|could|would) you |please )?(?:create|define|update|edit|rename|change|append to) (?:a |an |the |my )?(?:new |shared )?(?:skill|(?:http |mcp )?connection|http tool)\b/i.test(text);
   }
   var newAgentId = '00000000-0000-0000-0000-000000000000';
@@ -447,13 +448,15 @@
     card.setAttribute('aria-label', 'Review draft changes');
     var page = review.action === 'add_page';
     var creating = review.action === 'create';
-    var shared = review.action === 'shared';
-    var heading = shared ? 'Workspace' : review.action === 'binding' ? 'Review assignment' : creating ? 'Create draft' : page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
+    var probe = review.action === 'test' || review.action === 'discover';
+    var shared = probe || review.action === 'shared';
+    if (probe) card.setAttribute('aria-label', 'Review external request');
+    var heading = probe ? 'External request' : shared ? 'Workspace' : review.action === 'binding' ? 'Review assignment' : creating ? 'Create draft' : page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
       review.action === 'approve' ? 'Review visitor access' : 'Review draft';
     card.append(el('strong', null, heading + ' · ' + review.agentName));
-    appendSettings(card, review.changes, creating ? [null, 'Set'] : ['From', 'To']);
+    appendSettings(card, review.changes, probe ? [null, 'Send / apply'] : creating ? [null, 'Set'] : ['From', 'To']);
     var until = new Date(review.expires);
-    var scope = shared ? 'Shared change. All listed agents, including published ones, use the new definition immediately. No tool runs or new assignments.' :
+    var scope = probe ? 'Only approve a server you trust. Blabbo will contact it once for this operation. No tool will run or be assigned.' : shared ? 'Shared change. All listed agents, including published ones, use the new definition immediately. No tool runs or new assignments.' :
       review.action === 'binding' ? 'Draft only. Preview can use assigned skills and tools. No tool runs now. Shared definitions and published access stay unchanged.' :
       creating ? 'One approval creates this private draft with standard defaults elsewhere. Preview includes future library updates. No visitor access or publication.' :
       page ? 'Approve only if you have permission to index this page in Bedrock. Indexing may incur charges.' :
@@ -462,7 +465,7 @@
     var info = el('div', 'draft-info', scope + ' Review expires at ' +
       until.toLocaleTimeString() + '. A new question replaces this review.');
     var actions = el('div', 'approval-actions');
-    var save = el('button', 'approve', shared ? 'Approve shared change' : creating ? 'Approve and create draft' : page ? 'Approve and index page' : 'Approve and save draft');
+    var save = el('button', 'approve', probe ? (review.action === 'test' ? 'Approve test' : 'Approve discovery') : shared ? 'Approve shared change' : creating ? 'Approve and create draft' : page ? 'Approve and index page' : 'Approve and save draft');
     var decline = el('button', null, 'Decline');
     actions.append(save, decline);
     card.append(info, actions);
@@ -483,7 +486,7 @@
       if (until <= new Date()) return finish('Review expired. Ask again for a fresh comparison.');
       save.disabled = decline.disabled = true;
       modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = true;
-      info.textContent = approve ? (shared ? 'Saving shared change…' : page ? 'Queuing page…' : 'Saving draft…') : 'Declining…';
+      info.textContent = approve ? (probe ? 'Contacting server…' : shared ? 'Saving shared change…' : page ? 'Queuing page…' : 'Saving draft…') : 'Declining…';
       try {
         var response = await api('/help/agents/' + encodeURIComponent(review.agentId) + '/decision', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -501,7 +504,17 @@
         if (approve) els.msgs.querySelector('.settings-comparison')?.remove();
         if (approve && shared) {
           if (!['Skills', 'Connections', 'HttpTools'].includes(result.page) || !result.resourceId) throw Error();
-          finish('Shared resource saved. ');
+          if (probe) {
+            finish((result.ok ? (review.action === 'test' ? 'Test passed. ' : 'Discovery finished. ') :
+              'Request failed. Check the URL, credentials and timeout in Connections. ') + result.message + ' ');
+            if (result.tools.length) {
+              info.appendChild(el('strong', null, ' Server-provided tools (up to 20)'));
+              result.tools.forEach(function (tool) {
+                info.appendChild(el('div', null, tool.name + ' — ' + tool.description));
+              });
+              info.appendChild(el('div', null, 'Review permissions before assigning tools. Prefer the narrowest tool that fits the task.'));
+            }
+          } else finish('Shared resource saved. ');
           var edit = el('a', null, 'Open editor');
           edit.href = '/' + result.page + '/Edit/' + encodeURIComponent(result.resourceId);
           edit.target = '_blank';
@@ -524,6 +537,7 @@
           return;
         }
         if (approve && page) return finish('Page queued for indexing. Check Knowledge for progress. Ask me to assign the library separately.');
+        if (probe) return finish('Declined. No external request sent.');
         finish(approve ? 'Draft saved. Nothing published. Reload any open editor before editing further.' : 'Declined. Nothing saved.');
       } catch (_) {
         finish('Could not confirm the result. Check the editor before retrying.');
@@ -562,7 +576,7 @@
       return;
     }
     var details = note(shared ?
-      'Create or edit a shared skill, connection or HTTP tool. Haiku receives your question and resource names. Use the editor for credentials. Review affected agents before saving.' :
+      'Manage shared skills, connections and HTTP tools. Test connections or discover MCP tools after approval. Haiku receives your question and resource names. Use the editor for credentials. Review affected agents before saving.' :
       creating ?
       'Describe a new draft. Include a name, model, launcher color and optionally a ready library name. Haiku receives your question and available library names. You review before anything is created.' :
       'Haiku receives your question and selected settings. Only your approval can save a draft. ');
