@@ -131,6 +131,12 @@ async function run() {
   create.click();
   await until(() => doc().body.innerText.includes('Draft created. Nothing published.'), 'create draft');
   check(picker.value === 'buddy' && decisions.length === 4 && doc().querySelector('a[href="/Agents/Edit/buddy"]'), 'incorrect created target or duplicate save');
+  await ask(root, 'Update skill welcome.md');
+  check(picker.selectedOptions[0].text === 'Shared resources' && doc().querySelector('.help-settings').hidden, 'wrong shared context');
+  check(card() && doc().body.innerText.includes('Live support') && doc().body.innerText.includes('<b>Welcome</b>') &&
+    card().querySelector('.approve').textContent === 'Approve shared change' && decisions.length === 4, 'unsafe shared review');
+  card().querySelector('.approve').click();
+  await until(() => doc().querySelector('a[href="/Skills/Edit/welcome"]') && decisions.length === 5, 'shared editor link');
   check(!JSON.stringify(sessionStorage).includes('private answer'), 'private response stored');
   mode().click();
   await until(() => doc().body.innerText.includes('restored question') && !mode().disabled, 'manual mode');

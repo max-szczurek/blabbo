@@ -387,6 +387,10 @@
   // composer and history from the documentation agent's visitor transcript.
   var accountHelp = false, privateMode = false, privateHistory, modeBar, picker, modeButton, settingsBar, shareText, compareSettings, carriedQuestion;
   var pendingDraft;
+  var sharedId = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+  function asksForShared(text) {
+    return /^(?:(?:can|could|would) you |please )?(?:create|define|update|edit|rename|change|append to) (?:a |an |the |my )?(?:new |shared )?(?:skill|(?:http |mcp )?connection|http tool)\b/i.test(text);
+  }
   var newAgentId = '00000000-0000-0000-0000-000000000000';
   function asksForAgent(text) {
     return /^(?:(?:can|could|would) you |please )?(?:create|build|make) .{0,65}\bagent\b/i.test(text);
@@ -443,12 +447,14 @@
     card.setAttribute('aria-label', 'Review draft changes');
     var page = review.action === 'add_page';
     var creating = review.action === 'create';
-    var heading = review.action === 'binding' ? 'Review assignment' : creating ? 'Create draft' : page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
+    var shared = review.action === 'shared';
+    var heading = shared ? 'Workspace' : review.action === 'binding' ? 'Review assignment' : creating ? 'Create draft' : page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
       review.action === 'approve' ? 'Review visitor access' : 'Review draft';
     card.append(el('strong', null, heading + ' · ' + review.agentName));
     appendSettings(card, review.changes, creating ? [null, 'Set'] : ['From', 'To']);
     var until = new Date(review.expires);
-    var scope = review.action === 'binding' ? 'Draft only. Preview can use assigned skills and tools. No tool runs now. Shared definitions and published access stay unchanged.' :
+    var scope = shared ? 'Shared change. All listed agents, including published ones, use the new definition immediately. No tool runs or new assignments.' :
+      review.action === 'binding' ? 'Draft only. Preview can use assigned skills and tools. No tool runs now. Shared definitions and published access stay unchanged.' :
       creating ? 'One approval creates this private draft with standard defaults elsewhere. Preview includes future library updates. No visitor access or publication.' :
       page ? 'Approve only if you have permission to index this page in Bedrock. Indexing may incur charges.' :
       review.action === 'approve' ? 'Eligibility is shared across the workspace. Only this draft gets approval. Publish separately.' :
@@ -456,13 +462,17 @@
     var info = el('div', 'draft-info', scope + ' Review expires at ' +
       until.toLocaleTimeString() + '. A new question replaces this review.');
     var actions = el('div', 'approval-actions');
-    var save = el('button', 'approve', creating ? 'Approve and create draft' : page ? 'Approve and index page' : 'Approve and save draft');
+    var save = el('button', 'approve', shared ? 'Approve shared change' : creating ? 'Approve and create draft' : page ? 'Approve and index page' : 'Approve and save draft');
     var decline = el('button', null, 'Decline');
     actions.append(save, decline);
     card.append(info, actions);
     els.msgs.appendChild(card);
-    scroll();
+    if (shared) {
+      following = false;
+      card.scrollIntoView({ block: 'start' });
+    } else scroll();
     function finish(message) {
+      following = true;
       pendingDraft = null;
       actions.remove();
       info.textContent = message;
@@ -473,14 +483,14 @@
       if (until <= new Date()) return finish('Review expired. Ask again for a fresh comparison.');
       save.disabled = decline.disabled = true;
       modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = true;
-      info.textContent = approve ? (page ? 'Queuing page…' : 'Saving draft…') : 'Declining…';
+      info.textContent = approve ? (shared ? 'Saving shared change…' : page ? 'Queuing page…' : 'Saving draft…') : 'Declining…';
       try {
         var response = await api('/help/agents/' + encodeURIComponent(review.agentId) + '/decision', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ proposalId: review.id, approve: approve })
         });
         if (response.status === 412) return finish('The settings changed or the review expired. Nothing saved. Ask again.');
-        if (response.status === 409) return finish('Review no longer active. Check the draft before trying again.');
+        if (response.status === 409) return finish('Review no longer active. Check the editor before trying again.');
         if (response.status === 422) {
           var error = await response.json().catch(function () { return {}; });
           return finish((error.message || 'The editor rejected these values.') + ' Nothing saved.');
@@ -489,6 +499,17 @@
         var result = await response.json();
         if (result.saved !== approve) throw Error();
         if (approve) els.msgs.querySelector('.settings-comparison')?.remove();
+        if (approve && shared) {
+          if (!['Skills', 'Connections', 'HttpTools'].includes(result.page) || !result.resourceId) throw Error();
+          finish('Shared resource saved. ');
+          var edit = el('a', null, 'Open editor');
+          edit.href = '/' + result.page + '/Edit/' + encodeURIComponent(result.resourceId);
+          edit.target = '_blank';
+          edit.rel = 'noopener noreferrer';
+          info.appendChild(edit);
+          scroll();
+          return;
+        }
         if (approve && creating) {
           if (!result.agentId) throw Error();
           finish('Draft created. Nothing published. ');
@@ -505,7 +526,7 @@
         if (approve && page) return finish('Page queued for indexing. Check Knowledge for progress. Ask me to assign the library separately.');
         finish(approve ? 'Draft saved. Nothing published. Reload any open editor before editing further.' : 'Declined. Nothing saved.');
       } catch (_) {
-        finish('Could not confirm the result. Check the draft in the editor.');
+        finish('Could not confirm the result. Check the editor before retrying.');
       } finally {
         modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = false;
       }
@@ -527,7 +548,8 @@
     els.input.value = '';
     shareText.checked = false;
     var creating = picker.value === newAgentId;
-    settingsBar.hidden = !picker.value || creating;
+    var shared = picker.value === sharedId;
+    settingsBar.hidden = !picker.value || creating || shared;
     if (picker.value && carriedQuestion) {
       els.input.value = carriedQuestion;
       carriedQuestion = null;
@@ -539,17 +561,19 @@
       note(picker.options.length > 1 ? 'Choose an agent to ask about its saved settings.' : 'Create an agent first to inspect its settings.');
       return;
     }
-    var details = note(creating ?
+    var details = note(shared ?
+      'Create or edit a shared skill, connection or HTTP tool. Haiku receives your question and resource names. Use the editor for credentials. Review affected agents before saving.' :
+      creating ?
       'Describe a new draft. Include a name, model, launcher color and optionally a ready library name. Haiku receives your question and available library names. You review before anything is created.' :
       'Haiku receives your question and selected settings. Only your approval can save a draft. ');
     if (creating) details.classList.add('help-create-tip');
-    else editorLink(details);
+    else if (!shared) editorLink(details);
     if (privateHistory?.agentId === picker.value) privateHistory.turns.forEach(function (turn) {
       addMsg('user', turn.question);
       addMsg('assistant', turn.answer);
     });
     if (pendingDraft) draftReview(pendingDraft);
-    els.input.placeholder = creating ? 'Create an agent called…' : 'Ask about settings or propose an edit…';
+    els.input.placeholder = shared ? 'Create a skill called…' : creating ? 'Create an agent called…' : 'Ask about settings or propose an edit…';
     scroll();
   }
 
@@ -587,9 +611,11 @@
         picker.add(new Option(item.name + (item.published ? item.enabled ? ' · Enabled' : ' · Disabled' : ' · Draft'), item.id));
       });
       picker.add(new Option('+ New agent', newAgentId), 1);
+      picker.add(new Option('Shared resources', sharedId), 2);
       pendingDraft = data.proposal;
       privateHistory = data.history;
-      if (carriedQuestion && asksForAgent(carriedQuestion)) picker.value = newAgentId;
+      if (carriedQuestion && asksForShared(carriedQuestion)) picker.value = sharedId;
+      else if (carriedQuestion && asksForAgent(carriedQuestion)) picker.value = newAgentId;
       else if (privateHistory) picker.value = privateHistory.agentId;
       else if (!data.items.length) picker.value = newAgentId;
       else if (data.items.length === 1) picker.value = data.items[0].id;
@@ -882,7 +908,10 @@
     var text = els.input.value.trim();
     if (!text || state.busy || uploading || draftFiles.some(function (file) { return file.status !== 'ready'; })) return;
     if (privateMode) {
-      if (picker.value !== newAgentId && asksForAgent(text)) {
+      if (picker.value !== sharedId && asksForShared(text)) {
+        picker.value = sharedId;
+        showAgent();
+      } else if (picker.value !== newAgentId && asksForAgent(text)) {
         picker.value = newAgentId;
         showAgent();
       }
@@ -909,7 +938,7 @@
       }, text);
       return;
     }
-    if (accountHelp && !draftFiles.length && (asksForAgent(text) || /^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
+    if (accountHelp && !draftFiles.length && (asksForShared(text) || asksForAgent(text) || /^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
       carriedQuestion = text;
       els.input.value = '';
       return switchHelp(true);

@@ -10,7 +10,7 @@ namespace Blabbo.Web.Help;
 
 // The model can describe an edit. It cannot address an account, select an agent,
 // decide a proposal, publish, or dispatch a management tool.
-internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null)
+internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null, SharedProposal? Shared = null)
 {
     internal sealed record Created(Guid AgentId, bool Saved = true);
     internal sealed record Change(string Field, string Before, string After);
@@ -161,14 +161,29 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
     }
 
     internal async Task<IResult> SaveAsync(BlabboDbContext db, AgentDraftService drafts, string user,
-        TimeProvider clock, IServiceProvider services, CancellationToken ct)
+        TimeProvider clock, IServiceProvider services, CancellationToken ct, Guid help)
     {
         var id = Card.AgentId;
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-        if (Creation == null && db.Database.IsSqlServer())
+        if (Creation == null && Shared == null && db.Database.IsSqlServer())
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT Id FROM dbo.Agent WITH (UPDLOCK) WHERE Id={id} AND AccountId={Owner}", ct);
         if (!await db.Accounts.AnyAsync(a => a.Id == Owner && a.OwnerUserId == user && a.Status == "Active", ct))
             return Results.StatusCode(403);
+        if (Shared != null)
+        {
+            if (Card.Expires <= clock.GetUtcNow()) return Results.StatusCode(412);
+            try
+            {
+                var saved = await Shared.ApplyAsync(Owner, help, services, ct);
+                if (saved == null) return Results.StatusCode(412);
+                db.ManagementEvents.Add(new ManagementEvent { AccountId = Owner, ActorId = user, ResourceId = saved.Value.Id,
+                    CreatedUtc = clock.GetUtcNow().UtcDateTime, Operation = saved.Value.Operation, RequestId = Card.Id });
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+                return Results.Ok(new { saved = true, resourceId = saved.Value.Id, page = saved.Value.Page });
+            }
+            catch (DbUpdateConcurrencyException) { return Results.StatusCode(412); }
+        }
         if (Creation != null)
         {
             if (Card.Expires <= clock.GetUtcNow()) return Results.StatusCode(412);
