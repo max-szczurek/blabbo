@@ -66,18 +66,23 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 !ReferenceEquals(Interlocked.CompareExchange(ref entry.Pending, null, pending), pending))
                 return Results.Conflict();
             if (!decision.Approve) return Results.Ok(new { saved = false });
-            return await pending.SaveAsync(db, ctx.RequestServices.GetRequiredService<AgentDraftService>(), user, clock, ctx.RequestServices, ct);
+            var result = await pending.SaveAsync(db, ctx.RequestServices.GetRequiredService<AgentDraftService>(), user, clock, ctx.RequestServices, ct);
+            if (result is IValueHttpResult<DraftProposal.Created> { Value: { } created })
+                entry.PrivateChat = new(created.AgentId, [new("Create " + pending.Card.AgentName, "Draft created. Nothing published.")]);
+            return result;
         }
         var previous = entry.PrivateChat;
         if (id == null)
         {
             var items = await agents.ListAsync(owner.Value, ct);
-            return Results.Ok(new { items, history = items.Any(i => i.Id == previous?.AgentId) ? previous : null,
+            return Results.Ok(new { items, history = previous?.AgentId == Guid.Empty || items.Any(i => i.Id == previous?.AgentId) ? previous : null,
                 proposal = pending != null && pending.Owner == owner && pending.Card.Expires > clock.GetUtcNow()
-                    && items.Any(i => i.Id == pending.Card.AgentId) ? pending.Card : null });
+                    && (pending.Creation != null || items.Any(i => i.Id == pending.Card.AgentId)) ? pending.Card : null });
         }
         var limits = AgentLimits.FromJson(site.LimitsJson);
-        var target = await db.Agents.AsNoTracking().Include(a => a.Origins).SingleOrDefaultAsync(a =>
+        var creating = id == Guid.Empty && !inspect;
+        var target = creating ? new Agent { AccountId = owner.Value, Id = Guid.Empty, HasPublished = false }
+            : await db.Agents.AsNoTracking().Include(a => a.Origins).SingleOrDefaultAsync(a =>
             a.Id == id && a.AccountId == owner && a.DraftOfId == null && a.DeletedUtc == null, ct);
         if (target == null) return Results.NotFound();
         var draft = target.HasPublished ? await db.Agents.AsNoTracking().Include(a => a.Origins)
@@ -98,7 +103,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         var catalog = knowledge.Allows(owner.Value) && target.Id != site.Id
             ? await KnowledgeProposal.LoadAsync(db, assignments, draft ?? target,
                 ctx.RequestServices.GetRequiredService<IConfiguration>(), ct) : null;
-        var snapshot = new
+        object snapshot = creating ? new { readyLibraries = CreateAgentProposal.Available(catalog).Select(l => l.Name) } : new
         {
             knowledgeCatalog = catalog?.ForModel(),
             editableText = includeText ? new { (draft ?? target).SystemPrompt, (draft ?? target).Description } : null,
@@ -117,7 +122,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             return Results.StatusCode(429);
         Interlocked.Exchange(ref entry.Pending, null);
         var turns = previous?.AgentId == id ? previous.Turns : [];
-        var request = BuildRequest(model.ModelId, site.MaxOutputTokens, turns, json, text, includeText, catalog != null);
+        var request = BuildRequest(model.ModelId, site.MaxOutputTokens, turns, json, text, includeText, catalog != null, creating);
         var gateway = ctx.RequestServices.GetRequiredService<IClaudeGateway>();
         var stream = new StreamingContentAccumulator();
         ctx.Response.ContentType = "text/event-stream";
@@ -138,7 +143,17 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             {
                 var calls = stream.Blocks.Where(b => b["type"]?.ToString() == "tool_use").ToArray();
                 DraftProposal? proposal = null;
-                if (calls.Length == 1 && catalog != null && calls[0]["name"]?.ToString() == "propose_knowledge")
+                if (creating)
+                {
+                    if (calls.Length == 1)
+                        proposal = CreateAgentProposal.Create(owner.Value, catalog, calls[0], clock.GetUtcNow());
+                    if (proposal != null && await CreateAgentProposal.ExistsAsync(db, owner.Value, proposal.Card.AgentName, ct))
+                    {
+                        await Emit("error", new { message = "Nothing saved. An agent with that name already exists. Choose a different name." });
+                        return Results.Empty;
+                    }
+                }
+                else if (calls.Length == 1 && catalog != null && calls[0]["name"]?.ToString() == "propose_knowledge")
                 {
                     try { proposal = KnowledgeProposal.Create(target, draft ?? target, catalog, knowledge, calls[0], text, clock.GetUtcNow()); }
                     catch (KnowledgeInputException ex)
@@ -212,7 +227,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         };
     }
 
-    private static ClaudeRequest BuildRequest(string model, int tokens, Exchange[] turns, string snapshot, string question, bool includeText, bool allowKnowledge)
+    private static ClaudeRequest BuildRequest(string model, int tokens, Exchange[] turns, string snapshot, string question, bool includeText, bool allowKnowledge, bool creating)
     {
         const string policy = """
             You are Blabbo Help in My agents mode. Answer only questions about the selected agent's saved configuration.
@@ -242,7 +257,8 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = turn.Answer });
         }
         messages.Add(new JsonObject { ["role"] = "user", ["content"] = "Saved settings JSON\n" + snapshot + "\nQuestion\n" + question });
-        return new(model, tokens, [new JsonObject { ["type"] = "text", ["text"] = policy }], messages,
+        return new(model, tokens, [new JsonObject { ["type"] = "text", ["text"] = creating ? CreateAgentProposal.Policy : policy }], messages,
+            creating ? [CreateAgentProposal.Tool()] :
             allowKnowledge ? [DraftProposal.Tool(includeText), KnowledgeProposal.Tool()] : [DraftProposal.Tool(includeText)]);
     }
 }

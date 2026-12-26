@@ -8,6 +8,8 @@ The documentation prompt below applies only to manual chat. My agents uses Accou
 
 Knowledge pilot owners can also request one reviewed action at a time with `propose_knowledge`. The server resolves the catalog in the owner account and rechecks the agent and library versions inside the approval transaction. Look for `help.knowledge.add_page`, `help.knowledge.assign` and `help.knowledge.approve` in ManagementEvent. Page indexing runs on the existing knowledge worker. No visitor access changes until a separate publication. The Help agent itself and its manual slots are excluded.
 
+New agent mode uses the empty GUID as a picker value. Only propose_create_agent is offered. The server binds the requested settings and optional ready library to one session review, rechecks the catalog and name, then creates a disabled draft, its preview assignment and a help.agent.create event in a single transaction. A successful decision returns the real agent ID for Open editor. Publication and visitor grants are excluded.
+
 Verify My agents on a signed-in page. Ask about model choice and compare with Open editor. Switch back to docs and confirm the private exchange disappears. Verify no picker in signed-out Help or a regular widget. Run AccountHelpTests via the PrivateHelp test name and the Help navigation browser check.
 
 ## Configure the agent

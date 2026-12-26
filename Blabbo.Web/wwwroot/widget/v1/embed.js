@@ -387,6 +387,10 @@
   // composer and history from the documentation agent's visitor transcript.
   var accountHelp = false, privateMode = false, privateHistory, modeBar, picker, modeButton, settingsBar, shareText, compareSettings, carriedQuestion;
   var pendingDraft;
+  var newAgentId = '00000000-0000-0000-0000-000000000000';
+  function asksForAgent(text) {
+    return /^(?:(?:can|could|would) you |please )?(?:create|build|make) .{0,65}\bagent\b/i.test(text);
+  }
   function appendSettings(card, changes, labels) {
     changes.forEach(function (change) {
       var row = el('div', 'draft-field');
@@ -438,18 +442,20 @@
     var card = el('section', 'approval draft-review');
     card.setAttribute('aria-label', 'Review draft changes');
     var page = review.action === 'add_page';
-    var heading = page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
+    var creating = review.action === 'create';
+    var heading = creating ? 'Create draft' : page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
       review.action === 'approve' ? 'Review visitor access' : 'Review draft';
     card.append(el('strong', null, heading + ' · ' + review.agentName));
-    appendSettings(card, review.changes, ['From', 'To']);
+    appendSettings(card, review.changes, creating ? [null, 'Set'] : ['From', 'To']);
     var until = new Date(review.expires);
-    var scope = page ? 'Approve only if you have permission to index this page in Bedrock. Indexing may incur charges.' :
+    var scope = creating ? 'One approval creates this private draft with standard defaults elsewhere. Preview includes future library updates. No visitor access or publication.' :
+      page ? 'Approve only if you have permission to index this page in Bedrock. Indexing may incur charges.' :
       review.action === 'approve' ? 'Eligibility is shared across the workspace. Only this draft gets approval. Publish separately.' :
       'Only the private draft will change. Visitors keep the published version.';
     var info = el('div', 'draft-info', scope + ' Review expires at ' +
       until.toLocaleTimeString() + '. A new question replaces this review.');
     var actions = el('div', 'approval-actions');
-    var save = el('button', 'approve', page ? 'Approve and index page' : 'Approve and save draft');
+    var save = el('button', 'approve', creating ? 'Approve and create draft' : page ? 'Approve and index page' : 'Approve and save draft');
     var decline = el('button', null, 'Decline');
     actions.append(save, decline);
     card.append(info, actions);
@@ -482,6 +488,19 @@
         var result = await response.json();
         if (result.saved !== approve) throw Error();
         if (approve) els.msgs.querySelector('.settings-comparison')?.remove();
+        if (approve && creating) {
+          if (!result.agentId) throw Error();
+          finish('Draft created. Nothing published. ');
+          picker.add(new Option(review.agentName + ' · Draft', result.agentId));
+          picker.value = result.agentId;
+          privateHistory = null;
+          settingsBar.hidden = false;
+          els.input.placeholder = 'Ask about settings or propose an edit…';
+          els.msgs.querySelector('.help-create-tip')?.remove();
+          editorLink(info);
+          scroll();
+          return;
+        }
         if (approve && page) return finish('Page queued for indexing. Check Knowledge for progress. Ask me to assign the library separately.');
         finish(approve ? 'Draft saved. Nothing published. Reload any open editor before editing further.' : 'Declined. Nothing saved.');
       } catch (_) {
@@ -494,11 +513,20 @@
     decline.addEventListener('click', function () { decide(false); });
   }
 
+  function editorLink(details) {
+    var link = el('a', null, 'Open editor');
+    link.href = '/Agents/Edit/' + encodeURIComponent(picker.value);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    details.appendChild(link);
+  }
+
   function showAgent() {
     els.msgs.replaceChildren();
     els.input.value = '';
     shareText.checked = false;
-    settingsBar.hidden = !picker.value;
+    var creating = picker.value === newAgentId;
+    settingsBar.hidden = !picker.value || creating;
     if (picker.value && carriedQuestion) {
       els.input.value = carriedQuestion;
       carriedQuestion = null;
@@ -510,18 +538,17 @@
       note(picker.options.length > 1 ? 'Choose an agent to ask about its saved settings.' : 'Create an agent first to inspect its settings.');
       return;
     }
-    var details = note('Haiku receives your question and selected settings. Only your approval can save a draft. ');
-    var link = el('a', null, 'Open editor');
-    link.href = '/Agents/Edit/' + encodeURIComponent(picker.value);
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    details.appendChild(link);
+    var details = note(creating ?
+      'Describe a new draft. Include a name, model, launcher color and optionally a ready library name. Haiku receives your question and available library names. You review before anything is created.' :
+      'Haiku receives your question and selected settings. Only your approval can save a draft. ');
+    if (creating) details.classList.add('help-create-tip');
+    else editorLink(details);
     if (privateHistory?.agentId === picker.value) privateHistory.turns.forEach(function (turn) {
       addMsg('user', turn.question);
       addMsg('assistant', turn.answer);
     });
     if (pendingDraft) draftReview(pendingDraft);
-    els.input.placeholder = 'Ask about settings or propose an edit…';
+    els.input.placeholder = creating ? 'Create an agent called…' : 'Ask about settings or propose an edit…';
     scroll();
   }
 
@@ -558,10 +585,13 @@
       data.items.forEach(function (item) {
         picker.add(new Option(item.name + (item.published ? item.enabled ? ' · Enabled' : ' · Disabled' : ' · Draft'), item.id));
       });
+      picker.add(new Option('+ New agent', newAgentId), 1);
       pendingDraft = data.proposal;
       privateHistory = data.history;
-      if (privateHistory) picker.value = privateHistory.agentId;
-      else if (data.items.length === 1) picker.selectedIndex = 1;
+      if (carriedQuestion && asksForAgent(carriedQuestion)) picker.value = newAgentId;
+      else if (privateHistory) picker.value = privateHistory.agentId;
+      else if (!data.items.length) picker.value = newAgentId;
+      else if (data.items.length === 1) picker.value = data.items[0].id;
       try { sessionStorage.setItem(tabKey + ':private', reference); } catch (_) {}
       showAgent();
     }).catch(function () {
@@ -851,6 +881,10 @@
     var text = els.input.value.trim();
     if (!text || state.busy || uploading || draftFiles.some(function (file) { return file.status !== 'ready'; })) return;
     if (privateMode) {
+      if (picker.value !== newAgentId && asksForAgent(text)) {
+        picker.value = newAgentId;
+        showAgent();
+      }
       if (!picker.value) return;
       var includeText = shareText.checked;
       shareText.checked = false;
@@ -874,7 +908,7 @@
       }, text);
       return;
     }
-    if (accountHelp && !draftFiles.length && (/^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
+    if (accountHelp && !draftFiles.length && (asksForAgent(text) || /^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
       carriedQuestion = text;
       els.input.value = '';
       return switchHelp(true);

@@ -282,6 +282,64 @@ public sealed partial class ManagementWriteTests
             var read = (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, own.Id, [library.Id], default)).Single();
             Assert.AreEqual(added.Id, read.SourceId);
             Assert.AreEqual(3, await db.ManagementEvents.CountAsync(e => e.Operation.StartsWith("help.knowledge.")));
+            // New draft mode has no existing agent or visitor approvals, even when
+            // the assigned source is eligible and approved for a different agent.
+            meter.Turns = -20;
+            const string batch = """{"name":"Support Buddy","model":"haiku","color":"#2563EB","library":"Pilot"}""";
+            async Task<Guid> CreateReview(string input, bool valid = true)
+            {
+                gateway.Script = (_, _) => Propose(input, "propose_create_agent");
+                var output = await Request(200, auth, cookie, Guid.Empty, question: "Create Support Buddy with Haiku, blue, Pilot");
+                var request = gateway.Requests.Last();
+                Assert.AreEqual("propose_create_agent", request.Tools!.Single()["name"]!.ToString());
+                var context = request.Messages.Last().ToString();
+                Assert.IsFalse(context.Contains("Foreign") || context.Contains("docs.example") || context.Contains("Revision"));
+                if (!valid)
+                {
+                    Assert.IsFalse(output.Contains("draft.review"));
+                    StringAssert.Contains(output, "saved");
+                    return Guid.Empty;
+                }
+                StringAssert.Contains(output, "event: draft.review", output);
+                var review = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal");
+                Assert.AreEqual("create", review.GetProperty("action").GetString());
+                Assert.AreEqual(6, review.GetProperty("changes").GetArrayLength());
+                foreach (var value in new[] { "Support Buddy", "Haiku", "#2563EB", "Pilot", "None", "unpublished" })
+                    StringAssert.Contains(review.ToString(), value);
+                return review.GetProperty("id").GetGuid();
+            }
+            await CreateReview(batch.Replace("Pilot", "Foreign library"), false);
+            await CreateReview(batch.Replace("}", ",\"publish\":true}"), false);
+            var cancelCreate = await CreateReview(batch);
+            await Decide(cancelCreate, true, 409, own.Id);
+            await Decide(cancelCreate, false, 200, Guid.Empty);
+            await Decide(cancelCreate, true, 409, Guid.Empty);
+            var staleCreate = await CreateReview(batch);
+            await db.KnowledgeSources.Where(s => s.Id == added.Id)
+                .ExecuteUpdateAsync(u => u.SetProperty(s => s.ApprovalVersion, s => s.ApprovalVersion + 1));
+            await Decide(staleCreate, true, 412, Guid.Empty);
+            var create = await CreateReview(batch);
+            var buddies = db.Agents.AsNoTracking().Where(x => x.Name == "Support Buddy");
+            Assert.IsFalse(await buddies.AnyAsync());
+            await Decide(create, true, 401, Guid.Empty, second);
+            await Decide(create, true, 200, Guid.Empty);
+            await Decide(create, true, 409, Guid.Empty);
+            var buddy = await buddies.SingleAsync();
+            var restored = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("history");
+            Assert.AreEqual(buddy.Id, restored.GetProperty("agentId").GetGuid());
+            await CreateReview(batch, false);
+            Assert.AreEqual(a.Id, buddy.AccountId);
+            Assert.IsFalse(buddy.HasPublished || buddy.ShowModelSelector);
+            Assert.AreEqual("Disabled", buddy.Status);
+            Assert.IsTrue(buddy.LockModelFamily);
+            Assert.AreEqual("haiku", buddy.DefaultModelFamily);
+            Assert.AreEqual("#2563EB", AgentService.ToInput(buddy).Appearance.PrimaryColor);
+            var assignment = await db.AgentKnowledgeLibraries.SingleAsync(x => x.AgentId == buddy.Id);
+            Assert.AreEqual(library.Id, assignment.LibraryId);
+            Assert.IsNull(assignment.VisitorGrantId);
+            Assert.AreEqual(0, KnowledgeSourceGrant.Read(assignment.VisitorSourceGrantsJson).Length);
+            Assert.AreEqual(1, await db.ManagementEvents.CountAsync(e => e.Operation == "help.agent.create" &&
+                e.ResourceId == buddy.Id && e.RequestId == create));
             return;
         }
         var rejected = await Review();
