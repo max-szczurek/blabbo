@@ -70,7 +70,8 @@ window.fetch = async (url, options) => {
   }
   if (url.endsWith('/help/agents/one/decision')) {
     const decision = JSON.parse(options.body);
-    if (['publish','enable','disable'].includes(decision.proposalId)) {
+    if (['publish','enable','disable','delete'].includes(decision.proposalId)) {
+      if (decision.proposalId === 'delete' && decision.confirmName !== 'Only mine') return Response.error();
       parent.decisions.push(decision.approve);
       return Response.json({saved:decision.approve,name:'Only mine',enabled:decision.proposalId === 'enable'});
     }
@@ -78,7 +79,7 @@ window.fetch = async (url, options) => {
     parent.decisions.push(decision.approve);
     return Response.json({saved:decision.approve});
   }
-  if (url.endsWith('/help/agents/one/ask') && /^(publish|enable|disable)$/.test(JSON.parse(options.body).text)) {
+  if (url.endsWith('/help/agents/one/ask') && /^(publish|enable|disable|delete)$/.test(JSON.parse(options.body).text)) {
     const action = JSON.parse(options.body).text;
     const review = {id:action,action,agentId:'one',agentName:'Only mine',expires:new Date(Date.now()+600000),
       changes:[{field:'Availability',before:'Disabled',after:action === 'enable' ? 'Enabled' : 'Disabled'}]};

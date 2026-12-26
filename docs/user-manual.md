@@ -107,13 +107,14 @@ In **My agents**, choose the agent you want to change. Ask “Which skills and t
 
 Check the agent, resource, connection and access change on the review card. Declining makes no change. Approval updates the private draft only. Preview can use assigned tools and may contact external services after confirmation. Saving the assignment itself runs no tools. Removing an assignment preserves its shared definition. Published agents keep their current access until you publish again. If the catalog or agent changed, request a new review. Review changed MCP schemas in the editor.
 
-### Publish, enable or disable through Blabbo Help
+### Publish, enable, disable or delete through Blabbo Help
 
 Sign in, open **My agents** and select the agent by name. Save any open edits and preview the draft first. Request one action at a time. Check the agent name, status, allowed sites, hosted integrations, tools and approved knowledge sources on the review card. Only the approval button applies the change. Typing “yes” in Help does not approve a review.
 
 - **“Publish this draft.”** Check the saved settings and assignment changes. The first publication shows the initial settings. **Approve publication** promotes the entire saved draft, including its visitor approvals. An enabled agent starts serving the new version immediately. A disabled agent stays disabled. Publication does not enable an agent.
 - **“Enable this agent.”** **Approve enabling** makes the published version available to permitted websites and enabled hosted integrations. It does not publish pending draft edits. Check your provider key, origins and usage limits before enabling.
 - **“Disable this agent.”** **Approve disabling** stops new visitor and hosted requests. The published version, private draft, integrations and keys remain saved. Re-enabling is a separate decision. Revoke unwanted server keys separately.
+- **“Delete this agent.”** Disable an enabled agent first in a separate review. An unpublished draft can be deleted directly. Check the name, versions, assignments, sessions and hosted integrations. Type the exact displayed agent name in the review and choose **Approve deletion**. This removes the agent and its draft from the dashboard, detaches knowledge and revokes visitor and preview sessions. There is no undo in Help. Shared libraries, skills, tools, connections, stored history and hosted integration records remain. Revoke hosted keys separately before deleting if you want to retire them.
 
 **Decline** cancels the proposed action. Ask again if the ten-minute review expires or settings or access change. A new question replaces the pending review. If publication fails, check source approvals, sync status and tool assignments in the editor. Reload any open editor after approval. The platform’s own Blabbo Help agent is protected from these actions.
 

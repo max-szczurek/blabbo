@@ -183,6 +183,14 @@ async function run() {
     await until(() => !card() && decisions.length === baseline + 1 &&
       picker.selectedOptions[0].text === 'Only mine · ' + status, 'status after ' + action);
   }
+  await ask(root, 'delete');
+  const confirmation = card().parentElement.querySelector('input');
+  const remove = card().querySelector('.approve');
+  check(remove.disabled, 'missing confirmation');
+  confirmation.value = 'Only mine';
+  confirmation.dispatchEvent(new Event('input'));
+  remove.click();
+  await until(() => doc().body.innerText.includes('Agent deleted.') && !picker.value, 'delete');
   check(!JSON.stringify(sessionStorage).includes('private answer'), 'private response stored');
   mode().click();
   await until(() => doc().body.innerText.includes('restored question') && !mode().disabled, 'manual mode');

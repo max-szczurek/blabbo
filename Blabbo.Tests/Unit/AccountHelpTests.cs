@@ -221,14 +221,14 @@ public sealed partial class ManagementWriteTests
             return card.GetProperty("id").GetGuid();
         }
         async Task<string> Decide(Guid proposal, bool approve, int expected, Guid? agent = null, string? login = null,
-            string? reference = null, bool tamper = false)
+            string? reference = null, bool tamper = false, string? confirmName = null)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/widget/v1/help/agents/{agent ?? own.Id}/decision");
             req.Headers.Add("Cookie", nonce + "; " + (login ?? cookie));
             req.Headers.Add("Sec-Fetch-Site", "same-origin");
             req.Headers.Add("Authorization", reference ?? auth);
             req.Content = tamper ? JsonContent.Create(new { proposalId = proposal, approve, patch = "replace" })
-                : JsonContent.Create(new { proposalId = proposal, approve });
+                : JsonContent.Create(new { proposalId = proposal, approve, confirmName });
             using var response = await client.SendAsync(req);
             Assert.AreEqual(expected, (int)response.StatusCode);
             if (expected == 200) Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
@@ -259,7 +259,7 @@ public sealed partial class ManagementWriteTests
             }
             async Task<Agent> Saved() => await db.Agents.AsNoTracking().SingleAsync(x => x.Id == fresh.Id);
             await LifecycleReview("enable", false);
-            await LifecycleReview("delete", false);
+            await Decide(await LifecycleReview("delete"), false, 200, fresh.Id);
             await LifecycleReview("publish", false, extra: true);
             await Decide(await LifecycleReview("publish"), false, 200, fresh.Id);
             var expiredPublication = await LifecycleReview("publish");
@@ -287,12 +287,34 @@ public sealed partial class ManagementWriteTests
             await Decide(enable, true, 409, fresh.Id);
             Assert.AreEqual("Enabled", (await Saved()).Status);
             await LifecycleReview("enable", false);
+            await LifecycleReview("delete", false);
             await Decide(await LifecycleReview("disable"), false, 200, fresh.Id);
             var disable = await LifecycleReview("disable");
             Assert.AreEqual("Enabled", (await Saved()).Status);
             await Decide(disable, true, 200, fresh.Id);
             Assert.AreEqual("Disabled", (await Saved()).Status);
             Assert.AreEqual(3, await db.ManagementEvents.CountAsync(e => e.ResourceId == fresh.Id));
+            meter.Turns = -20;
+            var staleDelete = await LifecycleReview("delete");
+            var backend = await db.HostedIntegrations.SingleAsync(h => h.AgentId == fresh.Id);
+            backend.Name = "Changed backend";
+            await db.SaveChangesAsync();
+            await Decide(staleDelete, true, 412, fresh.Id, confirmName: "Pilot");
+            Assert.IsNull((await Saved()).DeletedUtc);
+            var wrong = await LifecycleReview("delete");
+            await Decide(wrong, true, 422, fresh.Id, confirmName: "pilot");
+            await Decide(wrong, true, 409, fresh.Id, confirmName: "Pilot");
+            var replaced = await LifecycleReview("delete");
+            var delete = await LifecycleReview("delete");
+            await Decide(replaced, true, 409, fresh.Id, confirmName: "Pilot");
+            await Decide(delete, true, 401, fresh.Id, second, confirmName: "Pilot");
+            await Decide(delete, true, 409, own.Id, confirmName: "Pilot");
+            Assert.IsNull((await Saved()).DeletedUtc);
+            await Decide(delete, true, 200, fresh.Id, confirmName: "Pilot");
+            await Decide(delete, true, 409, fresh.Id, confirmName: "Pilot");
+            Assert.IsNotNull((await Saved()).DeletedUtc);
+            Assert.AreEqual(1, await db.ManagementEvents.CountAsync(e => e.ResourceId == fresh.Id && e.Operation == "help.agent.delete"));
+            Assert.IsTrue(await db.HostedIntegrations.AnyAsync(h => h.AgentId == fresh.Id));
             var stalePublish = await LifecycleReview("publish", target: own.Id);
             draft.Name = "Revised";
             await db.SaveChangesAsync();
