@@ -450,6 +450,8 @@
       scope: 'Promote the saved draft. If enabled, visitors and hosted integrations get this version immediately. A disabled agent stays disabled.' },
     enable: { title: 'Enable agent', button: 'Approve enabling',
       scope: 'Make the published version available to permitted sites and enabled hosted integrations. Private drafts stay private.' },
+    delete: { title: 'Delete agent', button: 'Approve deletion',
+      scope: 'Remove the agent and its draft, detach knowledge and revoke sessions. History, shared resources, integrations and keys remain. You cannot undo this in Help.' },
     disable: { title: 'Disable agent', button: 'Approve disabling',
       scope: 'Stop new visitor and hosted requests. Keep the published version, private draft, integration settings and keys.' }
   };
@@ -550,6 +552,16 @@
     var actions = el('div', 'approval-actions');
     var save = el('button', 'approve', lifecycle ? lifecycle.button : hosted ? hosted.button : probe ? (review.action === 'test' ? 'Approve test' : 'Approve discovery') : shared ? 'Approve shared change' : creating ? 'Approve and create draft' : page ? 'Approve and index page' : 'Approve and save draft');
     var decline = el('button', null, 'Decline');
+    var confirmation;
+    if (review.action === 'delete') {
+      var label = el('label', 'draft-info', 'Type the exact agent name to delete ' + review.agentName);
+      confirmation = el('input');
+      confirmation.autocomplete = 'off';
+      save.disabled = true;
+      confirmation.addEventListener('input', function () { save.disabled = confirmation.value !== review.agentName; });
+      label.appendChild(confirmation);
+      card.appendChild(label);
+    }
     actions.append(save, decline);
     card.append(info, actions);
     els.msgs.appendChild(card);
@@ -565,15 +577,16 @@
       scroll();
     }
     async function decide(approve) {
-      if (state.busy || save.disabled || pendingDraft !== review || picker.value !== review.agentId) return;
+      if (state.busy || decline.disabled || (approve && save.disabled) || pendingDraft !== review || picker.value !== review.agentId) return;
       if (until <= new Date()) return finish('Review expired. Ask again for a fresh comparison.');
       save.disabled = decline.disabled = true;
+      if (confirmation) confirmation.disabled = true;
       modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = true;
       info.textContent = approve ? (hosted || lifecycle ? 'Applying approved change…' : probe ? 'Contacting server…' : shared ? 'Saving shared change…' : page ? 'Queuing page…' : 'Saving draft…') : 'Declining…';
       try {
         var response = await api('/help/agents/' + encodeURIComponent(review.agentId) + '/decision', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ proposalId: review.id, approve: approve })
+          body: JSON.stringify({ proposalId: review.id, approve: approve, confirmName: approve && confirmation ? confirmation.value : undefined })
         });
         if (response.status === 412) return finish('The settings changed or the review expired. Nothing saved. Ask again.');
         if (response.status === 409) return finish('Review no longer active. Check the editor before trying again.');
@@ -585,6 +598,15 @@
         var result = await response.json();
         if (result.saved !== approve) throw Error();
         if (approve) els.msgs.querySelector('.settings-comparison')?.remove();
+        if (approve && review.action === 'delete') {
+          finish('Agent deleted.');
+          privateHistory = null;
+          picker.selectedOptions[0].remove();
+          picker.value = '';
+          showAgent();
+          note('Agent deleted. Reload the dashboard to update the list.');
+          return;
+        }
         if (approve && lifecycle) {
           var status = result.enabled ? 'Enabled' : 'Disabled';
           picker.selectedOptions[0].text = result.name + ' · ' + status;
@@ -647,6 +669,7 @@
         finish('Could not confirm the result. Check the editor before retrying.');
       } finally {
         modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = false;
+        if (!picker.value) els.input.disabled = els.send.disabled = true;
       }
     }
     save.addEventListener('click', function () { decide(true); });
@@ -686,7 +709,7 @@
       'Manage shared skills, connections and HTTP tools. Test connections or discover MCP tools after approval. Haiku receives your question and resource names. Use the editor for credentials. Review affected agents before saving.' :
       creating ?
       'Describe a new draft. Include a name, model, launcher color and optionally a ready library name. Haiku receives your question and available library names. You review before anything is created.' :
-      'Haiku receives your question and selected settings. Save, publish, enable and disable each require separate approval. ');
+      'Haiku receives your question and selected settings. Save, publish, enable, disable and delete each require separate approval. ');
     if (creating) details.classList.add('help-create-tip');
     else if (!shared) editorLink(details);
     if (privateHistory?.agentId === picker.value) privateHistory.turns.forEach(function (turn) {

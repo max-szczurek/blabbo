@@ -13,9 +13,9 @@ namespace Blabbo.Web.Help;
 internal sealed record LifecycleProposal(string Action, string Stamp)
 {
     internal static JsonObject Tool() => JsonNode.Parse("""
-        {"name":"propose_lifecycle","description":"Review one explicit request for the selected agent. Publish promotes a saved draft without changing status. Enable or disable changes only the published agent's availability.",
+        {"name":"propose_lifecycle","description":"Review one explicit request for the selected agent. Publish promotes a saved draft without changing status. Enable or disable changes only the published agent's availability. Delete requires a disabled agent and exact name confirmation in the UI.",
         "input_schema":{"type":"object","additionalProperties":false,"required":["action"],
-        "properties":{"action":{"type":"string","enum":["publish","enable","disable"]}}}}
+        "properties":{"action":{"type":"string","enum":["publish","enable","disable","delete"]}}}}
         """)!.AsObject();
 
     internal static async Task<DraftProposal?> PrepareAsync(Agent root, Agent working, JsonObject call, Guid help,
@@ -32,24 +32,26 @@ internal sealed record LifecycleProposal(string Action, string Stamp)
         if (root.Id == help || root.Status is not ("Enabled" or "Disabled")) return null;
         bool draft = !root.HasPublished || working.Id != root.Id;
         bool enabled = root.Status == "Enabled";
+        bool deleting = action == "delete";
         bool publish = action == "publish";
         var allowed = action switch
         {
             "publish" => draft && (root.HasPublished || !enabled),
             "enable" => root.HasPublished && !enabled,
             "disable" => root.HasPublished && enabled,
+            "delete" => !enabled,
             _ => false
         };
         if (!allowed) return null;
 
         var owner = root.AccountId;
         var effective = publish ? working : root;
-        var after = publish ? root.Status : action == "enable" ? "Enabled" : "Disabled";
+        var after = deleting ? "Deleted" : publish ? root.Status : action == "enable" ? "Enabled" : "Disabled";
         var changes = new List<Change>
         {
             new("Availability", root.Status, after),
-            new("Published version", root.HasPublished ? root.Name : "None", effective.Name),
-            new("Private draft", draft ? working.Name : "None", publish ? "Promoted to published" : draft ? "Kept private" : "None")
+            new("Published version", root.HasPublished ? root.Name : "None", deleting ? "None" : effective.Name),
+            new("Private draft", draft ? working.Name : "None", deleting ? "None" : publish ? "Promoted to published" : draft ? "Kept private" : "None")
         };
         var hosts = await db.HostedIntegrations.AsNoTracking().Where(h => h.AccountId == owner && h.AgentId == root.Id)
             .OrderBy(h => h.Id).Select(h => new { h.Id, h.Name, h.Enabled, h.UpdatedUtc,
@@ -59,9 +61,23 @@ internal sealed record LifecycleProposal(string Action, string Stamp)
         changes.Add(new("Hosted integrations", Hosts(root.Status), Hosts(after)));
 
         var before = root.HasPublished ? await ExposureAsync(root, db, assignments, ct) : null;
-        var next = publish ? await ExposureAsync(effective, db, assignments, ct) : before!;
-        foreach (var (label, value) in next.Fields)
-            changes.Add(new(label, before?.Fields[label] ?? "None", value));
+        var next = publish || (deleting && draft) ? await ExposureAsync(working, db, assignments, ct) : before!;
+        if (deleting)
+        {
+            if (before != null)
+                foreach (var (label, value) in before.Fields) changes.Add(new(label, value, "Removed from agent"));
+            if (draft)
+                foreach (var (label, value) in next.Fields) changes.Add(new("Draft · " + label, value, "Removed from agent"));
+            var sessions = await db.VisitorSessions.CountAsync(s => s.AccountId == owner && s.RevokedUtc == null &&
+                (s.AgentId == root.Id || db.Agents.Any(a => a.Id == s.AgentId && a.DraftOfId == root.Id)), ct);
+            changes.Add(new("Unrevoked visitor and preview sessions", sessions.ToString(), "0"));
+            changes.Add(new("History, shared resources, integrations and keys", "Retained", "Retained"));
+        }
+        else
+        {
+            foreach (var (label, value) in next.Fields)
+                changes.Add(new(label, before?.Fields[label] ?? "None", value));
+        }
         if (publish)
         {
             // This diff goes directly to the authenticated owner, never into model messages.
@@ -115,7 +131,12 @@ internal sealed record LifecycleProposal(string Action, string Stamp)
     {
         var fresh = await BuildAsync(root, working, Action, help, db, services.GetRequiredService<KnowledgeAssignments>(), clock.GetUtcNow(), ct);
         if (fresh?.Lifecycle?.Stamp != Stamp || proposal.Card.Expires <= clock.GetUtcNow()) return Results.StatusCode(412);
-        if (Action == "publish")
+        if (Action == "delete")
+        {
+            if (!await services.GetRequiredService<IAgentService>().DeleteAsync(root.AccountId, root.Id, ct))
+                return Results.StatusCode(412);
+        }
+        else if (Action == "publish")
         {
             var result = await drafts.PublishAsync(root.AccountId, root.Id, working.ConcurrencyStamp, ct);
             if (!result.Success) return result.Conflict ? Results.StatusCode(412) :
