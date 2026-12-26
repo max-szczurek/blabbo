@@ -445,6 +445,15 @@
     } finally { compareSettings.disabled = false; }
   }
 
+  var lifecycleActions = {
+    publish: { title: 'Publish draft', button: 'Approve publication',
+      scope: 'Promote the saved draft. If enabled, visitors and hosted integrations get this version immediately. A disabled agent stays disabled.' },
+    enable: { title: 'Enable agent', button: 'Approve enabling',
+      scope: 'Make the published version available to permitted sites and enabled hosted integrations. Private drafts stay private.' },
+    disable: { title: 'Disable agent', button: 'Approve disabling',
+      scope: 'Stop new visitor and hosted requests. Keep the published version, private draft, integration settings and keys.' }
+  };
+
   var hostedActions = {
     hosted_create: { button: 'Approve creation', done: 'Integration created. No key issued.',
       scope: 'Creates one integration. History storage cannot be changed later. No key, publication or agent change.' },
@@ -513,12 +522,24 @@
     if (probe) card.setAttribute('aria-label', 'Review external request');
     var hosted = review.agentId === hostedId && hostedActions[review.action];
     if (hosted) card.setAttribute('aria-label', review.agentName);
-    var heading = hosted ? 'Review' : probe ? 'External request' : shared ? 'Workspace' : review.action === 'binding' ? 'Review assignment' : creating ? 'Create draft' : page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
+    var lifecycle = lifecycleActions[review.action];
+    if (lifecycle) card.setAttribute('aria-label', lifecycle.title);
+    var heading = lifecycle ? lifecycle.title : hosted ? 'Review' : probe ? 'External request' : shared ? 'Workspace' : review.action === 'binding' ? 'Review assignment' : creating ? 'Create draft' : page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
       review.action === 'approve' ? 'Review visitor access' : 'Review draft';
     card.append(el('strong', null, heading + ' · ' + review.agentName));
-    appendSettings(card, review.changes, hosted ? [null, 'Value'] : probe ? [null, 'Send / apply'] : creating ? [null, 'Set'] : ['From', 'To']);
+    if (lifecycle) {
+      card.appendChild(el('p', 'draft-info', lifecycle.scope));
+      review.changes.forEach(function (change) {
+        if (change.before === change.after) {
+          var line = el('div', 'draft-field');
+          line.append(el('strong', null, change.field + ' (unchanged)'), el('bdi', null, change.after || '(empty)'));
+          line.lastChild.style.display = 'block';
+          card.appendChild(line);
+        } else appendSettings(card, [change], ['From', 'To']);
+      });
+    } else appendSettings(card, review.changes, hosted ? [null, 'Value'] : probe ? [null, 'Send / apply'] : creating ? [null, 'Set'] : ['From', 'To']);
     var until = new Date(review.expires);
-    var scope = hosted ? hosted.scope : probe ? 'Only approve a server you trust. Blabbo will contact it once for this operation. No tool will run or be assigned.' : shared ? 'Shared change. All listed agents, including published ones, use the new definition immediately. No tool runs or new assignments.' :
+    var scope = lifecycle ? 'Only this action will be applied.' : hosted ? hosted.scope : probe ? 'Only approve a server you trust. Blabbo will contact it once for this operation. No tool will run or be assigned.' : shared ? 'Shared change. All listed agents, including published ones, use the new definition immediately. No tool runs or new assignments.' :
       review.action === 'binding' ? 'Draft only. Preview can use assigned skills and tools. No tool runs now. Shared definitions and published access stay unchanged.' :
       creating ? 'One approval creates this private draft with standard defaults elsewhere. Preview includes future library updates. No visitor access or publication.' :
       page ? 'Approve only if you have permission to index this page in Bedrock. Indexing may incur charges.' :
@@ -527,12 +548,12 @@
     var info = el('div', 'draft-info', scope + ' Review expires at ' +
       until.toLocaleTimeString() + '. A new question replaces this review.');
     var actions = el('div', 'approval-actions');
-    var save = el('button', 'approve', hosted ? hosted.button : probe ? (review.action === 'test' ? 'Approve test' : 'Approve discovery') : shared ? 'Approve shared change' : creating ? 'Approve and create draft' : page ? 'Approve and index page' : 'Approve and save draft');
+    var save = el('button', 'approve', lifecycle ? lifecycle.button : hosted ? hosted.button : probe ? (review.action === 'test' ? 'Approve test' : 'Approve discovery') : shared ? 'Approve shared change' : creating ? 'Approve and create draft' : page ? 'Approve and index page' : 'Approve and save draft');
     var decline = el('button', null, 'Decline');
     actions.append(save, decline);
     card.append(info, actions);
     els.msgs.appendChild(card);
-    if (shared || hosted) {
+    if (shared || hosted || lifecycle) {
       following = false;
       card.scrollIntoView({ block: 'start' });
     } else scroll();
@@ -548,7 +569,7 @@
       if (until <= new Date()) return finish('Review expired. Ask again for a fresh comparison.');
       save.disabled = decline.disabled = true;
       modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = true;
-      info.textContent = approve ? (hosted ? 'Applying approved change…' : probe ? 'Contacting server…' : shared ? 'Saving shared change…' : page ? 'Queuing page…' : 'Saving draft…') : 'Declining…';
+      info.textContent = approve ? (hosted || lifecycle ? 'Applying approved change…' : probe ? 'Contacting server…' : shared ? 'Saving shared change…' : page ? 'Queuing page…' : 'Saving draft…') : 'Declining…';
       try {
         var response = await api('/help/agents/' + encodeURIComponent(review.agentId) + '/decision', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -564,6 +585,13 @@
         var result = await response.json();
         if (result.saved !== approve) throw Error();
         if (approve) els.msgs.querySelector('.settings-comparison')?.remove();
+        if (approve && lifecycle) {
+          var status = result.enabled ? 'Enabled' : 'Disabled';
+          picker.selectedOptions[0].text = result.name + ' · ' + status;
+          finish(review.action === 'publish' ? 'Draft published. Agent remains ' + status.toLowerCase() + '.' :
+            'Agent ' + status.toLowerCase() + '. Published settings and drafts unchanged.');
+          return;
+        }
         if (approve && hosted) {
           if (!result.resourceId || (review.action === 'hosted_issue' && !result.secret)) throw Error();
           finish(hosted.done + ' ');
@@ -658,7 +686,7 @@
       'Manage shared skills, connections and HTTP tools. Test connections or discover MCP tools after approval. Haiku receives your question and resource names. Use the editor for credentials. Review affected agents before saving.' :
       creating ?
       'Describe a new draft. Include a name, model, launcher color and optionally a ready library name. Haiku receives your question and available library names. You review before anything is created.' :
-      'Haiku receives your question and selected settings. Only your approval can save a draft. ');
+      'Haiku receives your question and selected settings. Save, publish, enable and disable each require separate approval. ');
     if (creating) details.classList.add('help-create-tip');
     else if (!shared) editorLink(details);
     if (privateHistory?.agentId === picker.value) privateHistory.turns.forEach(function (turn) {
@@ -1041,7 +1069,7 @@
       }, text);
       return;
     }
-    if (accountHelp && !draftFiles.length && (asksForHosted(text) || asksForShared(text) || asksForAgent(text) || /^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
+    if (accountHelp && !draftFiles.length && (asksForHosted(text) || asksForShared(text) || asksForAgent(text) || /^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|publish|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
       carriedQuestion = text;
       els.input.value = '';
       return switchHelp(true);

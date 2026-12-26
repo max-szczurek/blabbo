@@ -70,9 +70,20 @@ window.fetch = async (url, options) => {
   }
   if (url.endsWith('/help/agents/one/decision')) {
     const decision = JSON.parse(options.body);
+    if (['publish','enable','disable'].includes(decision.proposalId)) {
+      parent.decisions.push(decision.approve);
+      return Response.json({saved:decision.approve,name:'Only mine',enabled:decision.proposalId === 'enable'});
+    }
     if (decision.proposalId !== 'review' || Object.keys(decision).length !== 2) return Response.error();
     parent.decisions.push(decision.approve);
     return Response.json({saved:decision.approve});
+  }
+  if (url.endsWith('/help/agents/one/ask') && /^(publish|enable|disable)$/.test(JSON.parse(options.body).text)) {
+    const action = JSON.parse(options.body).text;
+    const review = {id:action,action,agentId:'one',agentName:'Only mine',expires:new Date(Date.now()+600000),
+      changes:[{field:'Availability',before:'Disabled',after:action === 'enable' ? 'Enabled' : 'Disabled'}]};
+    return new Response('event: draft.review\\ndata: '+JSON.stringify(review)+'\\n\\n',
+      {headers:{'Content-Type':'text/event-stream'}});
   }
   if (url.endsWith('/help/agents/one/ask') && JSON.parse(options.body).text === 'Assign lookup') {
     const review = {id:'review',action:'binding',agentId:'one',agentName:'Only mine',expires:new Date(Date.now()+600000),

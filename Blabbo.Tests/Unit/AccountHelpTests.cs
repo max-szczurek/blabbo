@@ -70,7 +70,8 @@ public sealed partial class ManagementWriteTests
     [DataRow(false, false, true, false)]
     [DataRow(false, false, false, true)]
     [DataRow(false, false, false, false, true)]
-    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false)
+    [DataRow(false, false, false, false, false, true)]
+    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false, bool lifecycle = false)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
         await connection.OpenAsync();
@@ -179,7 +180,7 @@ public sealed partial class ManagementWriteTests
         StringAssert.Contains(await Request(200, auth, cookie, own.Id), "text.delta");
         var call = gateway.Requests.Single();
         Assert.AreEqual("propose_draft", call.Tools!.First()["name"]!.ToString());
-        Assert.AreEqual(pilot ? 2 : 1, call.Tools!.Count);
+        Assert.AreEqual(pilot ? 3 : 2, call.Tools!.Count);
         StringAssert.Contains(call.ModelId, "haiku");
         var payload = call.Messages.Single().ToString();
         foreach (var expected in new[] { "Owned", "Revision", "sonnet", "opus", "settingsErrors" }) StringAssert.Contains(payload, expected);
@@ -232,6 +233,82 @@ public sealed partial class ManagementWriteTests
             Assert.AreEqual(expected, (int)response.StatusCode);
             if (expected == 200) Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
             return await response.Content.ReadAsStringAsync();
+        }
+        if (lifecycle)
+        {
+            var fresh = new Agent { AccountId = a.Id, Name = "Pilot", HasPublished = false, Status = "Disabled",
+                SystemPrompt = "Private pilot instructions" };
+            db.Agents.Add(fresh);
+            await db.SaveChangesAsync();
+            async Task<Guid> LifecycleReview(string action, bool valid = true, Guid? target = null, bool extra = false)
+            {
+                gateway.Script = (_, _) => Propose(extra ? """{"action":"publish","enable":true}""" :
+                    JsonSerializer.Serialize(new { action }), "propose_lifecycle");
+                var output = await Request(200, auth, cookie, target ?? fresh.Id, question: action + " this agent");
+                Assert.IsFalse(gateway.Requests.Last().Messages.Last().ToString().Contains("Private pilot instructions"));
+                if (!valid)
+                {
+                    StringAssert.Contains(output, "Nothing changed");
+                    return Guid.Empty;
+                }
+                StringAssert.Contains(output, "draft.review", output);
+                var card = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal");
+                Assert.AreEqual(action, card.GetProperty("action").GetString());
+                StringAssert.Contains(card.ToString(), "Availability");
+                return card.GetProperty("id").GetGuid();
+            }
+            async Task<Agent> Saved() => await db.Agents.AsNoTracking().SingleAsync(x => x.Id == fresh.Id);
+            await LifecycleReview("enable", false);
+            await LifecycleReview("delete", false);
+            await LifecycleReview("publish", false, extra: true);
+            await Decide(await LifecycleReview("publish"), false, 200, fresh.Id);
+            var expiredPublication = await LifecycleReview("publish");
+            clock.Offset = TimeSpan.FromMinutes(11);
+            await Decide(expiredPublication, true, 412, fresh.Id);
+            clock.Offset = TimeSpan.Zero;
+            var publish = await LifecycleReview("publish");
+            Assert.IsFalse((await Saved()).HasPublished);
+            await Decide(publish, true, 401, fresh.Id, second);
+            await Decide(publish, true, 409, own.Id);
+            await Decide(publish, true, 200, fresh.Id);
+            await Decide(publish, true, 409, fresh.Id);
+            Assert.IsTrue((await Saved()).HasPublished);
+            Assert.AreEqual("Disabled", (await Saved()).Status);
+            await LifecycleReview("publish", false);
+            await LifecycleReview("disable", false);
+            await Decide(await LifecycleReview("enable"), false, 200, fresh.Id);
+            var oldEnable = await LifecycleReview("enable");
+            db.HostedIntegrations.Add(new HostedIntegration { AgentId = fresh.Id, AccountId = a.Id, Name = "New backend" });
+            await db.SaveChangesAsync();
+            await Decide(oldEnable, true, 412, fresh.Id);
+            var enable = await LifecycleReview("enable");
+            Assert.AreEqual("Disabled", (await Saved()).Status);
+            await Decide(enable, true, 200, fresh.Id);
+            await Decide(enable, true, 409, fresh.Id);
+            Assert.AreEqual("Enabled", (await Saved()).Status);
+            await LifecycleReview("enable", false);
+            await Decide(await LifecycleReview("disable"), false, 200, fresh.Id);
+            var disable = await LifecycleReview("disable");
+            Assert.AreEqual("Enabled", (await Saved()).Status);
+            await Decide(disable, true, 200, fresh.Id);
+            Assert.AreEqual("Disabled", (await Saved()).Status);
+            Assert.AreEqual(3, await db.ManagementEvents.CountAsync(e => e.ResourceId == fresh.Id));
+            var stalePublish = await LifecycleReview("publish", target: own.Id);
+            draft.Name = "Revised";
+            await db.SaveChangesAsync();
+            await Decide(stalePublish, true, 412);
+            await Decide(await LifecycleReview("disable", target: own.Id), true, 200);
+            Assert.IsNull((await db.Agents.AsNoTracking().SingleAsync(x => x.Id == draft.Id)).DeletedUtc);
+            await Decide(await LifecycleReview("publish", target: own.Id), true, 200);
+            var publishedAgent = await db.Agents.AsNoTracking().SingleAsync(x => x.Id == own.Id);
+            Assert.AreEqual("Revised", publishedAgent.Name);
+            Assert.AreEqual("Disabled", publishedAgent.Status);
+            browser.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "b")], scheme));
+            gateway.Script = (_, _) => Propose("""{"action":"disable"}""", "propose_lifecycle");
+            var protectedAnswer = await Request(200, Reference(site.Id), second, site.Id, question: "Disable this agent");
+            Assert.IsFalse(gateway.Requests.Last().Tools!.Any(t => t["name"]!.ToString() == "propose_lifecycle"));
+            StringAssert.Contains(protectedAnswer, "Nothing changed");
+            return;
         }
         if (hosted)
         {

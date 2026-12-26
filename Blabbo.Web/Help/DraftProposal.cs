@@ -10,7 +10,7 @@ namespace Blabbo.Web.Help;
 
 // The model can describe an edit. It cannot address an account, select an agent,
 // decide a proposal, publish, or dispatch a management tool.
-internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null, SharedProposal? Shared = null, HostedProposal? Hosted = null)
+internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null, SharedProposal? Shared = null, HostedProposal? Hosted = null, LifecycleProposal? Lifecycle = null)
 {
     internal sealed record Created(Guid AgentId, bool Saved = true);
     internal sealed record Change(string Field, string Before, string After);
@@ -215,7 +215,12 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
         if (Card.Expires <= clock.GetUtcNow() || Version != AgentDetail.VersionTag(working, root))
             return Results.StatusCode(412);
 
-        if (Binding != null)
+        if (Lifecycle != null)
+        {
+            var error = await Lifecycle.ApplyAsync(this, root, working, help, db, drafts, services, clock, ct);
+            if (error != null) return error;
+        }
+        else if (Binding != null)
         {
             var catalog = await BindingProposal.LoadAsync(db, working, ct);
             if (catalog.Stamp() != Binding.Stamp) return Results.StatusCode(412);
@@ -239,10 +244,13 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
             if (!result.Success) return Results.StatusCode(result.Conflict ? 412 : 422);
         }
         db.ManagementEvents.Add(new ManagementEvent { AccountId = Owner, ActorId = user, ResourceId = id,
-            CreatedUtc = clock.GetUtcNow().UtcDateTime, Operation = Binding != null ? $"help.binding.{Binding.Kind}.{Binding.Action}" :
+            CreatedUtc = clock.GetUtcNow().UtcDateTime, Operation = Lifecycle != null ? $"help.agent.{Lifecycle.Action}" : Binding != null ? $"help.binding.{Binding.Kind}.{Binding.Action}" :
                 Knowledge == null ? "help.draft.approved" : $"help.knowledge.{Knowledge.Action}", RequestId = Card.Id });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        if (Lifecycle != null)
+            return Results.Ok(new { saved = true, name = Lifecycle.Action == "publish" ? working.Name : root.Name,
+                enabled = Lifecycle.Action == "publish" ? root.Status == "Enabled" : Lifecycle.Action == "enable" });
         return Results.Ok(new { saved = true });
     }
 }
