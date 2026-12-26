@@ -10,8 +10,9 @@ namespace Blabbo.Web.Help;
 
 // The model can describe an edit. It cannot address an account, select an agent,
 // decide a proposal, publish, or dispatch a management tool.
-internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null)
+internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null)
 {
+    internal sealed record Created(Guid AgentId, bool Saved = true);
     internal sealed record Change(string Field, string Before, string After);
     internal sealed record Review(Guid Id, Guid AgentId, string AgentName, DateTimeOffset Expires, Change[] Changes, string? Action = null);
 
@@ -164,10 +165,21 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
     {
         var id = Card.AgentId;
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-        if (db.Database.IsSqlServer())
+        if (Creation == null && db.Database.IsSqlServer())
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT Id FROM dbo.Agent WITH (UPDLOCK) WHERE Id={id} AND AccountId={Owner}", ct);
         if (!await db.Accounts.AnyAsync(a => a.Id == Owner && a.OwnerUserId == user && a.Status == "Active", ct))
             return Results.StatusCode(403);
+        if (Creation != null)
+        {
+            if (Card.Expires <= clock.GetUtcNow()) return Results.StatusCode(412);
+            var created = await Creation.ApplyAsync(db, Owner, drafts, services, ct);
+            if (created == null) return Results.StatusCode(412);
+            db.ManagementEvents.Add(new ManagementEvent { AccountId = Owner, ActorId = user, ResourceId = created.Value,
+                CreatedUtc = clock.GetUtcNow().UtcDateTime, Operation = "help.agent.create", RequestId = Card.Id });
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return Results.Ok(new Created(created.Value));
+        }
         var root = await db.Agents.AsNoTracking().Include(a => a.Origins).SingleOrDefaultAsync(a =>
             a.Id == id && a.AccountId == Owner && a.DeletedUtc == null && a.DraftOfId == null, ct);
         if (root == null) return Results.NotFound();

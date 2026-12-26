@@ -115,6 +115,18 @@ async function run() {
   approve.click();
   await until(() => doc().body.innerText.includes('Draft saved.'), 'save');
   check(JSON.stringify(decisions) === '[false,true]', 'incorrect decisions');
+  const picker = doc().querySelector('.help-mode select');
+  picker.value = Array.from(picker.options).find(o => o.text === '+ New agent').value;
+  picker.dispatchEvent(new Event('change'));
+  check(doc().querySelector('.help-settings').hidden, 'existing settings offered for new agent');
+  await ask(root, 'Create an agent called Support Buddy with Haiku, blue and Pilot');
+  check(card() && doc().body.innerText.includes('#2563EB') && doc().body.innerText.includes('Approve and create draft'), 'missing batch');
+  check(decisions.length === 2, 'unexpected create before approval');
+  const create = card().querySelector('.approve');
+  create.click();
+  create.click();
+  await until(() => doc().body.innerText.includes('Draft created. Nothing published.'), 'create draft');
+  check(picker.value === 'buddy' && decisions.length === 3 && doc().querySelector('a[href="/Agents/Edit/buddy"]'), 'incorrect created target or duplicate save');
   check(!JSON.stringify(sessionStorage).includes('private answer'), 'private response stored');
   mode().click();
   await until(() => doc().body.innerText.includes('restored question') && !mode().disabled, 'manual mode');

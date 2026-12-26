@@ -58,6 +58,14 @@ In **My agents**, try “Change the widget title to Customer support” or “Se
 
 Haiku receives your question, up to four recent exchanges for the selected agent and selected settings including model choices, limits, origins, colors, skill and tool names, and knowledge assignment summaries where available. The comparison stays in the signed-in interface. Haiku receives saved instructions and description only when you check the sharing option. Help cannot inspect document contents, visitor chats or credentials. Avoid secrets in your questions. Private answers stay separate from visitor transcripts. **New** starts fresh. Sign-out, an account switch or 30 minutes of Help inactivity ends access.
 
+### Create a draft in one review
+
+Sign in and choose **My agents → + New agent** in Blabbo Help. Try “Create a customer support agent named Support Buddy. Use Haiku, a blue launcher and the Blabbo README library.” Substitute the exact name of a Ready library in your workspace or omit the library. Help sends your question and available library names to Haiku. It does not send library contents. Library assignment requires knowledge access.
+
+Check the name, locked model family, primary color (blue defaults to `#2563EB`) and optional preview library. Visitors cannot change the model. Other settings use editor defaults. **Approve and create draft** saves everything together. **Decline** creates nothing. If the name is in use or the library has changed, request another review. Avoid resubmitting after a lost connection until you check Agents.
+
+**Open editor** takes you to the new disabled draft. Add instructions and preview it there. Preview can use indexed sources and future updates in the assigned library. No sources are approved for visitors, even if another agent uses them. Approve sources, publish and enable separately.
+
 ### Add knowledge through Blabbo Help
 
 Sign in to a knowledge pilot account. Open **My agents** and select the intended agent. Each request gets its own review. You can decline any step without undoing previously approved steps.
