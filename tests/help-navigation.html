@@ -137,6 +137,17 @@ async function run() {
     card().querySelector('.approve').textContent === 'Approve shared change' && decisions.length === 4, 'unsafe shared review');
   card().querySelector('.approve').click();
   await until(() => doc().querySelector('a[href="/Skills/Edit/welcome"]') && decisions.length === 5, 'shared editor link');
+  await ask(root, 'Discover MCP tools for Demo');
+  check(card().querySelector('.approve').textContent === 'Approve discovery' && decisions.length === 5 &&
+    doc().body.innerText.includes('https://example.org/mcp'), 'external review missing');
+  card().querySelector('button:not(.approve)').click();
+  await until(() => doc().body.innerText.includes('No external request sent.') && decisions[5] === false, 'decline discovery');
+  await ask(root, 'Discover MCP tools for Demo');
+  const discover = card().querySelector('.approve');
+  discover.click();
+  discover.click();
+  await until(() => doc().body.innerText.includes('lookup — <img src=x>') && decisions.length === 7, 'discovery results');
+  check(!doc().querySelector('.draft-info img') && decisions[6] === true, 'untrusted markup or duplicate decision');
   check(!JSON.stringify(sessionStorage).includes('private answer'), 'private response stored');
   mode().click();
   await until(() => doc().body.innerText.includes('restored question') && !mode().disabled, 'manual mode');

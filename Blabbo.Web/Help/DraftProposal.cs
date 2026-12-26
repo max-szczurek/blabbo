@@ -164,6 +164,12 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
         TimeProvider clock, IServiceProvider services, CancellationToken ct, Guid help)
     {
         var id = Card.AgentId;
+        if (Shared?.Probe is { } probe)
+        {
+            if (!await db.Accounts.AnyAsync(a => a.Id == Owner && a.OwnerUserId == user && a.Status == "Active", ct))
+                return Results.StatusCode(403);
+            return await probe.RunAsync(this, db, services.GetRequiredService<Blabbo.Core.Mcp.IConnectionService>(), user, clock, ct);
+        }
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         if (Creation == null && Shared == null && db.Database.IsSqlServer())
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT Id FROM dbo.Agent WITH (UPDLOCK) WHERE Id={id} AND AccountId={Owner}", ct);

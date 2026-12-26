@@ -107,6 +107,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         var bindings = shared || creating || target.Id == site.Id ? null : await BindingProposal.LoadAsync(db, draft ?? target, ct);
         object snapshot = shared ? await SharedProposal.CatalogAsync(db, owner.Value, ct) : creating ? new { readyLibraries = CreateAgentProposal.Available(catalog).Select(l => l.Name) } : new
         {
+            settingsErrors = AgentService.Validate(AgentService.ToInput(draft ?? target), out _, out _),
             bindingCatalog = bindings?.ForModel(),
             knowledgeCatalog = catalog?.ForModel(),
             editableText = includeText ? new { (draft ?? target).SystemPrompt, (draft ?? target).Description } : null,
@@ -248,6 +249,10 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             from published and enabled. Explain configuration implications concisely. Missing or null data is unavailable.
             For explicit requests to change editor settings, call propose_draft once with only requested values.
             Use propose_binding for one explicitly requested existing skill, HTTP tool or MCP tool assignment or removal.
+            For pre-publication checks, explain settingsErrors for the working version, required knowledge readiness,
+            visitor approvals and tool confirmation settings. This is a local check, never claim a live test or publication.
+            Recommend tools from bindingCatalog by name for the user's task. Flag inferred capabilities and ask them to
+            verify descriptions in Connections. For testing or discovery direct them to Shared resources.
             Use exact bindingCatalog names. For MCP ask which tool to assign if missing. Removing a connection
             detaches all its tools. Never infer permission to do that from a request to remove one tool.
             All new tools require confirmation. Never create, execute, edit or delete a shared resource.

@@ -1,3 +1,6 @@
+using Blabbo.Core.Mcp;
+using Blabbo.Core.HttpTools;
+using System.Text.Json.Nodes;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
@@ -21,6 +24,25 @@ namespace Blabbo.Tests.Unit;
 
 public sealed partial class ManagementWriteTests
 {
+    private sealed class ConnectionChecks : IMcpGateway, IHttpToolRunner
+    {
+        public int Lists, Gets;
+        public Task<IReadOnlyList<McpToolInfo>> ListToolsAsync(ConnectionAccess access, CancellationToken ct)
+        {
+            Lists++;
+            return Task.FromResult<IReadOnlyList<McpToolInfo>>([new("lookup", "Find", "Public lookup", "{}", null)]);
+        }
+        public Task<(bool Ok, string Message)> PingAsync(ConnectionAccess access, CancellationToken ct)
+        {
+            Gets++;
+            return Task.FromResult((true, "Reachable"));
+        }
+        public Task<McpCallResult> CallToolAsync(ConnectionAccess access, string toolName, JsonObject arguments, CancellationToken ct)
+            => throw new AssertFailedException();
+        public Task<HttpToolResult> RunAsync(ConnectionAccess access, HttpToolExecution exec, JsonObject args, CancellationToken ct)
+            => throw new AssertFailedException();
+    }
+
     private sealed class HelpClock : TimeProvider
     {
         public TimeSpan Offset;
@@ -42,11 +64,12 @@ public sealed partial class ManagementWriteTests
     }
 
     [TestMethod]
-    [DataRow(false, false, false)]
-    [DataRow(true, false, false)]
-    [DataRow(false, true, false)]
-    [DataRow(false, false, true)]
-    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared)
+    [DataRow(false, false, false, false)]
+    [DataRow(true, false, false, false)]
+    [DataRow(false, true, false, false)]
+    [DataRow(false, false, true, false)]
+    [DataRow(false, false, false, true)]
+    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
         await connection.OpenAsync();
@@ -68,6 +91,9 @@ public sealed partial class ManagementWriteTests
         var services = builder.Services;
         services.AddScoped<BlabboDbContext>(_ => new FixtureDb(options));
         Blabbo.Core.ServiceCollectionExtensions.AddBlabboCore(services);
+        var checks = new ConnectionChecks();
+        services.AddSingleton<IMcpGateway>(checks);
+        services.AddSingleton<IHttpToolRunner>(checks);
         var clock = new HelpClock();
         services.AddSingleton<TimeProvider>(clock);
         services.AddSingleton<Blabbo.Core.Security.IKeyWrapper, Blabbo.Core.Security.LocalKeyWrapper>();
@@ -155,7 +181,7 @@ public sealed partial class ManagementWriteTests
         Assert.AreEqual(pilot ? 2 : 1, call.Tools!.Count);
         StringAssert.Contains(call.ModelId, "haiku");
         var payload = call.Messages.Single().ToString();
-        foreach (var expected in new[] { "Owned", "Revision", "sonnet", "opus" }) StringAssert.Contains(payload, expected);
+        foreach (var expected in new[] { "Owned", "Revision", "sonnet", "opus", "settingsErrors" }) StringAssert.Contains(payload, expected);
         foreach (var secret in new[] { "private instruction", "private description", "Foreign", "example-credential", a.Id.ToString() })
             Assert.IsFalse(payload.Contains(secret));
         StringAssert.Contains(await Request(200, auth, cookie), "Hello");
@@ -204,7 +230,7 @@ public sealed partial class ManagementWriteTests
             using var response = await client.SendAsync(req);
             Assert.AreEqual(expected, (int)response.StatusCode, await response.Content.ReadAsStringAsync());
         }
-        if (shared)
+        if (shared || probes)
         {
             var picker = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
             db.SkillFiles.Add(new SkillFile { AccountId = b.Id, FileName = "hidden.md", Content = "another owner" });
@@ -214,7 +240,7 @@ public sealed partial class ManagementWriteTests
                 gateway.Script = (_, _) => Propose(JsonSerializer.Serialize(values), "shared_" + tool);
                 var output = await Request(200, auth, cookie, picker, question: "Prepare a shared review https://example.org/api");
                 var request = gateway.Requests.Last();
-                Assert.AreEqual(3, request.Tools!.Count);
+                Assert.AreEqual(4, request.Tools!.Count);
                 var snapshot = request.Messages.Last().ToString();
                 foreach (var secret in new[] { "hidden.md", "private instruction", "original body", "private-header", "hidden-path" })
                     Assert.IsFalse(snapshot.Contains(secret));
@@ -226,10 +252,45 @@ public sealed partial class ManagementWriteTests
                 }
                 StringAssert.Contains(output, "event: draft.review", output);
                 var card = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal");
-                Assert.AreEqual("shared", card.GetProperty("action").GetString());
+                Assert.AreEqual(tool == "probe" ? JsonSerializer.SerializeToElement(values).GetProperty("action").GetString() : "shared", card.GetProperty("action").GetString());
                 StringAssert.Contains(card.ToString(), expected);
                 Assert.IsFalse(card.ToString().Contains("private-header"));
                 return card.GetProperty("id").GetGuid();
+            }
+            const string url = "https://example.org/api";
+            if (probes)
+            {
+                var probeShop = new Connection { AccountId = a.Id, Name = "Shop", Kind = "Http", BaseUrl = url,
+                    StaticHeadersJson = """{"X-Private":"private-header"}""" };
+                db.AddRange(probeShop, new Connection { AccountId = a.Id, Name = "Orders", BaseUrl = url });
+                var test = new { action = "test", name = "Shop" };
+                var discover = new { action = "discover", name = "Orders" };
+                db.Connections.Add(new Connection { AccountId = b.Id, Name = "Other", BaseUrl = url });
+                await db.SaveChangesAsync();
+                await Prepare("probe", new { action = "test", name = "Other" });
+                await Prepare("probe", new { action = "discover", name = "Shop" });
+                await Prepare("probe", new { action = "test", name = "Shop", approve = true });
+                await Decide(await Prepare("probe", discover, "tools/list"), false, 200, picker);
+                var staleProbe = await Prepare("probe", test, "HTTP GET");
+                probeShop.StaticHeadersJson = "{}";
+                await db.SaveChangesAsync();
+                await Decide(staleProbe, true, 412, picker);
+                var approved = await Prepare("probe", test, url);
+                Assert.AreEqual(0, checks.Gets + checks.Lists);
+                await Decide(approved, true, 200, picker);
+                await Decide(approved, true, 409, picker);
+                Assert.AreEqual(1, checks.Gets);
+                await Decide(await Prepare("probe", new { action = "test", name = "Orders" }, "tools/list"), true, 200, picker);
+                Assert.AreEqual(1, checks.Lists);
+                Assert.IsFalse(await db.McpToolSnapshots.AnyAsync());
+                var discovery = await Prepare("probe", discover, "refresh");
+                Assert.AreEqual(1, checks.Lists);
+                await Decide(discovery, true, 200, picker);
+                await Decide(discovery, true, 409, picker);
+                Assert.AreEqual(2, checks.Lists);
+                Assert.AreEqual("lookup", (await db.McpToolSnapshots.SingleAsync()).ToolName);
+                Assert.AreEqual(3, await db.ManagementEvents.CountAsync(e => e.Operation.StartsWith("help.connection.")));
+                return;
             }
             await Prepare("skill", new { action = "update", name = "hidden.md", mode = "replace", content = "bad" });
             var skill = new { action = "create", name = "greeting.md", content = "original body" };
@@ -252,7 +313,6 @@ public sealed partial class ManagementWriteTests
             Assert.AreEqual(1, (await db.SkillFiles.AsNoTracking().SingleAsync(s => s.Id == savedSkill.Id)).Version);
             await Decide(await Prepare("skill", append, "Owned"), true, 200, picker);
             Assert.AreEqual("original body\n\nUse short sentences.", (await db.SkillFiles.AsNoTracking().SingleAsync(s => s.Id == savedSkill.Id)).Content);
-            const string url = "https://example.org/api";
             await Prepare("connection", new { action = "create", name = "Unknown", kind = "Mcp", baseUrl = "https://invented.example/" });
             await Prepare("connection", new { action = "create", name = "Shop", kind = "Http", baseUrl = url, bearerToken = "bad" });
             await Decide(await Prepare("connection", new { action = "create", name = "Shop", kind = "Http", baseUrl = url }, url), true, 200, picker);
