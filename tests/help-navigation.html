@@ -171,6 +171,18 @@ async function run() {
   check(card().querySelector('.approve').textContent === 'Approve revocation' && decisions.length === 9, 'premature revoke');
   card().querySelector('.approve').click();
   await until(() => doc().body.innerText.includes('Key revoked.') && decisions.length === 10, 'revocation');
+  picker.value = 'one';
+  picker.dispatchEvent(new Event('change'));
+  for (const [action, label, status] of [['publish','publication','Disabled'],['enable','enabling','Enabled'],['disable','disabling','Disabled']]) {
+    const baseline = decisions.length;
+    await ask(root, action);
+    const button = card().querySelector('.approve');
+    check(button.textContent === 'Approve ' + label && decisions.length === baseline, 'premature ' + action);
+    button.click();
+    button.click();
+    await until(() => !card() && decisions.length === baseline + 1 &&
+      picker.selectedOptions[0].text === 'Only mine · ' + status, 'status after ' + action);
+  }
   check(!JSON.stringify(sessionStorage).includes('private answer'), 'private response stored');
   mode().click();
   await until(() => doc().body.innerText.includes('restored question') && !mode().disabled, 'manual mode');

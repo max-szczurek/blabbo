@@ -45,7 +45,7 @@ Try “Which model do visitors get and can they change it?”, “What changed i
 
 ### Review a proposed change
 
-In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Choose **Shared resources** for workspace definitions. Choose **Hosted integrations** to create an integration or manage server keys. Use the editor to edit existing integrations, enable agents or publish.
+In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Choose **Shared resources** for workspace definitions. Choose **Hosted integrations** to create an integration or manage server keys. Use the editor to edit existing integrations. Select an agent in My agents for publication and availability reviews.
 
 - For a description or instruction edit, check **Share instructions and description with Haiku once** before sending. This includes the selected agent’s saved draft text (or published text if no draft exists) in that request. The checkbox resets after sending. Avoid including secrets. For long rewrites that exceed the response budget, use **Open editor**.
 - Try “Allow web search only on docs.example.com, up to three searches per turn” or “Allow two PDF attachments, 4 MiB each and 8 MiB total.” Check the complete new list when changing domains, origins, file types or model families. Choosing unrestricted search clears the domain filter.
@@ -107,6 +107,16 @@ In **My agents**, choose the agent you want to change. Ask “Which skills and t
 
 Check the agent, resource, connection and access change on the review card. Declining makes no change. Approval updates the private draft only. Preview can use assigned tools and may contact external services after confirmation. Saving the assignment itself runs no tools. Removing an assignment preserves its shared definition. Published agents keep their current access until you publish again. If the catalog or agent changed, request a new review. Review changed MCP schemas in the editor.
 
+### Publish, enable or disable through Blabbo Help
+
+Sign in, open **My agents** and select the agent by name. Save any open edits and preview the draft first. Request one action at a time. Check the agent name, status, allowed sites, hosted integrations, tools and approved knowledge sources on the review card. Only the approval button applies the change. Typing “yes” in Help does not approve a review.
+
+- **“Publish this draft.”** Check the saved settings and assignment changes. The first publication shows the initial settings. **Approve publication** promotes the entire saved draft, including its visitor approvals. An enabled agent starts serving the new version immediately. A disabled agent stays disabled. Publication does not enable an agent.
+- **“Enable this agent.”** **Approve enabling** makes the published version available to permitted websites and enabled hosted integrations. It does not publish pending draft edits. Check your provider key, origins and usage limits before enabling.
+- **“Disable this agent.”** **Approve disabling** stops new visitor and hosted requests. The published version, private draft, integrations and keys remain saved. Re-enabling is a separate decision. Revoke unwanted server keys separately.
+
+**Decline** cancels the proposed action. Ask again if the ten-minute review expires or settings or access change. A new question replaces the pending review. If publication fails, check source approvals, sync status and tool assignments in the editor. Reload any open editor after approval. The platform’s own Blabbo Help agent is protected from these actions.
+
 ### Add knowledge through Blabbo Help
 
 Sign in to a knowledge pilot account. Open **My agents** and select the intended agent. Each request gets its own review. You can decline any step without undoing previously approved steps.
@@ -114,7 +124,7 @@ Sign in to a knowledge pilot account. Open **My agents** and select the intended
 1. Ask “Add https://example.com/guide to a new knowledge library named Product guide.” Substitute a real public HTTPS page you have permission to index. Check the library and full page address. **Approve and index page** authorizes Bedrock indexing and possible charges. Only that page is queued. It starts as preview only. This creates a workspace resource, even if you later discard the agent draft.
 2. Ask “Assign Product guide to this agent.” Check the library and select **Approve and save draft**. This gives private preview access to the library, including later indexed sources. No visitor access is added. Check **Knowledge** for indexing progress. Wait for **Ready** and test the source in Preview.
 3. Ask “Prepare visitor approval for the example.com source in Product guide.” Check the exact source, crawl scope and indexing time. **Approve and save draft** makes that source eligible for selection in this workspace if needed, and approves the indexed version for this agent’s draft. No other agent gets approval.
-4. Review the full draft in the editor and publish separately when ready. Visitors need an enabled, published agent. Approval in Help alone never publishes.
+4. Review the full draft and publish separately when ready. Visitors need an enabled, published agent. Approving a source alone never publishes.
 
 Use **Knowledge** for file uploads, pasted text, direct document imports, broader crawls, replacement and removal. Help can assign libraries containing these sources and propose approval for an indexed source by name. If names are ambiguous or changing the library would invalidate existing approvals, use the editor to review the impact. Automatic Help manual libraries are reserved. If a page, draft or library changes during review, request a fresh proposal.
 
