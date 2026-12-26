@@ -42,9 +42,10 @@ public sealed partial class ManagementWriteTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
         await connection.OpenAsync();
@@ -201,6 +202,71 @@ public sealed partial class ManagementWriteTests
                 : JsonContent.Create(new { proposalId = proposal, approve });
             using var response = await client.SendAsync(req);
             Assert.AreEqual(expected, (int)response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+        if (bindings)
+        {
+            var skill = new SkillFile { AccountId = a.Id, DisplayName = "Tone", FileName = "tone.md", Content = "secret-body" };
+            var foreignSkill = new SkillFile { AccountId = b.Id, DisplayName = "Other account" };
+            var http = new Connection { AccountId = a.Id, Name = "Shop", Kind = "Http", BaseUrl = "https://unshared.example" };
+            var mcp = new Connection { AccountId = a.Id, Name = "Orders", StaticHeadersJson = "secret-header" };
+            var lookup = new HttpTool { AccountId = a.Id, ConnectionId = http.Id, Name = "lookup", ExecutionConfigJson = "secret-config" };
+            var find = new McpToolSnapshot { AccountId = a.Id, ConnectionId = mcp.Id, ToolName = "find", SchemaHash = [1] };
+            db.AddRange(skill, foreignSkill, http, mcp, lookup, find);
+            await db.SaveChangesAsync();
+            async Task<Guid> Bind(string action, string kind, string name, bool valid = true)
+            {
+                var input = new Dictionary<string, string> { ["action"] = action, ["kind"] = kind, ["name"] = name };
+                if (kind == "mcp") input["connection"] = "Orders";
+                gateway.Script = (_, _) => Propose(JsonSerializer.Serialize(input), "propose_binding");
+                var output = await Request(200, auth, cookie, own.Id, question: $"{action} {kind} {name}");
+                var context = gateway.Requests.Last().Messages.Last().ToString();
+                foreach (var value in new[] { "secret-body", "unshared.example", "secret-header", "secret-config", mcp.Id.ToString() })
+                    Assert.IsFalse(context.Contains(value));
+                if (!valid)
+                {
+                    StringAssert.Contains(output, "No changes saved");
+                    return Guid.Empty;
+                }
+                StringAssert.Contains(output, "event: draft.review", output);
+                var card = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal");
+                Assert.AreEqual("binding", card.GetProperty("action").GetString());
+                StringAssert.Contains(card.ToString(), name);
+                return card.GetProperty("id").GetGuid();
+            }
+            await Bind("assign", "skill", "Other account", false);
+            var rejectedSkill = await Bind("assign", "skill", "Tone");
+            await Decide(rejectedSkill, false, 200);
+            Assert.IsFalse(await db.AgentSkills.AnyAsync());
+            var staleSkill = await Bind("assign", "skill", "Tone");
+            skill.Version++;
+            await db.SaveChangesAsync();
+            await Decide(staleSkill, true, 412);
+            var first = await Bind("assign", "skill", "Tone");
+            await Decide(first, true, 200);
+            await Decide(first, true, 409);
+            await Bind("assign", "skill", "Tone", false);
+            await Decide(await Bind("assign", "http", "lookup"), true, 200);
+            var schemaReview = await Bind("assign", "mcp", "find");
+            find.SchemaHash = [2];
+            await db.SaveChangesAsync();
+            await Decide(schemaReview, true, 412);
+            Assert.IsFalse(await db.AgentConnections.AnyAsync());
+            await Decide(await Bind("assign", "mcp", "find"), true, 200);
+            Assert.AreEqual(draft.Id, (await db.AgentSkills.SingleAsync()).AgentId);
+            var tool = await db.AgentHttpTools.AsNoTracking().SingleAsync();
+            Assert.IsTrue(tool.AgentId == draft.Id && tool.RequiresConfirmation);
+            Assert.AreEqual(draft.Id, (await db.AgentConnections.AsNoTracking().SingleAsync()).AgentId);
+            Assert.IsTrue((await db.AgentMcpTools.AsNoTracking().SingleAsync()).RequiresConfirmation);
+            await Decide(await Bind("remove", "skill", "Tone"), true, 200);
+            await Decide(await Bind("remove", "http", "lookup"), true, 200);
+            await Decide(await Bind("remove", "mcp", "find"), true, 200);
+            Assert.IsFalse(await db.AgentConnections.AnyAsync() || await db.AgentSkills.AnyAsync() || await db.AgentHttpTools.AnyAsync());
+            await Decide(await Bind("assign", "mcp", "find"), true, 200);
+            await Decide(await Bind("remove", "connection", "Orders"), true, 200);
+            Assert.IsFalse(await db.AgentConnections.AnyAsync());
+            Assert.AreEqual(8, await db.ManagementEvents.CountAsync(e => e.Operation.StartsWith("help.binding.")));
+            Assert.IsTrue(await db.HttpTools.AnyAsync(t => t.Id == lookup.Id && t.DeletedUtc == null));
+            return;
         }
         if (pilot)
         {

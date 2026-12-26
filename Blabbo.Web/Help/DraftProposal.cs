@@ -10,7 +10,7 @@ namespace Blabbo.Web.Help;
 
 // The model can describe an edit. It cannot address an account, select an agent,
 // decide a proposal, publish, or dispatch a management tool.
-internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null)
+internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null)
 {
     internal sealed record Created(Guid AgentId, bool Saved = true);
     internal sealed record Change(string Field, string Before, string After);
@@ -187,7 +187,15 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
         if (Card.Expires <= clock.GetUtcNow() || Version != AgentDetail.VersionTag(working, root))
             return Results.StatusCode(412);
 
-        if (Knowledge != null)
+        if (Binding != null)
+        {
+            var catalog = await BindingProposal.LoadAsync(db, working, ct);
+            if (catalog.Stamp() != Binding.Stamp) return Results.StatusCode(412);
+            var errors = await Blabbo.Web.Services.ManagementBindings.SaveSelectionAsync(services, Owner, id,
+                working.ConcurrencyStamp, Binding.Next, ct, Binding.Kind);
+            if (errors.Count != 0) return Results.UnprocessableEntity(new { message = errors[0] });
+        }
+        else if (Knowledge != null)
         {
             try { await Knowledge.ApplyAsync(db, working, id, services, ct); }
             catch (DbUpdateConcurrencyException) { return Results.StatusCode(412); }
@@ -203,7 +211,8 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
             if (!result.Success) return Results.StatusCode(result.Conflict ? 412 : 422);
         }
         db.ManagementEvents.Add(new ManagementEvent { AccountId = Owner, ActorId = user, ResourceId = id,
-            CreatedUtc = clock.GetUtcNow().UtcDateTime, Operation = Knowledge == null ? "help.draft.approved" : $"help.knowledge.{Knowledge.Action}", RequestId = Card.Id });
+            CreatedUtc = clock.GetUtcNow().UtcDateTime, Operation = Binding != null ? $"help.binding.{Binding.Kind}.{Binding.Action}" :
+                Knowledge == null ? "help.draft.approved" : $"help.knowledge.{Knowledge.Action}", RequestId = Card.Id });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return Results.Ok(new { saved = true });

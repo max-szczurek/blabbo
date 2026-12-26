@@ -39,6 +39,12 @@ window.fetch = async (url, options) => {
     parent.decisions.push(decision.approve);
     return Response.json({saved:decision.approve});
   }
+  if (url.endsWith('/help/agents/one/ask') && JSON.parse(options.body).text === 'Assign lookup') {
+    const review = {id:'review',action:'binding',agentId:'one',agentName:'Only mine',expires:new Date(Date.now()+600000),
+      changes:[{field:'HTTP tool - lookup',before:'Unassigned',after:'Enabled with confirmation'}]};
+    return new Response('event: draft.review\\ndata: '+JSON.stringify(review)+'\\n\\n',
+      {headers:{'Content-Type':'text/event-stream'}});
+  }
   if (url.endsWith('/help/agents/one/ask') && JSON.parse(options.body).text === 'Change title') {
     const review = {id:'review',agentId:'one',agentName:'Only mine',expires:new Date(Date.now()+600000),
       changes:[{field:'Widget title',before:'Original',after:'<b>Proposed</b>'}]};
