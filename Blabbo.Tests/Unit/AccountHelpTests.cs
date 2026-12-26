@@ -42,10 +42,11 @@ public sealed partial class ManagementWriteTests
     }
 
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(false, true)]
-    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings)
+    [DataRow(false, false, false)]
+    [DataRow(true, false, false)]
+    [DataRow(false, true, false)]
+    [DataRow(false, false, true)]
+    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
         await connection.OpenAsync();
@@ -202,6 +203,86 @@ public sealed partial class ManagementWriteTests
                 : JsonContent.Create(new { proposalId = proposal, approve });
             using var response = await client.SendAsync(req);
             Assert.AreEqual(expected, (int)response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+        if (shared)
+        {
+            var picker = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
+            db.SkillFiles.Add(new SkillFile { AccountId = b.Id, FileName = "hidden.md", Content = "another owner" });
+            await db.SaveChangesAsync();
+            async Task<Guid> Prepare(string tool, object values, string? expected = null)
+            {
+                gateway.Script = (_, _) => Propose(JsonSerializer.Serialize(values), "shared_" + tool);
+                var output = await Request(200, auth, cookie, picker, question: "Prepare a shared review https://example.org/api");
+                var request = gateway.Requests.Last();
+                Assert.AreEqual(3, request.Tools!.Count);
+                var snapshot = request.Messages.Last().ToString();
+                foreach (var secret in new[] { "hidden.md", "private instruction", "original body", "private-header", "hidden-path" })
+                    Assert.IsFalse(snapshot.Contains(secret));
+                if (expected == null)
+                {
+                    StringAssert.Contains(output, "No changes saved", output);
+                    Assert.IsFalse(output.Contains("draft.review"));
+                    return Guid.Empty;
+                }
+                StringAssert.Contains(output, "event: draft.review", output);
+                var card = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal");
+                Assert.AreEqual("shared", card.GetProperty("action").GetString());
+                StringAssert.Contains(card.ToString(), expected);
+                Assert.IsFalse(card.ToString().Contains("private-header"));
+                return card.GetProperty("id").GetGuid();
+            }
+            await Prepare("skill", new { action = "update", name = "hidden.md", mode = "replace", content = "bad" });
+            var skill = new { action = "create", name = "greeting.md", content = "original body" };
+            var declined = await Prepare("skill", skill, "original body");
+            await Decide(declined, false, 200, picker);
+            await Decide(declined, true, 409, picker);
+            var add = await Prepare("skill", skill, "original body");
+            await Decide(add, true, 401, picker, second);
+            await Decide(add, true, 409, own.Id);
+            Assert.IsFalse(await db.SkillFiles.AnyAsync(s => s.AccountId == a.Id));
+            await Decide(add, true, 200, picker);
+            await Decide(add, true, 409, picker);
+            await Prepare("skill", skill);
+            var savedSkill = await db.SkillFiles.AsNoTracking().SingleAsync(s => s.AccountId == a.Id);
+            var append = new { action = "update", name = skill.name, mode = "append", content = "Use short sentences." };
+            var staleImpact = await Prepare("skill", append, "original body");
+            db.AgentSkills.Add(new AgentSkill { AgentId = own.Id, SkillFileId = savedSkill.Id, AccountId = a.Id });
+            await db.SaveChangesAsync();
+            await Decide(staleImpact, true, 412, picker);
+            Assert.AreEqual(1, (await db.SkillFiles.AsNoTracking().SingleAsync(s => s.Id == savedSkill.Id)).Version);
+            await Decide(await Prepare("skill", append, "Owned"), true, 200, picker);
+            Assert.AreEqual("original body\n\nUse short sentences.", (await db.SkillFiles.AsNoTracking().SingleAsync(s => s.Id == savedSkill.Id)).Content);
+            const string url = "https://example.org/api";
+            await Prepare("connection", new { action = "create", name = "Unknown", kind = "Mcp", baseUrl = "https://invented.example/" });
+            await Prepare("connection", new { action = "create", name = "Shop", kind = "Http", baseUrl = url, bearerToken = "bad" });
+            await Decide(await Prepare("connection", new { action = "create", name = "Shop", kind = "Http", baseUrl = url }, url), true, 200, picker);
+            await Decide(await Prepare("connection", new { action = "create", name = "Orders", kind = "Mcp", baseUrl = url }, "Mcp"), true, 200, picker);
+            var shop = await db.Connections.SingleAsync(x => x.Name == "Shop");
+            db.HostedIntegrations.Add(new HostedIntegration { Name = "Live host", AccountId = a.Id, AgentId = own.Id,
+                ConnectionId = (await db.Connections.SingleAsync(x => x.Name == "Orders")).Id });
+            shop.StaticHeadersJson = """{"X-Private":"private-header"}""";
+            await db.SaveChangesAsync();
+            var hostedReview = await Prepare("connection", new { action = "update", name = "Orders", newName = "Order lookup" }, "Live host");
+            await Decide(hostedReview, false, 200, picker);
+            var createTool = new { action = "create", name = "lookup", connection = "Shop", description = "Look up an order",
+                method = "GET", path = "/orders/{id}", parameters = new[] { new { name = "id", @in = "path", type = "string", required = true } } };
+            await Decide(await Prepare("http", createTool, "/orders/{id}"), true, 200, picker);
+            var lookup = await db.HttpTools.AsNoTracking().SingleAsync();
+            Assert.AreEqual(shop.Id, lookup.ConnectionId);
+            Assert.IsFalse(await db.AgentHttpTools.AnyAsync());
+            db.AgentHttpTools.Add(new AgentHttpTool { AgentId = own.Id, HttpToolId = lookup.Id, AccountId = a.Id });
+            await db.SaveChangesAsync();
+            await Prepare("connection", new { action = "update", name = "Shop", baseUrl = url });
+            await Decide(await Prepare("connection", new { action = "update", name = "Shop", timeoutSeconds = 12 }, "Owned"), true, 200, picker);
+            var updatedShop = await db.Connections.AsNoTracking().SingleAsync(x => x.Id == shop.Id);
+            Assert.AreEqual(12, updatedShop.TimeoutSeconds);
+            StringAssert.Contains(updatedShop.StaticHeadersJson!, "private-header");
+            await Decide(await Prepare("http", new { action = "update", name = "lookup", displayName = "Order status" }, "Owned"), true, 200, picker);
+            var updatedTool = await db.HttpTools.AsNoTracking().SingleAsync();
+            Assert.AreEqual("Order status", updatedTool.DisplayName);
+            Assert.AreEqual(lookup.ExecutionConfigJson, updatedTool.ExecutionConfigJson);
+            Assert.AreEqual(7, await db.ManagementEvents.CountAsync(e => e.Operation.StartsWith("help.shared_")));
+            return;
         }
         if (bindings)
         {

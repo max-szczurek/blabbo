@@ -66,7 +66,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 !ReferenceEquals(Interlocked.CompareExchange(ref entry.Pending, null, pending), pending))
                 return Results.Conflict();
             if (!decision.Approve) return Results.Ok(new { saved = false });
-            var result = await pending.SaveAsync(db, ctx.RequestServices.GetRequiredService<AgentDraftService>(), user, clock, ctx.RequestServices, ct);
+            var result = await pending.SaveAsync(db, ctx.RequestServices.GetRequiredService<AgentDraftService>(), user, clock, ctx.RequestServices, ct, site.Id);
             if (result is IValueHttpResult<DraftProposal.Created> { Value: { } created })
                 entry.PrivateChat = new(created.AgentId, [new("Create " + pending.Card.AgentName, "Draft created. Nothing published.")]);
             return result;
@@ -75,13 +75,14 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         if (id == null)
         {
             var items = await agents.ListAsync(owner.Value, ct);
-            return Results.Ok(new { items, history = previous?.AgentId == Guid.Empty || items.Any(i => i.Id == previous?.AgentId) ? previous : null,
+            return Results.Ok(new { items, history = previous?.AgentId == Guid.Empty || previous?.AgentId == SharedProposal.Picker || items.Any(i => i.Id == previous?.AgentId) ? previous : null,
                 proposal = pending != null && pending.Owner == owner && pending.Card.Expires > clock.GetUtcNow()
-                    && (pending.Creation != null || items.Any(i => i.Id == pending.Card.AgentId)) ? pending.Card : null });
+                    && (pending.Creation != null || pending.Shared != null || items.Any(i => i.Id == pending.Card.AgentId)) ? pending.Card : null });
         }
         var limits = AgentLimits.FromJson(site.LimitsJson);
         var creating = id == Guid.Empty && !inspect;
-        var target = creating ? new Agent { AccountId = owner.Value, Id = Guid.Empty, HasPublished = false }
+        var shared = id == SharedProposal.Picker && !inspect;
+        var target = creating || shared ? new Agent { AccountId = owner.Value, Id = id.Value, HasPublished = false }
             : await db.Agents.AsNoTracking().Include(a => a.Origins).SingleOrDefaultAsync(a =>
             a.Id == id && a.AccountId == owner && a.DraftOfId == null && a.DeletedUtc == null, ct);
         if (target == null) return Results.NotFound();
@@ -100,11 +101,11 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             !limiter.TryAcquire($"i:{site.Id}:{ip}", limits.TurnsPerIpPerHour, TimeSpan.FromHours(1)))
             return Results.StatusCode(429);
 
-        var catalog = knowledge.Allows(owner.Value) && target.Id != site.Id
+        var catalog = !shared && knowledge.Allows(owner.Value) && target.Id != site.Id
             ? await KnowledgeProposal.LoadAsync(db, assignments, draft ?? target,
                 ctx.RequestServices.GetRequiredService<IConfiguration>(), ct) : null;
-        var bindings = creating || target.Id == site.Id ? null : await BindingProposal.LoadAsync(db, draft ?? target, ct);
-        object snapshot = creating ? new { readyLibraries = CreateAgentProposal.Available(catalog).Select(l => l.Name) } : new
+        var bindings = shared || creating || target.Id == site.Id ? null : await BindingProposal.LoadAsync(db, draft ?? target, ct);
+        object snapshot = shared ? await SharedProposal.CatalogAsync(db, owner.Value, ct) : creating ? new { readyLibraries = CreateAgentProposal.Available(catalog).Select(l => l.Name) } : new
         {
             bindingCatalog = bindings?.ForModel(),
             knowledgeCatalog = catalog?.ForModel(),
@@ -124,7 +125,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             return Results.StatusCode(429);
         Interlocked.Exchange(ref entry.Pending, null);
         var turns = previous?.AgentId == id ? previous.Turns : [];
-        var request = BuildRequest(model.ModelId, site.MaxOutputTokens, turns, json, text, includeText, catalog != null, creating, bindings?.Items.Length > 0);
+        var request = BuildRequest(model.ModelId, site.MaxOutputTokens, turns, json, text, includeText, catalog != null, creating, bindings?.Items.Length > 0, shared);
         var gateway = ctx.RequestServices.GetRequiredService<IClaudeGateway>();
         var stream = new StreamingContentAccumulator();
         ctx.Response.ContentType = "text/event-stream";
@@ -145,7 +146,12 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             {
                 var calls = stream.Blocks.Where(b => b["type"]?.ToString() == "tool_use").ToArray();
                 DraftProposal? proposal = null;
-                if (creating)
+                if (shared)
+                {
+                    if (calls.Length == 1)
+                        proposal = await SharedProposal.PrepareAsync(owner.Value, site.Id, calls[0], text, ctx.RequestServices, clock.GetUtcNow(), ct);
+                }
+                else if (creating)
                 {
                     if (calls.Length == 1)
                         proposal = CreateAgentProposal.Create(owner.Value, catalog, calls[0], clock.GetUtcNow());
@@ -169,7 +175,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 else if (calls.Length == 1)
                     proposal = DraftProposal.Create(target, draft ?? target, calls[0], clock.GetUtcNow(), includeText);
                 if (proposal == null)
-                    await Emit("error", new { message = "No changes saved. The requested settings are unchanged, unsupported or invalid. Check the editor and try again." });
+                    await Emit("error", new { message = shared ? "No changes saved. Check the resource name, supported fields and current values in the workspace editor." : "No changes saved. The requested settings are unchanged, unsupported or invalid. Check the editor and try again." });
                 else
                 {
                     entry.PrivateChat = new(target.Id, turns.Append(new Exchange(text, "Review requested. Check current settings for the latest saved values.")).TakeLast(4).ToArray());
@@ -231,7 +237,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         };
     }
 
-    private static ClaudeRequest BuildRequest(string model, int tokens, Exchange[] turns, string snapshot, string question, bool includeText, bool allowKnowledge, bool creating, bool allowBindings)
+    private static ClaudeRequest BuildRequest(string model, int tokens, Exchange[] turns, string snapshot, string question, bool includeText, bool allowKnowledge, bool creating, bool allowBindings, bool shared)
     {
         const string policy = """
             You are Blabbo Help in My agents mode. Answer only questions about the selected agent's saved configuration.
@@ -265,9 +271,9 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = turn.Answer });
         }
         messages.Add(new JsonObject { ["role"] = "user", ["content"] = "Saved settings JSON\n" + snapshot + "\nQuestion\n" + question });
-        List<JsonObject> tools = creating ? [CreateAgentProposal.Tool()] : [DraftProposal.Tool(includeText)];
+        List<JsonObject> tools = shared ? SharedProposal.Tools() : creating ? [CreateAgentProposal.Tool()] : [DraftProposal.Tool(includeText)];
         if (!creating && allowKnowledge) tools.Add(KnowledgeProposal.Tool());
         if (allowBindings) tools.Add(BindingProposal.Tool());
-        return new(model, tokens, [new JsonObject { ["type"] = "text", ["text"] = creating ? CreateAgentProposal.Policy : policy }], messages, tools);
+        return new(model, tokens, [new JsonObject { ["type"] = "text", ["text"] = shared ? SharedProposal.Policy : creating ? CreateAgentProposal.Policy : policy }], messages, tools);
     }
 }

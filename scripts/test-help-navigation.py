@@ -20,6 +20,20 @@ window.fetch = async (url, options) => {
   }
   if (url.endsWith('/help/agents') && options.headers.Authorization === 'Help opaque')
     return Response.json({items:[{id:'one',name:'Only mine',published:true,enabled:true}]});
+  const shared = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+  if (url.endsWith('/help/agents/'+shared+'/ask')) {
+    const review = {id:'shared-review',action:'shared',agentId:shared,agentName:'Update skill - welcome.md',
+      expires:new Date(Date.now()+600000),changes:[{field:'Affected agents',before:'Live support',after:'Updated immediately'},
+      {field:'Markdown',before:'Hello',after:'<b>Welcome</b>'}]};
+    return new Response('event: draft.review\\ndata: '+JSON.stringify(review)+'\\n\\n',
+      {headers:{'Content-Type':'text/event-stream'}});
+  }
+  if (url.endsWith('/help/agents/'+shared+'/decision')) {
+    const decision = JSON.parse(options.body);
+    if (decision.proposalId !== 'shared-review' || Object.keys(decision).length !== 2) return Response.error();
+    parent.decisions.push(decision.approve);
+    return Response.json({saved:decision.approve,page:'Skills',resourceId:'welcome'});
+  }
   const create = '00000000-0000-0000-0000-000000000000';
   if (url.endsWith('/help/agents/'+create+'/ask')) {
     const review = {id:'batch',action:'create',agentId:create,agentName:'Support Buddy',expires:new Date(Date.now()+600000),

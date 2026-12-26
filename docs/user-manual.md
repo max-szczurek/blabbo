@@ -45,7 +45,7 @@ Try “Which model do visitors get and can they change it?”, “What changed i
 
 ### Review a proposed change
 
-In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Use the editor for shared resource definitions, integrations, enablement and publishing.
+In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Choose **Shared resources** for workspace definitions. Use the editor for integrations, enablement and publishing.
 
 - For a description or instruction edit, check **Share instructions and description with Haiku once** before sending. This includes the selected agent’s saved draft text (or published text if no draft exists) in that request. The checkbox resets after sending. Avoid including secrets. For long rewrites that exceed the response budget, use **Open editor**.
 - Try “Allow web search only on docs.example.com, up to three searches per turn” or “Allow two PDF attachments, 4 MiB each and 8 MiB total.” Check the complete new list when changing domains, origins, file types or model families. Choosing unrestricted search clears the domain filter.
@@ -65,6 +65,22 @@ Sign in and choose **My agents → + New agent** in Blabbo Help. Try “Create a
 Check the name, locked model family, primary color (blue defaults to `#2563EB`) and optional preview library. Visitors cannot change the model. Other settings use editor defaults. **Approve and create draft** saves everything together. **Decline** creates nothing. If the name is in use or the library has changed, request another review. Avoid resubmitting after a lost connection until you check Agents.
 
 **Open editor** takes you to the new disabled draft. Add instructions and preview it there. Preview can use indexed sources and future updates in the assigned library. No sources are approved for visitors, even if another agent uses them. Approve sources, publish and enable separately.
+
+### Create and edit shared resources through Blabbo Help
+
+In **My agents**, select **Shared resources**. You can start before creating your first agent. Ask “What skills, connections and HTTP tools do I have?” Haiku receives resource names and connection types along with your question and recent exchanges in this mode. The server keeps existing skill text, endpoint addresses, headers, credentials and execution details out of this catalog. Keep passwords, API keys and signed URLs out of chat.
+
+**Shared edits take effect immediately.** Check the listed agents, including published versions, and any affected hosted integrations. Review the exact changes, then choose **Approve shared change** or **Decline**. If the resource or its users change before approval, ask for another review. Use **Open editor** after saving. Creating a definition leaves it unassigned. Saving does not contact an external service, discover tools, run a tool or publish an agent.
+
+| Resource | Example request | What to check |
+|---|---|---|
+| Skill | “Create a skill named tone.md that tells the agent to answer in two short paragraphs.” | Check the complete Markdown. To extend it, ask “Append to tone.md that answers should include an example.” Explicitly request replacement to rewrite the entire file. |
+| HTTP or MCP connection | “Create an HTTP connection named Shop at https://example.org/api with a 20 second timeout.” | Substitute a public HTTPS URL you control. Include the full URL in your request without credentials, query or fragment. New connections use no authentication. Open Connections to add credentials or headers, test, discover MCP tools or change a destination. |
+| Connection settings | “Change the Shop connection timeout to 15 seconds.” | You can also rename a connection. Existing authentication, headers and destination stay in place. |
+| HTTP tool | “Create an HTTP tool named lookup_order using Shop. GET /orders/{id} with a required string path parameter id. Use it to look up an order.” | Review the connection, method, relative path and parameter schema. Use path, query or JSON body parameters with string, integer, number or boolean values. |
+| HTTP tool settings | “Update the description of lookup_order to say it finds one order by ID.” | Help can also change the display name or timeout. Edit the destination, method, parameters and advanced execution options in HTTP tools. |
+
+To change one agent’s behavior without affecting other users of a resource, create a separate definition and assign it to that agent’s draft. Removing an assignment and deleting a definition are separate operations. Use the workspace editor for deletion.
 
 ### Assign skills and tools through Blabbo Help
 
