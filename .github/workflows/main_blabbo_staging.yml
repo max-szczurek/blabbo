@@ -71,7 +71,7 @@ jobs:
       - name: Upload the deployment package
         uses: actions/upload-artifact@v4
         with:
-          name: blabbo-staging-package
+          name: blabbo-production-package
           path: ${{ runner.temp }}/blabbo.zip
           if-no-files-found: error
 
@@ -85,7 +85,7 @@ jobs:
       - name: Download the deployment package
         uses: actions/download-artifact@v4
         with:
-          name: blabbo-staging-package
+          name: blabbo-production-package
 
       - name: Azure login
         uses: azure/login@v2
@@ -94,24 +94,24 @@ jobs:
           tenant-id: ${{ vars.BLABBO_AZURE_TENANT_ID || vars.AGENTDOCK_AZURE_TENANT_ID }}
           subscription-id: ${{ vars.BLABBO_AZURE_SUBSCRIPTION_ID || vars.AGENTDOCK_AZURE_SUBSCRIPTION_ID }}
 
-      - name: Verify the staging target
+      - name: Verify the production target
         run: |
-          az webapp show --resource-group AgentDock --name agentdock-staging \
+          az webapp show --resource-group AgentDock --name blabbo-prod \
             --query "{name:name,state:state}" --output table
 
-      - name: Deploy to agentdock-staging
+      - name: Deploy to blabbo-prod
         uses: azure/webapps-deploy@v3
         with:
-          app-name: agentdock-staging
+          app-name: blabbo-prod
           resource-group-name: AgentDock
           package: blabbo.zip
 
       - name: Start the Blabbo assembly
         run: |
-          current=$(az webapp config show --resource-group AgentDock --name agentdock-staging \
+          current=$(az webapp config show --resource-group AgentDock --name blabbo-prod \
             --query appCommandLine --output tsv)
           if [[ "$current" != "dotnet Blabbo.Web.dll" ]]; then
-            az webapp config set --resource-group AgentDock --name agentdock-staging \
+            az webapp config set --resource-group AgentDock --name blabbo-prod \
               --startup-file "dotnet Blabbo.Web.dll" --output none
           fi
 
