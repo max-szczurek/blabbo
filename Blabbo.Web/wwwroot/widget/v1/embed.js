@@ -388,6 +388,10 @@
   var accountHelp = false, privateMode = false, privateHistory, modeBar, picker, modeButton, settingsBar, shareText, compareSettings, carriedQuestion;
   var pendingDraft;
   var sharedId = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+  var hostedId = 'ffffffff-ffff-ffff-ffff-fffffffffffe';
+  function asksForHosted(text) {
+    return /^(?:(?:can|could|would) you |please )?(?:create|add|issue|generate|revoke|show|list)\b.*\bhosted (?:integrations?|keys?)\b/i.test(text);
+  }
   function asksForShared(text) {
     if (/^(?:(?:can|could|would) you |please )?(?:test\b.*\bconnection\b|discover\b.*\b(?:mcp|tools)\b)/i.test(text)) return true;
     return /^(?:(?:can|could|would) you |please )?(?:create|define|update|edit|rename|change|append to) (?:a |an |the |my )?(?:new |shared )?(?:skill|(?:http |mcp )?connection|http tool)\b/i.test(text);
@@ -441,6 +445,62 @@
     } finally { compareSettings.disabled = false; }
   }
 
+  var hostedActions = {
+    hosted_create: { button: 'Approve creation', done: 'Integration created. No key issued.',
+      scope: 'Creates one integration. History storage cannot be changed later. No key, publication or agent change.' },
+    hosted_issue: { button: 'Approve key issuance', done: 'Key issued.',
+      scope: 'This key grants backend access for this integration when both it and the agent are enabled. Store it securely. It will be available once.' },
+    hosted_revoke: { button: 'Approve revocation', done: 'Key revoked.',
+      scope: 'Permanent. Requests using this key will fail immediately. Other keys stay valid.' }
+  };
+
+  // Separate from transcript rendering, model input, session storage and review history.
+  function showHostedKey(secret) {
+    var dialog = el('dialog', 'hosted-secret');
+    dialog.setAttribute('aria-label', 'New hosted key');
+    var input = el('input');
+    input.type = 'password';
+    input.readOnly = true;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', 'Hosted key');
+    input.value = secret;
+    secret = null;
+    var reveal = el('button', null, 'Show');
+    var copy = el('button', null, 'Copy');
+    var close = el('button', 'approve', 'Done');
+    var buttons = el('div', 'approval-actions');
+    buttons.append(reveal, copy, close);
+    dialog.append(el('strong', null, 'Save your hosted key'),
+      el('p', null, 'Copy it to your server’s secret store. Once dismissed, it cannot be shown again. Never paste it into chat.'),
+      input, buttons);
+    reveal.onclick = function () {
+      input.type = input.type === 'password' ? 'text' : 'password';
+      reveal.textContent = input.type === 'password' ? 'Show' : 'Hide';
+    };
+    copy.onclick = async function () {
+      try {
+        await navigator.clipboard.writeText(input.value);
+        copy.textContent = 'Copied';
+      } catch (_) {
+        if (!dialog.open) return;
+        input.type = 'text';
+        reveal.textContent = 'Hide';
+        input.select();
+        copy.textContent = 'Copy manually';
+      }
+    };
+    function clear() {
+      input.value = '';
+      dialog.remove();
+      window.removeEventListener('pagehide', clear);
+    }
+    close.onclick = function () { dialog.close(); clear(); };
+    dialog.onclose = clear;
+    window.addEventListener('pagehide', clear);
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
+
   function draftReview(review) {
     if (!privateMode || picker.value !== review.agentId) return;
     pendingDraft = review;
@@ -451,12 +511,14 @@
     var probe = review.action === 'test' || review.action === 'discover';
     var shared = probe || review.action === 'shared';
     if (probe) card.setAttribute('aria-label', 'Review external request');
-    var heading = probe ? 'External request' : shared ? 'Workspace' : review.action === 'binding' ? 'Review assignment' : creating ? 'Create draft' : page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
+    var hosted = review.agentId === hostedId && hostedActions[review.action];
+    if (hosted) card.setAttribute('aria-label', review.agentName);
+    var heading = hosted ? 'Review' : probe ? 'External request' : shared ? 'Workspace' : review.action === 'binding' ? 'Review assignment' : creating ? 'Create draft' : page ? 'Index a page' : review.action === 'assign' ? 'Assign library' :
       review.action === 'approve' ? 'Review visitor access' : 'Review draft';
     card.append(el('strong', null, heading + ' · ' + review.agentName));
-    appendSettings(card, review.changes, probe ? [null, 'Send / apply'] : creating ? [null, 'Set'] : ['From', 'To']);
+    appendSettings(card, review.changes, hosted ? [null, 'Value'] : probe ? [null, 'Send / apply'] : creating ? [null, 'Set'] : ['From', 'To']);
     var until = new Date(review.expires);
-    var scope = probe ? 'Only approve a server you trust. Blabbo will contact it once for this operation. No tool will run or be assigned.' : shared ? 'Shared change. All listed agents, including published ones, use the new definition immediately. No tool runs or new assignments.' :
+    var scope = hosted ? hosted.scope : probe ? 'Only approve a server you trust. Blabbo will contact it once for this operation. No tool will run or be assigned.' : shared ? 'Shared change. All listed agents, including published ones, use the new definition immediately. No tool runs or new assignments.' :
       review.action === 'binding' ? 'Draft only. Preview can use assigned skills and tools. No tool runs now. Shared definitions and published access stay unchanged.' :
       creating ? 'One approval creates this private draft with standard defaults elsewhere. Preview includes future library updates. No visitor access or publication.' :
       page ? 'Approve only if you have permission to index this page in Bedrock. Indexing may incur charges.' :
@@ -465,12 +527,12 @@
     var info = el('div', 'draft-info', scope + ' Review expires at ' +
       until.toLocaleTimeString() + '. A new question replaces this review.');
     var actions = el('div', 'approval-actions');
-    var save = el('button', 'approve', probe ? (review.action === 'test' ? 'Approve test' : 'Approve discovery') : shared ? 'Approve shared change' : creating ? 'Approve and create draft' : page ? 'Approve and index page' : 'Approve and save draft');
+    var save = el('button', 'approve', hosted ? hosted.button : probe ? (review.action === 'test' ? 'Approve test' : 'Approve discovery') : shared ? 'Approve shared change' : creating ? 'Approve and create draft' : page ? 'Approve and index page' : 'Approve and save draft');
     var decline = el('button', null, 'Decline');
     actions.append(save, decline);
     card.append(info, actions);
     els.msgs.appendChild(card);
-    if (shared) {
+    if (shared || hosted) {
       following = false;
       card.scrollIntoView({ block: 'start' });
     } else scroll();
@@ -486,7 +548,7 @@
       if (until <= new Date()) return finish('Review expired. Ask again for a fresh comparison.');
       save.disabled = decline.disabled = true;
       modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = true;
-      info.textContent = approve ? (probe ? 'Contacting server…' : shared ? 'Saving shared change…' : page ? 'Queuing page…' : 'Saving draft…') : 'Declining…';
+      info.textContent = approve ? (hosted ? 'Applying approved change…' : probe ? 'Contacting server…' : shared ? 'Saving shared change…' : page ? 'Queuing page…' : 'Saving draft…') : 'Declining…';
       try {
         var response = await api('/help/agents/' + encodeURIComponent(review.agentId) + '/decision', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -502,6 +564,20 @@
         var result = await response.json();
         if (result.saved !== approve) throw Error();
         if (approve) els.msgs.querySelector('.settings-comparison')?.remove();
+        if (approve && hosted) {
+          if (!result.resourceId || (review.action === 'hosted_issue' && !result.secret)) throw Error();
+          finish(hosted.done + ' ');
+          var link = el('a', null, 'Open integration');
+          link.href = '/HostedIntegrations/Edit/' + encodeURIComponent(result.resourceId);
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          info.appendChild(link);
+          if (review.action === 'hosted_issue') {
+            showHostedKey(result.secret);
+            delete result.secret;
+          }
+          return;
+        }
         if (approve && shared) {
           if (!['Skills', 'Connections', 'HttpTools'].includes(result.page) || !result.resourceId) throw Error();
           if (probe) {
@@ -562,7 +638,8 @@
     els.input.value = '';
     shareText.checked = false;
     var creating = picker.value === newAgentId;
-    var shared = picker.value === sharedId;
+    var hosted = picker.value === hostedId;
+    var shared = hosted || picker.value === sharedId;
     settingsBar.hidden = !picker.value || creating || shared;
     if (picker.value && carriedQuestion) {
       els.input.value = carriedQuestion;
@@ -575,7 +652,9 @@
       note(picker.options.length > 1 ? 'Choose an agent to ask about its saved settings.' : 'Create an agent first to inspect its settings.');
       return;
     }
-    var details = note(shared ?
+    var details = note(hosted ?
+      'Create an integration, issue a key or revoke one. Each needs approval. Haiku receives names, statuses, history modes and active key labels. Never paste keys here. Choose Host or Blabbo for history.' :
+      shared ?
       'Manage shared skills, connections and HTTP tools. Test connections or discover MCP tools after approval. Haiku receives your question and resource names. Use the editor for credentials. Review affected agents before saving.' :
       creating ?
       'Describe a new draft. Include a name, model, launcher color and optionally a ready library name. Haiku receives your question and available library names. You review before anything is created.' :
@@ -587,7 +666,7 @@
       addMsg('assistant', turn.answer);
     });
     if (pendingDraft) draftReview(pendingDraft);
-    els.input.placeholder = shared ? 'Create a skill called…' : creating ? 'Create an agent called…' : 'Ask about settings or propose an edit…';
+    els.input.placeholder = hosted ? 'Create a hosted integration called…' : shared ? 'Create a skill called…' : creating ? 'Create an agent called…' : 'Ask about settings or propose an edit…';
     scroll();
   }
 
@@ -626,9 +705,11 @@
       });
       picker.add(new Option('+ New agent', newAgentId), 1);
       picker.add(new Option('Shared resources', sharedId), 2);
+      picker.add(new Option('Hosted integrations', hostedId), 3);
       pendingDraft = data.proposal;
       privateHistory = data.history;
-      if (carriedQuestion && asksForShared(carriedQuestion)) picker.value = sharedId;
+      if (carriedQuestion && asksForHosted(carriedQuestion)) picker.value = hostedId;
+      else if (carriedQuestion && asksForShared(carriedQuestion)) picker.value = sharedId;
       else if (carriedQuestion && asksForAgent(carriedQuestion)) picker.value = newAgentId;
       else if (privateHistory) picker.value = privateHistory.agentId;
       else if (!data.items.length) picker.value = newAgentId;
@@ -921,8 +1002,16 @@
   function send() {
     var text = els.input.value.trim();
     if (!text || state.busy || uploading || draftFiles.some(function (file) { return file.status !== 'ready'; })) return;
+    if (accountHelp && /ad_host_/i.test(text)) {
+      els.input.value = '';
+      note('Keep hosted credentials out of chat. Use only the key label.', 'err');
+      return;
+    }
     if (privateMode) {
-      if (picker.value !== sharedId && asksForShared(text)) {
+      if (picker.value !== hostedId && asksForHosted(text)) {
+        picker.value = hostedId;
+        showAgent();
+      } else if (picker.value !== sharedId && asksForShared(text)) {
         picker.value = sharedId;
         showAgent();
       } else if (picker.value !== newAgentId && asksForAgent(text)) {
@@ -952,7 +1041,7 @@
       }, text);
       return;
     }
-    if (accountHelp && !draftFiles.length && (asksForShared(text) || asksForAgent(text) || /^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
+    if (accountHelp && !draftFiles.length && (asksForHosted(text) || asksForShared(text) || asksForAgent(text) || /^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
       carriedQuestion = text;
       els.input.value = '';
       return switchHelp(true);

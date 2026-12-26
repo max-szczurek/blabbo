@@ -69,7 +69,8 @@ public sealed partial class ManagementWriteTests
     [DataRow(false, true, false, false)]
     [DataRow(false, false, true, false)]
     [DataRow(false, false, false, true)]
-    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes)
+    [DataRow(false, false, false, false, true)]
+    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
         await connection.OpenAsync();
@@ -218,7 +219,7 @@ public sealed partial class ManagementWriteTests
             Assert.IsFalse(card.ToString().Contains("private instruction"));
             return card.GetProperty("id").GetGuid();
         }
-        async Task Decide(Guid proposal, bool approve, int expected, Guid? agent = null, string? login = null,
+        async Task<string> Decide(Guid proposal, bool approve, int expected, Guid? agent = null, string? login = null,
             string? reference = null, bool tamper = false)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/widget/v1/help/agents/{agent ?? own.Id}/decision");
@@ -228,7 +229,89 @@ public sealed partial class ManagementWriteTests
             req.Content = tamper ? JsonContent.Create(new { proposalId = proposal, approve, patch = "replace" })
                 : JsonContent.Create(new { proposalId = proposal, approve });
             using var response = await client.SendAsync(req);
-            Assert.AreEqual(expected, (int)response.StatusCode, await response.Content.ReadAsStringAsync());
+            Assert.AreEqual(expected, (int)response.StatusCode);
+            if (expected == 200) Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
+            return await response.Content.ReadAsStringAsync();
+        }
+        if (hosted)
+        {
+            var picker = Guid.Parse("ffffffff-ffff-ffff-ffff-fffffffffffe");
+            db.HostedIntegrations.Add(new HostedIntegration { AccountId = b.Id, AgentId = other.Id, Name = "Hidden host" });
+            await db.SaveChangesAsync();
+            async Task<Guid> HostedReview(object input, string? action)
+            {
+                gateway.Script = (_, _) => Propose(JsonSerializer.Serialize(input), "propose_hosted");
+                var output = await Request(200, auth, cookie, picker, question: "Prepare a hosted review");
+                var request = gateway.Requests.Last();
+                Assert.AreEqual("propose_hosted", request.Tools!.Single()["name"]!.ToString());
+                foreach (var sensitive in new[] { "Hidden host", "Foreign", "private instruction", "ad_host_" })
+                    Assert.IsFalse(request.Messages.Last().ToString().Contains(sensitive));
+                if (action == null)
+                {
+                    StringAssert.Contains(output, "Nothing saved");
+                    return Guid.Empty;
+                }
+                StringAssert.Contains(output, "draft.review");
+                var state = await Request(200, auth, cookie);
+                Assert.IsFalse(state.Contains("ad_host_"));
+                var card = JsonDocument.Parse(state).RootElement.GetProperty("proposal");
+                Assert.AreEqual("hosted_" + action, card.GetProperty("action").GetString());
+                StringAssert.Contains(card.ToString(), "Portal");
+                return card.GetProperty("id").GetGuid();
+            }
+            var create = new { action = "create", integration = "Portal", agent = "Owned", history = "Blabbo", enabled = true };
+            var issue = new { action = "issue", integration = "Portal", key = "Backend" };
+            var revoke = new { action = "revoke", integration = "Portal", key = "Backend" };
+            await HostedReview(create with { agent = "Foreign" }, null);
+            await HostedReview(issue with { integration = "Hidden host" }, null);
+            await HostedReview(new { action = "create", integration = "Portal", agent = "Owned", history = "Host", key = "Backend" }, null);
+            await Decide(await HostedReview(create, "create"), false, 200, picker);
+            var first = await HostedReview(create, "create");
+            Assert.IsFalse(await db.HostedIntegrations.AnyAsync(i => i.AccountId == a.Id));
+            await Decide(first, true, 200, picker);
+            await Decide(first, true, 409, picker);
+            var integration = await db.HostedIntegrations.SingleAsync(i => i.AccountId == a.Id);
+            Assert.AreEqual(HostedIntegration.ManagedHistory, integration.HistoryMode);
+            Assert.AreEqual(own.Id, integration.AgentId);
+            Assert.IsNull(integration.ConnectionId);
+            await HostedReview(create, null);
+            await Decide(await HostedReview(issue, "issue"), false, 200, picker);
+            var staleKey = await HostedReview(issue, "issue");
+            integration.PageContextEnabled = true;
+            await db.SaveChangesAsync();
+            await Decide(staleKey, true, 412, picker);
+            var issuance = await HostedReview(issue, "issue");
+            Assert.IsFalse(await db.HostedIntegrationKeys.AnyAsync());
+            await Decide(issuance, true, 401, picker, second);
+            var response = await Decide(issuance, true, 200, picker);
+            var secret = JsonDocument.Parse(response).RootElement.GetProperty("secret").GetString()!;
+            var service = sp.GetRequiredService<HostedIntegrationService>();
+            Assert.IsNotNull(await service.AuthenticateAsync(integration.Id, secret, default));
+            await Decide(issuance, true, 409, picker);
+            await Request(400, auth, cookie, picker, question: secret);
+            await HostedReview(issue, null);
+            await Decide(await HostedReview(revoke, "revoke"), false, 200, picker);
+            var expiredRevoke = await HostedReview(revoke, "revoke");
+            clock.Offset = TimeSpan.FromMinutes(11);
+            await Decide(expiredRevoke, true, 412, picker);
+            clock.Offset = TimeSpan.Zero;
+            var revocation = await HostedReview(revoke, "revoke");
+            Assert.IsNotNull(await service.AuthenticateAsync(integration.Id, secret, default));
+            await Decide(revocation, true, 200, picker);
+            await Decide(revocation, true, 409, picker);
+            Assert.IsNull(await service.AuthenticateAsync(integration.Id, secret, default));
+            await HostedReview(revoke, null);
+            Assert.AreEqual(3, await db.ManagementEvents.CountAsync(e => e.Operation.StartsWith("help.hosted.")));
+            var disabled = new { action = "create", integration = "Pilot Portal", agent = "Owned", history = "Host" };
+            await Decide(await HostedReview(disabled, "create"), true, 200, picker);
+            var pilotHost = await db.HostedIntegrations.SingleAsync(i => i.Name == "Pilot Portal");
+            Assert.IsFalse(pilotHost.Enabled);
+            Assert.AreEqual("Host", pilotHost.HistoryMode);
+            Assert.IsFalse(await db.HostedIntegrationKeys.AnyAsync(k => k.IntegrationId == pilotHost.Id));
+            db.HostedIntegrations.Add(new HostedIntegration { AccountId = a.Id, AgentId = own.Id, Name = "Portal" });
+            await db.SaveChangesAsync();
+            await HostedReview(issue, null);
+            return;
         }
         if (shared || probes)
         {
