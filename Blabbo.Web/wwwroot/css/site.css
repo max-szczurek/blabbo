@@ -221,6 +221,8 @@ textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .source-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,210px),1fr)); gap: 12px; }
 .library-choice:has([name=libraryIds]:checked) { border-color: var(--accent); }
 .library-choice .check { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.source-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.source-status small { color: var(--muted); }
 .source-choice { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; scroll-margin-top: 80px; }
 #knowledge-feedback:empty { display: none; }
 #knowledge-feedback { margin: 10px 0; }

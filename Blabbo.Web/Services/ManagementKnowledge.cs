@@ -14,6 +14,7 @@ namespace Blabbo.Web.Services;
 internal static class ManagementKnowledge
 {
     internal sealed record Approval(Guid SourceId, int SourceVersion);
+    internal sealed record ApprovalChange(Guid SourceId, int SourceVersion, bool Approved);
     internal sealed record Selection(Guid[] Libraries, bool Required, Approval[] VisitorSources);
     private sealed record Create(string Name, string? Url = null, int Depth = 0, bool CrawlHost = false, bool Permission = false);
     private sealed record Rename(string Name);
@@ -46,20 +47,21 @@ internal static class ManagementKnowledge
         Route("POST", library + "/search", "search");
     }
 
-    private static object View(KnowledgeSource s) => new
+    private static object View(KnowledgeLibrary library, KnowledgeSource s) => new
     {
         s.Id, kind = s.Kind == KnowledgeSource.Website ? "website" : s.IsPastedText ? "text" :
             s.PublicDocumentUrl != null ? "link" : "file",
         name = s.DocumentName, url = s.PublicDocumentUrl ?? (s.Kind == KnowledgeSource.Website ? s.SeedUrl : null),
         s.CrawlDepth, s.CrawlHost, s.DocumentState, s.VisitorEligible, s.ApprovalVersion,
+        processing = KnowledgeStatus.Processing(library, s), canApprove = KnowledgeVisitorAccess.CanApprove(library, s),
         indexed = KnowledgeVisitorAccess.IsIndexed(s), s.SyncQueued, s.LastSuccessfulSyncUtc, s.SyncFailure
     };
 
     private static string Tag(KnowledgeLibrary l) => $"\"{Convert.ToBase64String(l.Version)}\"";
     private static object View(KnowledgeLibrary l) => new
     {
-        l.Id, l.Name, l.State, l.Failure, l.LastSuccessfulSyncUtc, l.NextSyncCheckUtc,
-        jobId = l.SyncRequestId, l.SyncSourceId, etag = Tag(l), sources = l.Sources.OrderBy(s => s.Id).Select(View)
+        l.Id, l.Name, l.State, processing = KnowledgeStatus.Library(l), l.Failure, l.LastSuccessfulSyncUtc, l.NextSyncCheckUtc,
+        jobId = l.SyncRequestId, l.SyncSourceId, etag = Tag(l), sources = l.Sources.OrderBy(s => s.Id).Select(s => View(l, s))
     };
 
     private static object View(KnowledgeSelection s) => new
@@ -72,6 +74,8 @@ internal static class ManagementKnowledge
 
     private static async Task<IResult> HandleAsync(HttpContext ctx, string op)
     {
+        // Structured field date for the v1.5 deprecation (2026-12-27 UTC).
+        if (op == "visibility") ctx.Response.Headers["Deprecation"] = "@1798329600";
         var owner = Guid.Parse(ctx.User.FindFirstValue("management_account")!);
         var services = ctx.RequestServices;
         if (!services.GetRequiredService<KnowledgeOptions>().Allows(owner)) return Error(404, "not_found");
@@ -90,10 +94,22 @@ internal static class ManagementKnowledge
                 var draft = await services.GetRequiredService<AgentDraftService>().FindAsync(owner, agentId, ct);
                 var assignments = services.GetRequiredService<KnowledgeAssignments>();
                 ctx.Response.Headers.ETag = AgentDetail.VersionTag(draft ?? root, root);
+                var effective = await assignments.LoadAsync(draft ?? root, ct);
+                var published = !root.HasPublished ? new KnowledgeSelection([], false)
+                    : draft == null ? effective : await assignments.LoadAsync(root, ct);
+                var ids = effective.Libraries.Union(published.Libraries).ToArray();
+                var selected = await db.KnowledgeLibraries.AsNoTracking().Include(l => l.Sources)
+                    .Where(l => l.AccountId == owner && ids.Contains(l.Id)).ToListAsync(ct);
                 return Results.Ok(new
                 {
-                    effective = View(await assignments.LoadAsync(draft ?? root, ct)),
-                    published = root.HasPublished ? View(await assignments.LoadAsync(root, ct)) : null,
+                    effective = View(effective),
+                    published = root.HasPublished ? View(published) : null,
+                    sources = selected.OrderBy(l => l.Id).SelectMany(l => l.Sources.OrderBy(s => s.Id).Select(s => new
+                    {
+                        libraryId = l.Id, library = l.Name, sourceId = s.Id, sourceVersion = s.ApprovalVersion,
+                        name = s.DocumentName ?? s.SeedUrl,
+                        status = KnowledgeStatus.Describe(l, s, effective, published, root.Status == "Enabled")
+                    })),
                     hasDraft = draft != null || !root.HasPublished
                 });
             }
@@ -104,7 +120,7 @@ internal static class ManagementKnowledge
                     .SingleOrDefaultAsync(l => l.AccountId == owner && l.Id == library, ct) ?? throw new KeyNotFoundException();
                 ctx.Response.Headers.ETag = Tag(record);
                 return Results.Ok(source == null ? View(record) :
-                    View(record.Sources.SingleOrDefault(s => s.Id == source) ?? throw new KeyNotFoundException()));
+                    View(record, record.Sources.SingleOrDefault(s => s.Id == source) ?? throw new KeyNotFoundException()));
             }
             return await ChangeAsync(ctx, owner, library, source, op, libraries, db, ct);
         }

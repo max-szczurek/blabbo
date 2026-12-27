@@ -20,8 +20,7 @@
                     var selected = Model.SelectedKnowledge.VisitorSources?.Contains(approval) == true;
                     var ready = KnowledgeVisitorAccess.CanApprove(library, source);
                     var name = source.DocumentName ?? source.SeedUrl;
-                    var status = KnowledgeStatus.ForAgent(library, source, Model.SelectedKnowledge, Model.PublishedKnowledge,
-                        Model.IsLive, Model.VisitorApprovalNeedsReview(source.Id));
+                    var status = KnowledgeStatus.Describe(library, source, Model.SelectedKnowledge, Model.PublishedKnowledge, Model.IsLive);
                     <div class="row-between source-choice" id="knowledge-source-approval-@source.Id">
                         @if (ready || selected)
                         {
@@ -35,7 +34,12 @@
                         {
                             <span>@name</span>
                         }
-                        <span class="badge">@KnowledgeStatus.Label(status)</span>
+                        <div class="source-status">
+                            <span class="badge">@status.Processing</span>
+                            <small>Draft · @status.DraftApproval</small>
+                            <small>Visitors · @status.VisitorAccess</small>
+                            @if (status.PendingRemoval) { <small>Removal pending publication</small> }
+                        </div>
                         @if (source.SyncFailure != null) { <small class="error">@source.SyncFailure</small> }
                         @if (!pending && !ready && source.DocumentState is not ("Uploading" or "Removing"))
                         {

@@ -253,7 +253,7 @@
             <h2>Knowledge</h2>
             <a asp-page="/Knowledge/Index">Manage libraries</a>
         </div>
-        <p class="muted">Select a library for private preview. Only sources you approve and publish can appear in visitor answers.</p>
+        <p class="muted">Select a library for private preview. Draft labels show saved approvals. Visitors use only published approvals.</p>
         <partial name="_AddKnowledge" model="Model" />
         <p id="knowledge-feedback" role="status" aria-live="polite"></p>
         <form method="post" asp-page-handler="SaveKnowledge" asp-route-id="@Model.AgentId" data-saved-only id="knowledge-draft">

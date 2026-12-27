@@ -36,6 +36,28 @@ public sealed class KnowledgeApprovalTests
     }
 
     [TestMethod]
+    public void ProcessingApprovalAndPublishedAccessAreIndependent()
+    {
+        var library = new KnowledgeLibrary { State = "Ready", KnowledgeBaseId = "ready" };
+        var source = new KnowledgeSource { LibraryId = library.Id, DataSourceId = "indexed",
+            VisitorEligible = true, LastSuccessfulSyncUtc = DateTime.UtcNow };
+        var approved = new KnowledgeSelection([library.Id], true, [new(source.Id, source.ApprovalVersion)]);
+        var preview = new KnowledgeSelection([library.Id], true);
+        var pending = KnowledgeStatus.Describe(library, source, preview, approved, false);
+        Assert.AreEqual(new KnowledgeStatus.SourceState("Ready", "Private", "Published · agent disabled", true, true), pending);
+        var draft = KnowledgeStatus.Describe(library, source, approved, preview, true);
+        Assert.AreEqual(new KnowledgeStatus.SourceState("Ready", "Approved", "Off", true, false), draft);
+        source.ApprovalVersion++;
+        var changed = preview with { VisitorSourcesNeedingReview = [source.Id], VisitorApprovalNeedsReview = true };
+        Assert.AreEqual("Review required", KnowledgeStatus.Describe(library, source, changed, approved, true).DraftApproval);
+        Assert.AreEqual("Off", KnowledgeStatus.Describe(library, source, changed, approved, true).VisitorAccess);
+        library.State = "Syncing";
+        library.SyncSourceId = Guid.NewGuid();
+        Assert.AreEqual("Ready", KnowledgeStatus.Processing(library, source));
+        Assert.IsFalse(KnowledgeStatus.Describe(library, source, preview, preview, true).CanApprove);
+    }
+
+    [TestMethod]
     public void QueuedFailedAndReplacedDocumentsCannotReceiveNewApproval()
     {
         var library = new KnowledgeLibrary { State = "Ready", KnowledgeBaseId = "ready" };
