@@ -25,6 +25,13 @@ public sealed class StreamingContentAccumulator(CitationRegistry? citations = nu
     public int CacheReadTokens { get; private set; }
     public int CacheWriteTokens { get; private set; }
     public int WebSearchRequests { get; private set; }
+    private int _write5m, _write1h;
+    private bool _hasInput, _hasFinalOutput;
+
+    public ModelUsageReceipt Receipt(int round, bool retried) =>
+        new(round, ModelId, InputTokens, OutputTokens, CacheReadTokens, _write5m, _write1h,
+            _hasInput && _hasFinalOutput && ModelId is { Length: > 0 } && ErrorType is null &&
+            StopReason is not null && CacheWriteTokens == _write5m + _write1h && WebSearchRequests == 0, retried);
 
     public JsonObject? BlockAt(int index) => _blocks.GetValueOrDefault(index);
 
@@ -110,6 +117,7 @@ public sealed class StreamingContentAccumulator(CitationRegistry? citations = nu
             case "message_delta":
                 StopReason = ev["delta"]?["stop_reason"]?.GetValue<string>() ?? StopReason;
                 ReadUsage(ev["usage"] as JsonObject);
+                _hasFinalOutput |= ev["usage"]?["output_tokens"] != null;
                 return null;
 
             case "error":
@@ -136,10 +144,15 @@ public sealed class StreamingContentAccumulator(CitationRegistry? citations = nu
     private void ReadUsage(JsonObject? u)
     {
         if (u == null) return;
-        if (u["input_tokens"] is { } i) InputTokens = i.GetValue<int>();
+        if (u["input_tokens"] is { } i) { InputTokens = i.GetValue<int>(); _hasInput = true; }
         if (u["output_tokens"] is { } o) OutputTokens = o.GetValue<int>();
         if (u["cache_read_input_tokens"] is { } cr) CacheReadTokens = cr.GetValue<int>();
         if (u["cache_creation_input_tokens"] is { } cw) CacheWriteTokens = cw.GetValue<int>();
+        if (u["cache_creation"] is JsonObject writes)
+        {
+            if (writes["ephemeral_5m_input_tokens"] is { } shortWrite) _write5m = shortWrite.GetValue<int>();
+            if (writes["ephemeral_1h_input_tokens"] is { } longWrite) _write1h = longWrite.GetValue<int>();
+        }
         if (u["server_tool_use"]?["web_search_requests"] is { } w) WebSearchRequests = w.GetValue<int>();
     }
 }

@@ -84,9 +84,12 @@ public partial class McpToolTests
 
         env.Claude.Script = CallThenAnswer("hosted__get_stock", """{"sku":"QA","organization":"override-attempt"}""");
         using var turn = await host.PostAsJsonAsync(root + "/turns",
-            new { messages = new[] { new { role = "user", text = "Find stock." } } });
+            new { includeUsage = true, messages = new[] { new { role = "user", text = "Find stock." } } });
         Assert.AreEqual(HttpStatusCode.OK, turn.StatusCode);
-        StringAssert.Contains(await turn.Content.ReadAsStringAsync(), "\"type\":\"done\"");
+        var stream = await turn.Content.ReadAsStringAsync();
+        StringAssert.Contains(stream, "\"type\":\"done\"");
+        Assert.AreEqual(2, stream.Split("\"type\":\"usage\"").Length - 1);
+        StringAssert.Contains(stream, "\"round\":2");
         Assert.AreEqual(workspace.ToString(), mcp!.LastArguments!["organization"]!.GetValue<string>());
         var tool = env.Claude.Requests.First().Tools!.Single();
         Assert.AreEqual("hosted__get_stock", tool["name"]!.GetValue<string>());
