@@ -163,6 +163,35 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 request.IsPreview ? null : evidence.Reads, continuation);
     }
 
+    // Split only a finished, authorized reply. Never stream model blocks directly:
+    // a later invalid stop, missing citation or withdrawal can invalidate the entire turn.
+    internal static IEnumerable<(string Display, string Plain)> VerifiedDeltas(KnowledgeReply reply)
+    {
+        var text = reply.DisplayText;
+        if (reply.Sources.Count == 0 || TypedCitation().Replace(text, "").TrimEnd() != reply.Text)
+        {
+            yield return (text, reply.Text);
+            yield break;
+        }
+
+        // Prefer paragraph and citation boundaries. For long paragraphs flush at
+        // whitespace, keeping words, Unicode characters and citation markers intact.
+        var start = 0;
+        var plainStart = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] != '\n' && text[i] != '⟧' && (i - start < 160 || !char.IsWhiteSpace(text[i]))) continue;
+            if (i + 1 < text.Length && text[i + 1] == '⟦') continue;
+            if (text.AsSpan(start, i + 1 - start).IsWhiteSpace()) continue;
+            var section = text[start..(i + 1)];
+            var length = Math.Min(TypedCitation().Replace(section, "").Length, reply.Text.Length - plainStart);
+            yield return (section, reply.Text.Substring(plainStart, length));
+            plainStart += length;
+            start = i + 1;
+        }
+        if (start < text.Length) yield return (text[start..], reply.Text[plainStart..]);
+    }
+
     // GitHub's repository tabs can be included in the crawled README passage.
     // Strip only the leading navigation signature, before limiting the display excerpt.
     internal static string CitationPreview(string url, string passage)

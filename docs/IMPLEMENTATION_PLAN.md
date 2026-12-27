@@ -309,14 +309,14 @@ Secret inputs are always `type=password`, `autocomplete=off`, write-only, and ne
 
 - A launcher button sits in the bottom-right corner by default (bottom-left is configurable). Clicking it opens the chat panel. It shows an unread dot when a reply arrives while the panel is closed.
 - The panel has a header (title, icon, model selector if enabled, a **New conversation** button, close), the message list, and a composer (multi-line; Enter sends, Shift+Enter adds a newline; Stop button while streaming).
-- **Streaming**: tokens render as they arrive. Markdown is re-rendered on each animation frame and sanitized each time.
+- **Streaming and reading position**. Ordinary text renders as it arrives. Knowledge text streams in sections only after whole-answer validation and access checks. Markdown is sanitized on each render. Both widget layouts place the pending reply once on send and keep the reader's position through completion. Jump to latest moves once. The host page stays in place.
 - **Markdown safety**: `marked` (GFM) then `DOMPurify` with an allowlist of `p, br, strong, em, del, code, pre, blockquote, ul, ol, li, h1–h4, table, thead, tbody, tr, th, td, a, hr`. **No `img`, `iframe`, `style`, `form`, or event attributes.** Links must be `http`, `https`, or `mailto`, and are forced to `target=_blank rel="noopener noreferrer nofollow"`. Blocking images prevents prompt-injected Markdown images from leaking data. Code blocks get a Copy button. Syntax highlighting is a later enhancement.
 - **Citations**: numbered superscripts on cited text spans, plus a collapsible "Sources" list (title, domain, link). `cited_text` shows on hover or tap. These come from `web_search_result_location` citations (§5.4).
 - **Search progress**: shows "Searching the web for "…"" as a chip and "Found N results" when done.
 - **Tool progress**: shows "Using **GitHub · issue_read**…" (owner-provided display names) → ✓ / ✗ with a short, generic error such as "The tool failed" or "Timed out". It never shows URLs, headers, raw upstream errors, or arguments for tools marked sensitive.
 - **Confirmation**: an inline card says "The assistant wants to **Create issue** in GitHub" and shows a summary of the arguments (owner-chosen fields, or pretty JSON truncated to 1 KB), with **Approve** and **Deny** buttons. Approvals expire after 15 minutes and are then treated as denied.
 - **Errors**: friendly messages only. Examples: "This assistant is temporarily unavailable" (invalid key or disabled agent), "Busy, please try again" (429/529), and "Message too long". There's a Retry button where it makes sense.
-- **Mobile** (viewport under 640 px): the panel goes full-screen (`100dvh`, safe-area insets) and the launcher hides while open. Keyboard and screen-reader accessible: focus trap in the panel, `aria-live="polite"` on the message list, Esc closes.
+- **Mobile and accessibility**. The docked panel adapts to narrow screens. Full-screen embeds use the available viewport. Both account for the on-screen keyboard. The transcript is keyboard accessible and a separate polite status region announces progress and completion.
 
 ### 4.3 Appearance settings (`AppearanceJson`)
 

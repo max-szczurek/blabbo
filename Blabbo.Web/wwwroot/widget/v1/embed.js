@@ -279,6 +279,32 @@
     });
   }
 
+  // Diff sanitized output, never raw Markdown. Keep completed blocks (and their
+  // selections, focused citations and horizontal scroll positions) in the DOM.
+  function paintReply(target, text, sources, streaming) {
+    var next = target.cloneNode(false);
+    renderMarkdown(next, text, sources, streaming);
+    target.className = next.className;
+    var previous = target.firstChild;
+    for (var node of Array.from(next.childNodes)) {
+      if (!previous) { target.appendChild(node); continue; }
+      var current = previous;
+      previous = previous.nextSibling;
+      if (current.isEqualNode(node)) continue;
+      if (current.nodeName === 'P' && node.nodeName === 'P' &&
+          current.childNodes.length === 1 && node.childNodes.length === 1 &&
+          current.firstChild.nodeType === Node.TEXT_NODE && node.firstChild.nodeType === Node.TEXT_NODE &&
+          node.textContent.startsWith(current.textContent)) {
+        current.firstChild.appendData(node.textContent.slice(current.textContent.length));
+      } else current.replaceWith(node);
+    }
+    while (previous) {
+      var unused = previous;
+      previous = previous.nextSibling;
+      unused.remove();
+    }
+  }
+
   function host(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
 
   function sourcesBlock(list) {
@@ -372,13 +398,142 @@
       var block = sourcesBlock(list);
       if (block) els.msgs.appendChild(block);
     }
+    if (!opts?.sending) scroll();
+    return d;
+  }
+  function note(text, cls) {
+    var d = el('div', cls || 'note', text);
+    els.msgs.appendChild(d);
+    if (reading && cls === 'err') reading.action = d;
     scroll();
     return d;
   }
-  function note(text, cls) { var d = el('div', cls || 'note', text); els.msgs.appendChild(d); scroll(); return d; }
   var following = true;
-  function scroll() {
-    if (following) els.msgs.scrollTop = els.msgs.scrollHeight;
+  var reading = null;
+  function resetReading() {
+    reading = null;
+    following = true;
+    els.msgs.style.removeProperty('--reply-space');
+    els.jump.hidden = true;
+    els.status.textContent = '';
+  }
+  function clearTranscript() {
+    resetReading();
+    els.msgs.replaceChildren();
+  }
+
+  function installTranscript() {
+    var list = els.msgs = el('div', 'msgs');
+    list.tabIndex = 0;
+    list.setAttribute('role', 'region');
+    list.setAttribute('aria-label', 'Conversation');
+    els.status = el('span', 'reply-status');
+    els.status.setAttribute('role', 'status');
+    els.jump = el('button', 'jump');
+    els.jump.type = 'button';
+    els.jump.hidden = true;
+    els.jump.onclick = function () {
+      var action = offscreenAction();
+      var last = action || list.lastElementChild;
+      if (!last) return;
+      var box = last.getBoundingClientRect(), viewport = list.getBoundingClientRect();
+      list.scrollTop += action ? box.top - viewport.top - 8 : box.bottom - viewport.bottom + 12;
+      list.focus({ preventScroll: true });
+      updateJump();
+    };
+    list.addEventListener('scroll', function () {
+      if (!list.clientHeight) return;
+      if (!reading) following = list.scrollHeight - list.scrollTop - list.clientHeight < 36;
+      else if (reading.width === list.clientWidth && reading.height === list.clientHeight)
+        rememberPosition();
+      updateJump();
+    });
+    list.addEventListener('toggle', updateJump, true);
+    new ResizeObserver(function () {
+      if (reading && list.clientHeight) scroll();
+    }).observe(list);
+  }
+
+  // A rotated phone may rewrap the entire conversation above the reader.
+  // Keep a visible paragraph (or the pending reply) as a resize reference.
+  function rememberPosition() {
+    var list = els.msgs, box = list.getBoundingClientRect();
+    var point = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 3);
+    var block = point?.closest('.m > *, .m, .reply-progress, .approval, .sources');
+    var opening = reading.opening;
+    var start = opening?.getBoundingClientRect().top;
+    reading.block = start >= box.top && start < box.bottom && opening.isConnected
+      ? opening : list.contains(block) ? block : null;
+    reading.offset = reading.block ? reading.block.getBoundingClientRect().top - box.top : 0;
+    reading.position = list.scrollTop;
+    reading.width = list.clientWidth;
+    reading.height = list.clientHeight;
+  }
+
+  function offscreenAction() {
+    var list = els.msgs, action = reading?.action;
+    if (action?.isConnected && action.getBoundingClientRect().top >= list.getBoundingClientRect().bottom - 4)
+      return action;
+    return null;
+  }
+
+  function updateJump() {
+    var list = els.msgs, last = list.lastElementChild;
+    if (!reading || !list.clientHeight || !last) return;
+    var box = last.getBoundingClientRect(), viewport = list.getBoundingClientRect();
+    var action = offscreenAction();
+    var label = action ? (action.matches('.err') ? 'View error' : 'Review request') : 'Jump to latest';
+    if (els.jump.title !== label) {
+      els.jump.title = label;
+      els.jump.setAttribute('aria-label', label);
+      els.jump.replaceChildren(el('span', null, '↓'), el('span', 'jump-label', label));
+    }
+    var hide = box.bottom <= viewport.bottom + 2;
+    if (hide && document.activeElement === els.jump) list.focus({ preventScroll: true });
+    els.jump.hidden = hide;
+  }
+
+  function beginReply(progress) {
+    // Capture the pending slot synchronously, before any network work. Neither
+    // first text nor returning to the bottom should start following the stream.
+    reading = { pending: true, opening: progress };
+    scroll();
+  }
+
+  function scroll(previousPosition) {
+    var list = els.msgs;
+    if (!reading) {
+      if (following) list.scrollTop = list.scrollHeight;
+      return;
+    }
+    if (!list.clientHeight || !list.lastElementChild) return;
+    var viewport = list.getBoundingClientRect();
+    // Final Markdown and removal of the streaming cursor can shorten the
+    // bubble. Restore the range before the browser clamps a short answer.
+    var position = previousPosition ?? list.scrollTop;
+    var resized = reading.width !== list.clientWidth || reading.height !== list.clientHeight;
+    if (reading.pending) {
+      var target = state.fullscreen ? Math.min(180, list.clientHeight / 3) : list.clientHeight / 4;
+      var opening = reading.opening.getBoundingClientRect().top - viewport.top;
+      var firstQuestion = reading.opening.previousElementSibling === list.firstElementChild;
+      if (!firstQuestion || opening > list.clientHeight / 2)
+        position += Math.max(0, opening - target);
+    } else if (resized) {
+      position = reading.block?.isConnected
+        ? list.scrollTop + reading.block.getBoundingClientRect().top - viewport.top - reading.offset
+        : reading.position;
+      position = Math.max(0, position);
+    }
+    // Padding provides just enough scroll range for a short reply. Real content
+    // consumes it as it arrives. It never counts as unread content.
+    var end = list.lastElementChild.getBoundingClientRect().bottom - viewport.top + list.scrollTop;
+    var padding = parseFloat(getComputedStyle(list).paddingBottom);
+    var reserve = Math.max(0, Math.ceil(position + list.clientHeight - end - padding));
+    list.style.setProperty('--reply-space', reserve + 'px');
+    if (list.scrollTop !== position) list.scrollTop = position;
+    reading.pending = false;
+    if (resized || !reading.block?.isConnected) rememberPosition();
+    updateJump();
   }
 
   function panelText(background) {
@@ -575,14 +730,15 @@
     actions.append(save, decline);
     card.append(info, actions);
     els.msgs.appendChild(card);
-    if (shared || hosted || lifecycle) {
+    if (reading) reading.action = card;
+    if (!state.busy && (shared || hosted || lifecycle)) {
       following = false;
       card.scrollIntoView({ block: 'start' });
     } else scroll();
     if (['appearance','instructions','model','tools'].includes(review.guidedStep))
       info.before(el('small', null, 'Approval also marks this plan step done.'));
     function finish(message) {
-      following = true;
+      resetReading();
       pendingDraft = null;
       actions.remove();
       info.textContent = message;
@@ -751,7 +907,7 @@
     actions.append(planButton('Recheck',continuePlan),planButton('Exit guidance',stopGuide));
     box.append(actions);
     els.msgs.append(box);
-    following = true;
+    resetReading();
     scroll();
   }
   function resetPlan() {
@@ -1069,7 +1225,7 @@
     var seed = carriedQuestion && asksForPlan(carriedQuestion) ? carriedQuestion : null;
     if (seed && picker.value) carriedQuestion = null;
     loadPlan(!!seed, null, seed);
-    els.msgs.replaceChildren();
+    clearTranscript();
     els.input.value = '';
     shareText.checked = false;
     var creating = picker.value === newAgentId;
@@ -1127,7 +1283,7 @@
         modeButton.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = false;
       });
     }
-    els.msgs.replaceChildren();
+    clearTranscript();
     note('Loading your agents…');
     picker.replaceChildren();
     picker.disabled = modeButton.disabled = els.input.disabled = els.send.disabled = els.newConversation.disabled = true;
@@ -1162,7 +1318,7 @@
       try { sessionStorage.setItem(tabKey + ':private', reference); } catch (_) {}
       showAgent();
     }).catch(function () {
-      els.msgs.replaceChildren();
+      clearTranscript();
       note('Unable to load settings. Return to docs or sign in again.', 'err');
     }).finally(function () { picker.disabled = modeButton.disabled = els.newConversation.disabled = false; });
   }
@@ -1237,10 +1393,7 @@
       hd.appendChild(cb);
     }
 
-    els.msgs = el('div', 'msgs'); els.msgs.setAttribute('aria-live', 'polite');
-    els.msgs.addEventListener('scroll', function () {
-      following = els.msgs.scrollHeight - els.msgs.scrollTop - els.msgs.clientHeight < 36;
-    });
+    installTranscript();
     var ft = el('div', 'ft');
     els.input = el('textarea'); els.input.rows = 1; els.input.maxLength = cfg.maxMessageChars || 4000;
     els.input.placeholder = a.placeholder || 'Type a message\u2026';
@@ -1266,7 +1419,7 @@
       if (event.detail > 1) return;
       if (state.busy) stop(); else send();
     });
-    ft.appendChild(els.input); ft.appendChild(els.send);
+    ft.append(els.input, els.jump, els.send, els.status);
 
     if (!accountHelp && cfg.attachmentPolicy?.enabled && cfg.attachmentPolicy.allowedTypes.length) {
       els.files = el('div', 'attachment-list');
@@ -1309,6 +1462,7 @@
 
   function setBusy(b) {
     state.busy = b;
+    if (b && document.activeElement === els.input) els.send.focus({ preventScroll: true });
     if (modeButton) modeButton.disabled = picker.disabled = b;
     els.send.textContent = b ? 'Stop' : 'Send';
     els.send.classList.toggle('stop', b);
@@ -1318,11 +1472,12 @@
     app.querySelectorAll('.attachment-picker').forEach(function (button) { button.disabled = b; });
     if (!b) state.ctrl = null;
     els.msgs.classList.toggle('busy', b);
-    if (!b) els.input.focus();
+    if (!b && document.activeElement === els.send && document.hasFocus() &&
+        els.msgs.clientHeight && !matchMedia('(pointer: coarse)').matches) els.input.focus({ preventScroll: true });
   }
 
   function loadHistory() {
-    els.msgs.replaceChildren();
+    clearTranscript();
     var welcome = state.config.appearance.welcomeMessage;
     var id = get(K.conv);
     var done = function () { if (welcome && !els.msgs.querySelector('.m')) addMsg('assistant', welcome); };
@@ -1375,7 +1530,7 @@
 
   async function createFreshHelp(makePrivate = true) {
     els.input.disabled = els.send.disabled = modeButton.disabled = els.newConversation.disabled = true;
-    els.msgs.replaceChildren();
+    clearTranscript();
     try { sessionStorage.removeItem(tabKey + ':private'); } catch (_) {}
     remember(null);
     reference = null;
@@ -1400,7 +1555,7 @@
       privateHistory = null;
       resetPlan();
       picker.replaceChildren();
-      els.msgs.replaceChildren();
+      clearTranscript();
       els.input.disabled = els.send.disabled = modeButton.disabled = els.newConversation.disabled = true;
       return createFreshHelp(privateMode);
     }
@@ -1437,7 +1592,9 @@
     yes.addEventListener('click', function () { decide(a.toolExecutionId, true, card); });
     no.addEventListener('click', function () { decide(a.toolExecutionId, false, card); });
     row.appendChild(yes); row.appendChild(no); card.appendChild(row);
-    els.msgs.appendChild(card); scroll();
+    els.msgs.appendChild(card);
+    if (reading) reading.action = card;
+    scroll();
     return card;
   }
 
@@ -1517,10 +1674,9 @@
         pendingDraft = null;
         els.msgs.querySelector('.draft-review .approval-actions')?.closest('.draft-review').remove();
       }
-      following = true;
       els.input.value = '';
       els.input.style.height = 'auto';
-      addMsg('user', text);
+      addMsg('user', text, { sending: true });
       runStream(function () {
         return api('/help/agents/' + encodeURIComponent(picker.value) + '/ask', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1549,10 +1705,9 @@
     var files = draftFiles.slice();
     draftFiles = [];
     paintDraftFiles();
-    following = true;
     els.input.value = ''; els.input.style.height = 'auto';
     suggestScreens(text);
-    var userEl = addMsg('user', text, { attachments: files });
+    var userEl = addMsg('user', text, { attachments: files, sending: true });
     runStream(function () {
       return ensureConversation(state.ctrl.signal).then(function (cid) {
         state.ctrl.signal.throwIfAborted();
@@ -1576,29 +1731,38 @@
     state.ctrl = new AbortController();
     setBusy(true);
     var progress = el('div', 'reply-progress');
-    progress.setAttribute('role', 'status');
+    els.status.textContent = 'Preparing reply';
     var label = el('span', null, 'Preparing reply');
     var dots = el('span', 'reply-dots');
     dots.setAttribute('aria-hidden', 'true');
     dots.append(el('i'), el('i'), el('i'));
     progress.append(label, dots);
     els.msgs.appendChild(progress);
-    scroll();
+    beginReply(progress);
     var review = null;
-    var diagnostic = false, botEl = null, raw = '', raf = 0, stopped = false, chip = null, toolChip = null, sources = {}, nSources = 0;
+    var botEl = null, raw = '', raf = 0, stopped = false, chip = null, toolChip = null, sources = {}, nSources = 0;
 
-    function paint() { raf = 0; if (botEl) { renderMarkdown(botEl, raw, sources, true); scroll(); } }
-    function finish(opts) {
-      progress.remove();
-      if (raf) cancelAnimationFrame(raf);
-      if (botEl) {
-        renderMarkdown(botEl, raw, sources, !!(opts && opts.incomplete));
-        if (diagnostic && following) botEl.scrollIntoView({ block: 'start' });
-        else scroll();
+    function renderReply(streaming) {
+      paintReply(botEl, raw, sources, streaming);
+      if (progress.isConnected) {
+        progress.replaceWith(botEl);
+        if (reading) reading.opening = botEl;
       }
+    }
+    function paint() {
+      raf = 0;
+      var position = els.msgs.scrollTop;
+      renderReply(true);
+      scroll(position);
+    }
+    function finish(opts) {
+      var position = els.msgs.scrollTop;
+      if (raf) cancelAnimationFrame(raf);
+      if (botEl) renderReply(!!opts?.incomplete);
+      else progress.remove();
       if (nSources) {
         var block = sourcesBlock(Object.keys(sources).map(function (k) { return sources[k]; }).sort(function (a, b) { return a.index - b.index; }));
-        if (block) { els.msgs.appendChild(block); scroll(); }
+        if (block) els.msgs.appendChild(block);
       }
       if (privateMode && review && !opts?.incomplete) draftReview(review);
       if (privateMode && botEl && !opts?.incomplete) {
@@ -1609,6 +1773,11 @@
       }
       if (botEl) { botEl.classList.remove('streaming'); if (opts && opts.incomplete) botEl.classList.add('incomplete'); }
       setBusy(false);
+      scroll(position);
+      var last = reading?.action || els.msgs.lastElementChild;
+      els.status.textContent = last?.classList.contains('err') ? last.textContent :
+        last?.classList.contains('approval') ? 'Review requested' :
+        opts?.incomplete || !botEl ? 'Reply ended' : 'Reply complete';
     }
 
     request().then(function (r) {
@@ -1620,15 +1789,21 @@
         return r.json().catch(function () { return {}; }).then(function () { finish(); loadHistory(); });
       }
       var reader = r.body.getReader(), dec = new TextDecoder(), buf = '';
+      var awaitingCompletion = false;
       function handle(name, data) {
-        if (name === 'turn.progress') {
+        if (name === 'turn.started') {
+          awaitingCompletion = true;
+        } else if (name === 'turn.progress') {
           if (data.stage === 'writing') label.textContent = 'Writing answer';
           if (data.stage === 'checking') label.textContent = 'Checking sources';
+          if (data.stage === 'verifying') label.textContent = 'Verifying answer';
+          els.status.textContent = label.textContent;
         } else if (name === 'text.delta') {
           if (!data.text) return;
-          progress.remove();
-          if (!botEl) { botEl = addMsg('assistant', ''); botEl.classList.add('streaming'); }
-          if (privateMode && data.diagnostic) diagnostic = true;
+          if (!botEl) {
+            botEl = el('div', 'm assistant streaming');
+            els.status.textContent = 'Reply started';
+          }
           raw += data.text;
           if (!raf) raf = requestAnimationFrame(paint);
         } else if (name === 'citation') {
@@ -1654,15 +1829,17 @@
         } else if (name === 'draft.review' && privateMode && privateQuestion) {
           review = data;
         } else if (name === 'approval.required') {
-          progress.remove();
+          if (!botEl) progress.remove();
           approvalCard(data);
         } else if (name === 'approval.decided') {
           note(data.status === 'Expired' ? 'That request expired.' : 'Request declined.');
         } else if (name === 'message.completed') {
+          awaitingCompletion = false;
           if (data.stopReason === 'cancelled') stopped = true;
           else if (data.stopReason !== 'awaiting_approval') toHost({ type: 'agentdock:unread' });
         } else if (name === 'error') {
-          progress.remove();
+          awaitingCompletion = false;
+          if (!botEl) progress.remove();
           if (botEl) botEl.classList.add('incomplete');
           note(data.message || 'Something went wrong.', 'err');
           stopped = !!botEl;
@@ -1670,7 +1847,12 @@
       }
       function pump() {
         return reader.read().then(function (chunk) {
-          if (chunk.done) { finish({ incomplete: stopped }); return; }
+          if (chunk.done) {
+            // A clean HTTP EOF can still cut a multi-section reply short.
+            if (awaitingCompletion) note('The reply was interrupted. Please try again.', 'err');
+            finish({ incomplete: stopped || awaitingCompletion });
+            return;
+          }
           buf += dec.decode(chunk.value, { stream: true });
           var idx;
           while ((idx = buf.indexOf('\n\n')) >= 0) {

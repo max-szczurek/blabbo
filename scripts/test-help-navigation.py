@@ -146,9 +146,20 @@ window.fetch = async (url, options) => {
 };
 </script>
 <script src="/widget/v1/embed.js"></script>"""
-files = {"/": (root / "tests/help-navigation.html").read_bytes(),
+reading = b"""<!doctype html>
+<link rel="stylesheet" href="/widget/v1/embed.css">
+<div id="app" data-agent-id="reading" data-page-session="1"></div>
+<script>window.fetch = parent.fixture; window.requestAnimationFrame = fn => setTimeout(fn, 0);
+window.cancelAnimationFrame = clearTimeout;</script>
+<script src="/widget/v1/vendor/marked.min.js"></script>
+<script src="/widget/v1/vendor/purify.min.js"></script>
+<script src="/widget/v1/embed.js"></script>"""
+files = {"/reading": (root / "tests/widget-reading.html").read_bytes(),
+         "/embed/docked": reading, "/embed/fullscreen": reading,
+         "/": (root / "tests/help-navigation.html").read_bytes(),
          "/embed/help": frame, "/embed/customer": frame}
-for asset in ["js/console.js", "js/help-navigation.js", "widget/v1/embed.js", "widget/v1/blabbo.js"]:
+for asset in ["js/console.js", "js/help-navigation.js", "widget/v1/embed.js", "widget/v1/blabbo.js",
+              "widget/v1/embed.css", "widget/v1/vendor/marked.min.js", "widget/v1/vendor/purify.min.js"]:
     files["/" + asset] = (web / asset).read_bytes()
 
 
@@ -159,7 +170,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         self.send_response(200)
-        self.send_header("Content-Type", "text/javascript" if path.endswith(".js") else "text/html")
+        self.send_header("Content-Type", "text/javascript" if path.endswith(".js") else
+                         "text/css" if path.endswith(".css") else "text/html")
         self.end_headers()
         self.wfile.write(files[path])
 
@@ -168,11 +180,12 @@ chrome = os.environ.get("CHROME_BIN") or (
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" if sys.platform == "darwin" else "google-chrome")
 with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as profile:
     Thread(target=server.serve_forever, daemon=True).start()
-    dom = subprocess.check_output([chrome, "--headless", "--disable-background-networking", "--no-first-run",
-        "--user-data-dir=" + profile, "--virtual-time-budget=6000", "--dump-dom",
-        f"http://127.0.0.1:{server.server_port}/"], text=True, timeout=45)
+    for page, size in [("", "800,600"), ("reading", "1280,900"), ("reading", "400,600")]:
+        dom = subprocess.check_output([chrome, "--headless", "--disable-background-networking", "--no-first-run",
+            "--user-data-dir=" + profile, "--window-size=" + size, "--virtual-time-budget=6000", "--dump-dom",
+            f"http://127.0.0.1:{server.server_port}/{page}"], text=True, timeout=45)
+        result = next(line for line in dom.splitlines() if '<output id="result">' in line)
+        print(page or "navigation", size, result)
+        if ">PASS</output>" not in result:
+            sys.exit(1)
     server.shutdown()
-    result = next(line for line in dom.splitlines() if '<output id="result">' in line)
-    print(result)
-    if ">PASS</output>" not in result:
-        sys.exit(1)
