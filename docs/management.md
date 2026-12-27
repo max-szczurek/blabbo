@@ -142,7 +142,7 @@ All three arrays are required. Empty arrays clear their assignments. Review the 
 
 ## Manage knowledge
 
-Knowledge routes require pilot access. All paths below are relative to /api/v1. Send a new UUID in Idempotency-Key for each mutation. For an existing library or any source mutation include If-Match with the quoted library ETag from GET /libraries/{libraryId}. Use the agent ETag for assignment and publication. Reload on 412. Retry a lost response with identical headers and bytes, including any multipart boundary. Library receipts (201 for creation, 202 for other changes) contain the library id and status URL. Read that URL to verify completion or inspect failure before starting another operation.
+Knowledge routes require early access. All paths below are relative to /api/v1. Send a new UUID in Idempotency-Key for each mutation. For an existing library or any source mutation include If-Match with the quoted library ETag from GET /libraries/{libraryId}. Use the agent ETag for assignment and publication. Reload on 412. Retry a lost response with identical headers and bytes, including any multipart boundary. Library receipts (201 for creation, 202 for other changes) contain the library id and status URL. Read that URL to verify completion or inspect failure before starting another operation.
 
 | Request | Use |
 | --- | --- |
@@ -150,7 +150,7 @@ Knowledge routes require pilot access. All paths below are relative to /api/v1. 
 | GET, PATCH or DELETE /libraries/{libraryId} | Inspect state, jobId, etag and sources, rename with {"name":"New name"}, or start removal. During deletion use POST /progress on this library until GET returns 404. |
 | POST /libraries/{libraryId}/sources | Add a source using a format below. Read the library to find its new source ID. |
 | GET, PUT or DELETE /libraries/{libraryId}/sources/{sourceId} | Inspect, replace a document, refresh a link, or remove the source. Sync pending removals. |
-| PUT /libraries/{libraryId}/sources/{sourceId}/visibility | Set {"visitorEligible":true} to allow explicit approval. Setting false withdraws eligibility. |
+| PUT /libraries/{libraryId}/sources/{sourceId}/visibility | Legacy compatibility only. True never approves a source. False immediately withdraws that source across all agents. |
 | POST /libraries/{libraryId}/sync or /libraries/{libraryId}/sources/{sourceId}/sync | Start or retry indexing. Poll the library for Ready and verify indexed on the source. File uploads queue automatically. |
 | POST /libraries/{libraryId}/search | Send {"agentId":"…","query":"…"} for owner retrieval with an assigned agent. No write headers needed. This consumes retrieval quota and may include private text. |
 | GET or PUT /agents/{id}/knowledge | Read effective and published selections, or replace the complete draft selection. |
@@ -171,8 +171,8 @@ Omit url when refreshing an existing link by PUT. Add websites with POST and rec
 
 ### Publish one reviewed source
 
-1. Make the selected source eligible, sync and GET the library. Review its content and copy its current approvalVersion. Never automatically approve a new version after a conflict.
-2. GET /agents/{id}/knowledge. Preserve any other desired entries. PUT the complete selection using that ETag. This example assigns one library and approves only one revision, even if other sources are eligible.
+1. Wait for processing to finish and GET the library. Skip the legacy visibility endpoint. Review its content and copy its current approvalVersion. Never automatically approve a new version after a conflict.
+2. GET /agents/{id}/knowledge. Preserve any other desired entries. PUT the complete selection using that ETag. This example assigns one library and approves only one revision, even if other sources are ready. Read back the effective selection after saving. First approval can rotate the source version and library ETag.
 
 ~~~json
 {"libraries":["11111111-1111-4111-8111-111111111111"],"required":true,"visitorSources":[{"sourceId":"22222222-2222-4222-8222-222222222222","sourceVersion":2}]}

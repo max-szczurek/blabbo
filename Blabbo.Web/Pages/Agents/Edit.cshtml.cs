@@ -247,24 +247,7 @@ public class EditModel(ManagementAgents management, IAgentService agents, AgentD
         SelectedKnowledge.VisitorSourcesNeedingReview?.Contains(sourceId) == true
         || PublishedKnowledge.VisitorSourcesNeedingReview?.Contains(sourceId) == true;
 
-    public VisitorSourceStatus SourceStatus(KnowledgeLibrary library, KnowledgeSource source)
-    {
-        if (library.State == "Deleting" || source.DocumentState == "Removing") return VisitorSourceStatus.Unavailable;
-        if (!source.VisitorEligible) return VisitorSourceStatus.PreviewOnly;
-        if (source.SyncFailure != null || source.DocumentState == "Uploading") return VisitorSourceStatus.CheckSource;
-        if (source.SyncQueued || library.State == "Syncing" && (library.SyncSourceId is null || library.SyncSourceId == source.Id)
-            && source.CompletedSyncRequestId != library.SyncRequestId)
-            return VisitorSourceStatus.Indexing;
-        if (!KnowledgeVisitorAccess.IsIndexed(source)) return VisitorSourceStatus.AwaitingIndexing;
-        if (!KnowledgeVisitorAccess.CanSearch(library) || !KnowledgeVisitorAccess.IsSearchableSource(library, source))
-            return library.State == "Syncing" ? VisitorSourceStatus.Indexing : VisitorSourceStatus.Unavailable;
 
-        var approval = new KnowledgeSourceApproval(source.Id, source.ApprovalVersion);
-        if (PublishedKnowledge.VisitorSources?.Contains(approval) == true)
-            return IsLive ? VisitorSourceStatus.Live : VisitorSourceStatus.Published;
-        if (SelectedKnowledge.VisitorSources?.Contains(approval) == true) return VisitorSourceStatus.ReadyToPublish;
-        return VisitorApprovalNeedsReview(source.Id) ? VisitorSourceStatus.NeedsApproval : VisitorSourceStatus.NotApproved;
-    }
 
     private async Task LoadCatalogAsync(Guid accountId, CancellationToken ct)
     {
@@ -343,9 +326,4 @@ public class EditModel(ManagementAgents management, IAgentService agents, AgentD
             Origins = (f.OriginsText ?? "").Split(['\n', '\r', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
         };
     }
-}
-
-public enum VisitorSourceStatus
-{
-    Live, Published, Indexing, AwaitingIndexing, CheckSource, NeedsApproval, ReadyToPublish, PreviewOnly, NotApproved, Unavailable
 }

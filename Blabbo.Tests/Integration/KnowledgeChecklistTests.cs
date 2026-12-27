@@ -74,15 +74,12 @@ public sealed class KnowledgeChecklistTests
             await account.Db.SaveChangesAsync();
             await CheckStep("Select Checklists and save");
             await SaveKnowledge();
-            await CheckStep("Manage source visibility");
             StringAssert.Contains(await owner.GetStringAsync("/Knowledge"), $"id=\"library-{library.Id}\"");
 
-            approved.VisitorEligible = true;
-            await account.Db.SaveChangesAsync();
-            await CheckStep("Choose eligible sources and save to draft");
+            await CheckStep("Choose sources for visitors and save to draft");
             var editor = await owner.GetStringAsync(edit);
             StringAssert.Contains(editor, "Allow visitors to use Shared.md");
-            Assert.IsFalse(editor.Contains("Allow visitors to use Private.md"));
+            Assert.IsTrue(editor.Contains("Allow visitors to use Private.md"));
             await SaveKnowledge(new KnowledgeSourceApproval(approved.Id, approved.ApprovalVersion));
             await CheckStep("Review and publish the draft");
             await WebHelpers.PublishAgentDraftAsync(owner, agentId);
@@ -98,9 +95,16 @@ public sealed class KnowledgeChecklistTests
             StringAssert.Contains(page, "data-mode=\"fullscreen\"");
             Assert.AreEqual(HttpStatusCode.NotFound, (await visitor.GetAsync($"https://other.example.com{publicTest}")).StatusCode);
 
-            library.SourceSetVersion++;
-            approved.ApprovalVersion++;
-            await account.Db.SaveChangesAsync();
+            var manage = await owner.GetStringAsync("/Knowledge");
+            StringAssert.Contains(manage, "Withdraw visitor access everywhere");
+            Assert.IsFalse(manage.Contains("Allow selection for visitors"));
+            await account.Db.Entry(approved).ReloadAsync();
+            using var withdrawal = await WebHelpers.PostAsync(owner, "/Knowledge?handler=Withdraw",
+                WebHelpers.Token(manage), new() { ["libraryId"] = library.Id.ToString(), ["sourceId"] = approved.Id.ToString(),
+                    ["version"] = approved.ApprovalVersion.ToString(), ["confirm"] = "true" });
+            Assert.AreEqual(HttpStatusCode.Redirect, withdrawal.StatusCode);
+            Assert.IsEmpty(await KnowledgeVisitorAccess.CurrentReadsAsync(account.Db,
+                account.AccountId, agentId, [library.Id], default));
             await CheckStep("Review changed sources and save approvals to draft");
         }
         finally

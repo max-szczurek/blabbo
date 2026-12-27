@@ -65,8 +65,6 @@ window.blabboCheckKnowledge = async function (key, report) {
     ]) await libraryWrite('POST', '/sources', { kind: 'text', title, text, permission: true });
     const added = await manage('GET', library);
     ensure(added.sources.length === 2);
-    for (const source of added.sources)
-      await libraryWrite('PUT', '/sources/' + source.id + '/visibility', { visitorEligible: true });
     progress('Starting Bedrock indexing');
     await libraryWrite('POST', '/sync');
     let ready;
@@ -76,7 +74,7 @@ window.blabboCheckKnowledge = async function (key, report) {
       if (ready.state === 'Ready' || ready.state === 'Failed') break;
       await delay(8000);
     }
-    ensure(ready.state === 'Ready' && ready.sources.every(s => s.indexed && s.visitorEligible));
+    ensure(ready.state === 'Ready' && ready.sources.every(s => s.indexed));
     const approved = ready.sources.find(s => s.name === 'Cedar Point guide');
     const withheld = ready.sources.find(s => s.name === 'Maple Observatory guide');
     progress('Approving only Cedar Point');

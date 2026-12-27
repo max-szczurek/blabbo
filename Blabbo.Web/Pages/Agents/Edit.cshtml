@@ -253,15 +253,18 @@
         <fieldset id="knowledge" class="card wide">
             <legend>Knowledge</legend>
             <partial name="_KnowledgeChecklist" model="Model" />
-            <p class="muted">Select the libraries to use in owner Preview. Approve each eligible source whose excerpts may appear in published chat. <a asp-page="/Knowledge/Index">Manage libraries</a></p>
+            <p class="muted">Select the libraries to use in owner Preview. Approve each ready source whose excerpts may appear in published chat. <a asp-page="/Knowledge/Index">Manage libraries</a></p>
             <div id="knowledge-libraries">
                 @foreach (var library in Model.AvailableLibraries.Where(l => l.State != "Deleting"))
                 {
                     <label class="check">
                         <input type="checkbox" name="libraryIds" value="@library.Id" checked="@Model.SelectedKnowledge.Libraries.Contains(library.Id)" />
-                        @library.Name <span class="muted">· @library.State</span>
+                        @library.Name <span class="muted">· @KnowledgeStatus.Library(library)</span>
                     </label>
-                    @foreach (var source in library.Sources.Where(s => s.VisitorEligible && KnowledgeVisitorAccess.IsIndexed(s)).OrderBy(s => s.DocumentName ?? s.SeedUrl))
+                    var choices = library.Sources.Where(s => KnowledgeVisitorAccess.CanApprove(library, s)
+                        || Model.SelectedKnowledge.VisitorSources?.Contains(new KnowledgeSourceApproval(s.Id, s.ApprovalVersion)) == true)
+                        .OrderBy(s => s.DocumentName ?? s.SeedUrl).ToArray();
+                    @foreach (var source in choices)
                     {
                         var approval = new KnowledgeSourceApproval(source.Id, source.ApprovalVersion);
                         <label class="check" id="knowledge-source-approval-@source.Id">
@@ -270,9 +273,9 @@
                             Allow visitors to use @(source.DocumentName ?? source.SeedUrl)
                         </label>
                     }
-                    @if (!library.Sources.Any(s => s.VisitorEligible && KnowledgeVisitorAccess.IsIndexed(s)))
+                    @if (choices.Length == 0)
                     {
-                        <p class="muted">No sources in this library are eligible for visitor approval.</p>
+                        <p class="muted">No sources are ready for approval yet.</p>
                     }
                 }
             </div>

@@ -58,7 +58,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
         if (await db.KnowledgeLibraries.CountAsync(ct) >= MaxLibraries
             || await Owned(accountId).CountAsync(ct) >= MaxLibrariesPerAccount)
-            throw new KnowledgeInputException("The pilot library limit has been reached.");
+            throw new KnowledgeInputException("The early access library limit has been reached.");
         var library = new KnowledgeLibrary
         {
             Id = newId ?? Guid.CreateVersion7(), AccountId = accountId, Name = name, UsageDayUtc = Now.Date
@@ -100,7 +100,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         if (library.State is "Syncing" or "Deleting" || library.LeaseUntilUtc > Now)
             throw new KnowledgeInputException("Wait for the current library operation to finish.");
         if (library.Sources.Count >= MaxSourcesPerLibrary)
-            throw new KnowledgeInputException("This pilot supports up to five sources per library.");
+            throw new KnowledgeInputException("Early access supports up to five sources per library.");
         var seedPath = source.SeedUrl.TrimEnd('/');
         if (library.Sources.Any(x => x.Kind == KnowledgeSource.Website && x.SeedUrl.TrimEnd('/') == seedPath
             && x.CrawlDepth == source.CrawlDepth && x.CrawlHost == source.CrawlHost))
@@ -193,15 +193,20 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
     }
 
     public async Task SetSourceVisibilityAsync(Guid accountId, Guid libraryId, Guid sourceId, bool visitorEligible,
-        CancellationToken ct)
+        CancellationToken ct, int? expectedVersion = null)
     {
         RequirePilot(accountId);
-        var library = await EditableLibraryAsync(accountId, libraryId, ct);
+        // Withdrawal must remain possible while another file is being processed.
+        // The library rowversion protects against overlapping worker writes.
+        var library = visitorEligible ? await EditableLibraryAsync(accountId, libraryId, ct)
+            : await Owned(accountId).Include(l => l.Sources)
+                .SingleOrDefaultAsync(l => l.Id == libraryId && l.State != "Deleting", ct)
+                ?? throw new KeyNotFoundException();
         var source = library.Sources.SingleOrDefault(s => s.Id == sourceId && s.DocumentState != "Removing")
             ?? throw new KeyNotFoundException();
-        if (source.VisitorEligible == visitorEligible) return;
-        source.VisitorEligible = visitorEligible;
-        InvalidateVisitorApprovals(library);
+        if (expectedVersion.HasValue && expectedVersion != source.ApprovalVersion)
+            throw new KnowledgeInputException("The source changed. Review the current version before withdrawing access.");
+        KnowledgeVisitorAccess.ChangeBarrier(library, source, visitorEligible);
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException)
         {

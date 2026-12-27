@@ -7,30 +7,30 @@
     var sourceStatuses = Model.AvailableLibraries
         .Where(l => Model.SelectedKnowledge.Libraries.Contains(l.Id) || Model.PublishedKnowledge.Libraries.Contains(l.Id))
         .SelectMany(l => l.Sources.OrderBy(s => s.DocumentName ?? s.SeedUrl)
-            .Select(s => (Library: l, Source: s, Status: Model.SourceStatus(l, s))))
+            .Select(s => (Library: l, Source: s, Status: KnowledgeStatus.ForAgent(l, s,
+                Model.SelectedKnowledge, Model.PublishedKnowledge, Model.IsLive, Model.VisitorApprovalNeedsReview(s.Id)))))
         .ToArray();
     var changed = sourceStatuses.Where(row => Model.VisitorApprovalNeedsReview(row.Source.Id)).ToArray();
     var needsApproval = changed.FirstOrDefault(row => row.Status == VisitorSourceStatus.NeedsApproval);
     var pending = changed.FirstOrDefault(row => row.Status is VisitorSourceStatus.Indexing or VisitorSourceStatus.AwaitingIndexing
         or VisitorSourceStatus.CheckSource or VisitorSourceStatus.Unavailable);
-    var eligible = assigned.SelectMany(l => l.Sources
-        .Where(s => s.VisitorEligible && KnowledgeVisitorAccess.IsIndexed(s))
+    var readySources = assigned.SelectMany(l => l.Sources
+        .Where(s => KnowledgeVisitorAccess.CanApprove(l, s))
         .Select(s => new KnowledgeSourceApproval(s.Id, s.ApprovalVersion))).ToHashSet();
     var approvals = Model.SelectedKnowledge.VisitorSources ?? [];
-    var approvedCount = approvals.Count(eligible.Contains);
+    var approvedCount = approvals.Count(readySources.Contains);
     var savedApproval = approvedCount > 0 && !Model.SelectedKnowledge.VisitorApprovalNeedsReview;
     var published = savedApproval && !Model.HasDraft;
     var steps = new[]
     {
-        ready.Length > 0, assigned.Length > 0, eligible.Count > 0 || pending.Source is not null, savedApproval, published
+        ready.Length > 0, assigned.Length > 0, savedApproval, published
     };
     var next = Array.IndexOf(steps, false);
     if (next == -1) next = steps.Length;
     var readyLibrary = ready.FirstOrDefault();
-    var assignedLibrary = assigned.FirstOrDefault();
     var titles = new[]
     {
-        "Get a library ready", "Assign a ready library", "Make a source eligible for visitors",
+        "Get a library ready", "Assign a ready library",
         "Save visitor approvals", "Publish the approvals", "Test published answers"
     };
 }
@@ -44,7 +44,7 @@
             <span>@titles[i]</span>
             @if (complete)
             {
-                <small class="muted">@(i == 3 ? $"· {approvedCount} approved" : "· Done")</small>
+                <small class="muted">@(i == 2 ? $"· {approvedCount} approved" : "· Done")</small>
             }
             @if (i == next)
             {
@@ -58,9 +58,6 @@
                         <a href="#knowledge-libraries">Select @readyLibrary?.Name and save</a>
                         break;
                     case 2:
-                        <a asp-page="/Knowledge/Index" asp-fragment="@($"library-{assignedLibrary?.Id}")">Manage source visibility</a>
-                        break;
-                    case 3:
                         if (needsApproval.Source is not null)
                         {
                             <a href="#knowledge-source-approval-@needsApproval.Source.Id">Review changed sources and save approvals to draft</a>
@@ -72,10 +69,10 @@
                         else
                         {
                             <a href="#knowledge-libraries">@(Model.SelectedKnowledge.VisitorApprovalNeedsReview
-                                ? "Review changed sources and save approvals to draft" : "Choose eligible sources and save to draft")</a>
+                                ? "Review changed sources and save approvals to draft" : "Choose sources for visitors and save to draft")</a>
                         }
                         break;
-                    case 4:
+                    case 3:
                         if (approvedCount != approvals.Count)
                         {
                             <a asp-page="/Knowledge/Index">Finish indexing all approved sources</a>
@@ -85,7 +82,7 @@
                             <a href="#publish-box" data-review-knowledge>Review and publish the draft</a>
                         }
                         break;
-                    case 5:
+                    case 4:
                         if (!Model.IsLive)
                         {
                             <a asp-page="/Index" asp-fragment="@($"agent-{Model.AgentId}")">Enable the agent from its dashboard card</a>
@@ -125,19 +122,23 @@
             var (label, style) = row.Status switch
             {
                 VisitorSourceStatus.Live => ("Live", "ok"),
-                VisitorSourceStatus.Published => ("Published", ""),
-                VisitorSourceStatus.Indexing => ("Indexing", "warn"),
-                VisitorSourceStatus.AwaitingIndexing => ("Awaiting indexing", "warn"),
-                VisitorSourceStatus.CheckSource => ("Check source", "bad"),
-                VisitorSourceStatus.NeedsApproval => ("Needs approval", "warn"),
-                VisitorSourceStatus.ReadyToPublish => ("Ready to publish", "warn"),
-                VisitorSourceStatus.PreviewOnly => ("Preview only", ""),
+                VisitorSourceStatus.Published => ("Published · agent disabled", ""),
+                VisitorSourceStatus.Indexing => ("Processing", "warn"),
+                VisitorSourceStatus.AwaitingIndexing => ("Waiting for processing", "warn"),
+                VisitorSourceStatus.CheckSource => ("Needs attention", "bad"),
+                VisitorSourceStatus.NeedsApproval => ("Review required", "warn"),
+                VisitorSourceStatus.ReadyToPublish => ("Approved", "warn"),
                 VisitorSourceStatus.Unavailable => ("Unavailable", "bad"),
-                _ => ("Not approved", "")
+                _ => ("Private", "")
             };
             <li data-knowledge-source="@row.Source.Id">
                 <span class="knowledge-source-name">@(row.Source.DocumentName ?? row.Source.SeedUrl)</span>
                 <span class="badge @style">@label</span>
+                @if ((row.Status is VisitorSourceStatus.Live or VisitorSourceStatus.Published)
+                    && !approvals.Contains(new KnowledgeSourceApproval(row.Source.Id, row.Source.ApprovalVersion)))
+                {
+                    <span class="muted">Access will end when you publish this draft.</span>
+                }
             </li>
         }
         </ul>

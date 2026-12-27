@@ -51,7 +51,7 @@
         <input id="seed-url" name="seedUrl" type="url" placeholder="https://docs.example.com/guide" maxlength="1024" required />
         @if (!Model.AllowPublicWebsites)
         {
-            <p class="muted">Approved pilot hosts are @string.Join(", ", Model.AllowedHosts).</p>
+            <p class="muted">Allowed website hosts are @string.Join(", ", Model.AllowedHosts).</p>
         }
         <label for="scope">Crawl scope</label>
         <select id="scope" name="scope">
@@ -83,8 +83,8 @@
     var canUpload = editable || library.State == "Syncing" && library.SyncSourceId is not null;
     var queued = library.Sources.Any(s => s.SyncQueued);
     var tracking = library.State == "Syncing" || queued && library.State != "Deleting";
-    var state = queued && editable ? "Queued" : library.State;
-    var syncStatus = string.Join('|', state, library.SyncRequestId, library.LastSuccessfulSyncUtc, library.Failure,
+    var state = Blabbo.Core.Knowledge.KnowledgeStatus.Library(library);
+    var syncStatus = string.Join('|', library.State, state, library.SyncRequestId, library.LastSuccessfulSyncUtc, library.Failure,
         string.Join('|', library.Sources.OrderBy(x => x.Id).Select(x =>
             $"{x.Id}:{x.SyncQueued}:{x.CompletedSyncRequestId}:{x.LastSuccessfulSyncUtc:o}:{x.SyncFailure}")));
     var assigned = Model.Agents.Where(x => Model.Assignments.Any(a => a.AgentId == x.Id && a.LibraryId == library.Id)).ToList();
@@ -94,7 +94,7 @@
             <span class="badge" role="status" data-sync-display="state">@state</span>
         </div>
         <h3 id="visibility-@library.Id" data-help-source="visibility">Sources</h3>
-        <p class="muted">Eligible sources also need approval in each agent’s draft. Changing visibility withdraws the library’s current visitor approvals.</p>
+        <p class="muted">Sources start private. Approve each source in the agent’s Knowledge tab, then publish the draft.</p>
         <ul>
             @foreach (var source in library.Sources.OrderBy(x => x.DocumentName ?? x.SeedUrl))
             {
@@ -187,17 +187,22 @@
                             : indexing ? "Indexing…" : source.LastSuccessfulSyncUtc is { } indexed
                                 ? $"Last indexed {indexed:yyyy-MM-dd HH:mm} UTC" : "Awaiting first sync")</span>
                     }
-                    <span class="badge">@(source.VisitorEligible ? "Eligible for visitors" : "Preview only")</span>
+                    @{ var approvedAgents = Model.ApprovedAgents[source.Id]; }
+                    <span class="badge">@(approvedAgents.Length == 0 ? "Private" : $"Approved in draft or published settings for {approvedAgents.Length} agent(s)")</span>
                     <p class="error" data-sync-display="@($"error-{source.Id}")" hidden="@(source.SyncFailure is null)">@source.SyncFailure</p>
-                    @if (editable && source.DocumentState != "Removing")
+                    @if (approvedAgents.Length > 0 && source.DocumentState != "Removing")
                     {
-                        <form method="post" asp-page-handler="Visibility">
-                            <input type="hidden" name="libraryId" value="@library.Id" />
-                            <input type="hidden" name="sourceId" value="@source.Id" />
-                            <button type="submit" class="link" name="visitorEligible" value="@(!source.VisitorEligible ? "true" : "false")">
-                                @(source.VisitorEligible ? "Make preview only" : "Allow selection for visitors")
-                            </button>
-                        </form>
+                        <details>
+                            <summary>Withdraw visitor access everywhere</summary>
+                            <form method="post" asp-page-handler="Withdraw">
+                                <input type="hidden" name="libraryId" value="@library.Id" />
+                                <input type="hidden" name="sourceId" value="@source.Id" />
+                                <input type="hidden" name="version" value="@source.ApprovalVersion" />
+                                <p>This immediately withdraws this source from all drafts and published agents, including @string.Join(", ", approvedAgents). Other sources stay unchanged.</p>
+                                <label><input type="checkbox" name="confirm" value="true" required /> Withdraw for all agents</label>
+                                <button type="submit" class="danger">Withdraw access</button>
+                            </form>
+                        </details>
                     }
                     @if (editable && source.DocumentState != "Uploading")
                     {
@@ -240,7 +245,7 @@
                     <input type="hidden" name="libraryId" value="@library.Id" />
                     <label for="upload-@library.Id">Document</label>
                     <input id="upload-@library.Id" name="file" type="file" accept="@Model.AcceptedFiles" required />
-                    <p class="muted">@Model.AcceptedFileDescription Blabbo indexes uploaded files automatically. To share a document, make it eligible and approve it in each agent’s draft.</p>
+                    <p class="muted">@Model.AcceptedFileDescription Blabbo indexes uploaded files automatically. To share a document, approve it in each agent’s draft.</p>
                     <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this document.</label>
                     <button type="submit" class="secondary">Upload document</button>
                 </form>

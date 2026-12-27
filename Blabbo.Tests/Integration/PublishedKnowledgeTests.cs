@@ -134,9 +134,9 @@ public sealed partial class KnowledgePreviewTests
             var previewSource = privateOnly.Sources.Single();
             using var forgedApproval = await WebHelpers.PostAsync(ownerA, editPath + "?handler=SaveKnowledge", WebHelpers.Token(edit),
                 new() { ["Input.ConcurrencyStamp"] = AgentPagesTests.Revision(edit), ["libraryIds"] = privateOnly.Id.ToString(),
-                    ["visitorSourceApprovals"] = new KnowledgeSourceApproval(previewSource.Id, previewSource.ApprovalVersion).FormValue });
+                    ["visitorSourceApprovals"] = new KnowledgeSourceApproval(previewSource.Id, previewSource.ApprovalVersion + 1).FormValue });
             Assert.AreEqual(HttpStatusCode.Redirect, forgedApproval.StatusCode);
-            StringAssert.Contains(await ownerA.GetStringAsync(editPath), "Choose eligible sources from assigned libraries.");
+            StringAssert.Contains(await ownerA.GetStringAsync(editPath), "Choose ready sources from assigned libraries.");
 
             await Assign(ownerA, agentA.Id, [approved.Id, privateOnly.Id], [approved.Id], unapproved.Id);
             Assert.IsFalse(await a.Db.Agents.Where(x => x.Id == agentA.Id).Select(x => x.KnowledgeEverPublished).SingleAsync());

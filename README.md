@@ -4,6 +4,15 @@
 
 [User manual](docs/user-manual.md) · [Run locally](docs/operations.md) · [Integrate your backend](docs/hosted-integrations.md) · [Explore the runtime](Blabbo.Core/Runtime) · [Read the tests](Blabbo.Tests)
 
+## Sharing knowledge with visitors
+
+Add a source in **Knowledge** and wait for **Ready**. In **Agents → Edit → Knowledge**, select the library and check **Allow visitors to use** only for the sources you want this agent to cite. Save the draft, test privately and publish when ready. Publication leaves disabled agents disabled.
+
+- **Early access** (formerly “pilot”) means Knowledge is available to selected accounts.
+- **Processing** (“sync” in some controls) prepares a document for search. Ready documents start private.
+- **Visitor approval** (called a “grant” in older technical notes) covers one source version for one agent. Replacing a file requires new approval and publication.
+- **Withdraw visitor access everywhere** immediately revokes that source’s approvals across agents. To remove it from just one agent, clear its checkbox and publish that draft.
+
 ## How Blabbo answers a question about the current page
 
 Inventory is a private web application for tracking warehouse stock and purchase orders. It uses Blabbo behind its own chat interface. A buyer looking at a purchase order can ask a question without copying the order number into chat.

@@ -60,7 +60,7 @@ public sealed partial class KnowledgeLibraries
         };
         if (source.DocumentState == "Removing") throw new KnowledgeInputException("This document is being removed.");
         if (replaces is null && library.Sources.Count >= MaxSourcesPerLibrary)
-            throw new KnowledgeInputException("This pilot supports up to five sources per library.");
+            throw new KnowledgeInputException("Early access supports up to five sources per library.");
         return (library, source);
     }
 
