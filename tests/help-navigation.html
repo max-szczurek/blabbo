@@ -134,6 +134,20 @@ async function run() {
   Array.from(guide().querySelectorAll('button')).find(b=>b.textContent==='Exit guidance').click();
   check(!guide(), 'guide remained active');
   plan().open = true;
+  await ask(root,'Revise my plan to use a hosted integration');
+  await until(()=>planButton('Approve revised plan'), 'revision missing');
+  check(plan().textContent.includes('Remove step 3') && plan().textContent.includes('Reopen') &&
+    plan().textContent.includes('Keep · done') && plan().textContent.includes('Add · pending') &&
+    !plan().querySelector('b'), 'revision diff or text safety');
+  check(workflow.version==='v1', 'revision applied without consent');
+  planButton('Keep existing plan').click();
+  await until(()=>planButton('Revise plan'), 'decline failed');
+  check(workflow.version==='v1', 'decline changed plan');
+  await ask(root,'Actually, use a hosted API instead.');
+  await until(()=>planButton('Approve revised plan'), 'conversational revision missing');
+  planButton('Approve revised plan').click();
+  await until(()=>planButton('Review previous plan') && workflow.version==='v2', 'approval missing');
+  check(plan().querySelector('summary').textContent.includes('1/3') && !JSON.stringify(sessionStorage).includes('Hosted <b>'), 'progress or privacy regression');
   planButton('Abandon').click();
   planButton('Remove plan').click();
   await until(()=>!window.workflow && !plan().open, 'abandon');

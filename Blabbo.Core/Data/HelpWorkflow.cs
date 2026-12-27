@@ -8,6 +8,7 @@ public sealed class HelpWorkflow
     public Guid AgentId { get; set; }
     public Guid Version { get; set; } = Guid.NewGuid();
     public string Goal { get; set; } = "";
+    public string? PreviousPlanJson { get; set; }
     public DateTime UpdatedUtc { get; set; }
     public List<HelpWorkflowStep> Steps { get; set; } = [];
 }

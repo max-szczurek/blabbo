@@ -12,10 +12,10 @@ namespace Blabbo.Web.Help;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PlanRequest(string Action, Guid? Version = null, string? Goal = null,
-    string[]? Steps = null, string? Kind = null, string? State = null);
+    string[]? Steps = null, string? Kind = null, string? State = null, Guid? ReviewId = null, bool? Approve = null);
 
 // No executable instructions, model text, approval references or credentials in the step catalog.
-internal static class HelpPlans
+internal static partial class HelpPlans
 {
     private static readonly Dictionary<string, string> Labels = new()
     {
@@ -66,7 +66,7 @@ internal static class HelpPlans
         steps is { Length: >= 2 and <= 14 } && steps.All(k => k != null && Choices(creating, knowledge).ContainsKey(k)) &&
         steps.Distinct().Count() == steps.Length && (!creating || steps[0] == "create");
 
-    internal static IResult Suggested(StreamingContentAccumulator stream, bool creating, bool knowledge)
+    internal static string[]? Suggested(StreamingContentAccumulator stream, bool creating, bool knowledge)
     {
         var calls = stream.Blocks.Where(b => b["type"]?.ToString() == "tool_use").ToArray();
         if (stream.ErrorType == null && stream.StopReason == "tool_use" && calls.Length == 1 &&
@@ -75,17 +75,17 @@ internal static class HelpPlans
         {
             var steps = list.Select(x => x!.ToString()).ToArray();
             if (creating && !steps.Contains("create")) steps = ["create", ..steps];
-            if (ValidSteps(steps, creating, knowledge)) return Results.Ok(new { steps });
+            if (ValidSteps(steps, creating, knowledge)) return steps;
         }
-        return Results.UnprocessableEntity();
+        return null;
     }
 
     internal static async Task<IResult> HandleAsync(BlabboDbContext db, Agent root, Agent? draft,
-        PlanRequest body, KnowledgeAssignments assignments, bool knowledge, DateTime now, CancellationToken ct)
+        HelpSessions.Entry entry, PlanRequest body, KnowledgeAssignments assignments, bool knowledge, DateTime now, CancellationToken ct)
     {
         var creating = root.Id == Guid.Empty;
         // Lock the live root before its plan, in the same order as deletion.
-        await using var transaction = body.Action == "read" ? null :
+        await using var transaction = body.Action is "read" or "restore" ? null :
             await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         if (transaction != null && !creating && !await db.Agents.AnyAsync(a =>
             a.Id == root.Id && a.AccountId == root.AccountId && a.DeletedUtc == null && a.DraftOfId == null, ct))
@@ -103,13 +103,36 @@ internal static class HelpPlans
         if (body.Action != "read")
         {
             if (body.Version != plan?.Version) return Results.Conflict();
-            if (body.Action == "save" && ValidGoal(body.Goal) && ValidSteps(body.Steps, hasCreationStep, knowledge))
+            if (body.Action == "restore" && plan?.PreviousPlanJson is { } json)
+            {
+                var prior = JsonSerializer.Deserialize<Snapshot>(json);
+                if (prior == null || !ValidSteps(prior.Kinds, hasCreationStep, knowledge)) return Results.Conflict();
+                return await ReviewAsync(entry, db, root, draft, plan, prior, assignments, knowledge, now, ct);
+            }
+            if (body.Action == "decision" && plan != null)
+            {
+                var review = Volatile.Read(ref entry.Revision);
+                if (body.Approve == null || body.Goal != null || body.Steps != null || body.Kind != null || body.State != null)
+                    return Results.BadRequest();
+                if (review == null || review.Id != body.ReviewId || review.Version != plan.Version ||
+                    review.Owner != root.AccountId || review.Agent != root.Id || review.Expires <= now ||
+                    Interlocked.CompareExchange(ref entry.Revision, null, review) != review) return Results.Conflict();
+                if (body.Approve == false) return Results.Ok(new { declined = true });
+                if (!ValidSteps(review.Proposed.Kinds, hasCreationStep, knowledge) ||
+                    !Enumerable.SequenceEqual(review.Before, await StepsAsync(db, root, draft, plan, assignments, knowledge, ct)) ||
+                    !Enumerable.SequenceEqual(review.After, await StepsAsync(db, root, draft, review.Proposed.AsPlan(), assignments, knowledge, ct)))
+                    return Results.Conflict();
+                plan.PreviousPlanJson = JsonSerializer.Serialize(Snapshot.From(plan));
+                review.Proposed.Apply(plan);
+            }
+            else if (body.Action == "save" && ValidGoal(body.Goal) && ValidSteps(body.Steps, hasCreationStep, knowledge))
             {
                 if (plan == null)
                 {
                     plan = new() { AccountId = root.AccountId, AgentId = root.Id };
                     db.HelpWorkflows.Add(plan);
                 }
+                plan.PreviousPlanJson = null;
                 plan.Goal = body.Goal!.Trim();
                 var ordered = body.Steps!;
                 plan.Steps.RemoveAll(s => !ordered.Contains(s.Kind));
@@ -131,7 +154,7 @@ internal static class HelpPlans
                 plan.Version = Guid.NewGuid();
                 plan.UpdatedUtc = now;
                 db.HelpWorkflowEvents.Add(new() { WorkflowId = plan.Id, CreatedUtc = now,
-                    Action = body.Action == "progress" ? body.State! : "save", Kind = body.Action == "progress" ? body.Kind : null });
+                    Action = body.Action == "progress" ? body.State! : body.Action == "decision" ? "revise" : "save", Kind = body.Action == "progress" ? body.Kind : null });
             }
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
@@ -145,7 +168,7 @@ internal static class HelpPlans
         var steps = await StepsAsync(db, root, draft, plan, assignments, knowledge, ct);
         var next = steps.FirstOrDefault(s => s.State is "blocked" or "pending");
         var guide = next == null ? null : Guide(next, draft ?? root, knowledge, creating, root.HasPublished);
-        return Results.Ok(new { choices, plan = new { plan.Goal, plan.Version, steps, guide } });
+        return Results.Ok(new { choices, plan = new { plan.Goal, plan.Version, steps, guide, canRestore = plan.PreviousPlanJson != null } });
     }
 
     internal sealed record Step(string Kind, string Label, string State, bool Automatic);

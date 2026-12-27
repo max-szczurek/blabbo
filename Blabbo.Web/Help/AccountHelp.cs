@@ -99,12 +99,19 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         var draft = target.HasPublished ? await db.Agents.AsNoTracking().Include(a => a.Origins)
             .SingleOrDefaultAsync(a => a.AccountId == owner && a.DraftOfId == id && a.DeletedUtc == null, ct) : target;
         var canUseKnowledge = knowledge.Allows(owner.Value) && target.Id != site.Id;
+        HelpWorkflow? revising = null;
         if (plan != null)
         {
             if (shared || hosted) return Results.BadRequest();
-            if (plan.Action != "suggest")
-                return await HelpPlans.HandleAsync(db, target, draft, plan, assignments, canUseKnowledge, clock.GetUtcNow().UtcDateTime, ct);
+            if (plan.Action is not ("suggest" or "revise"))
+                return await HelpPlans.HandleAsync(db, target, draft, entry, plan, assignments, canUseKnowledge, clock.GetUtcNow().UtcDateTime, ct);
             if (!HelpPlans.ValidGoal(text)) return Results.BadRequest();
+            if (plan.Action == "revise")
+            {
+                revising = await db.HelpWorkflows.AsNoTracking().Include(x => x.Steps)
+                    .SingleOrDefaultAsync(x => x.AccountId == owner && x.AgentId == id && x.Version == plan.Version, ct);
+                if (revising == null) return Results.Conflict();
+            }
         }
         if (inspect)
         {
@@ -131,7 +138,9 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         {
             if (!await usage.TryReserveTurnAsync(site.AccountId, site.Id, limits.TurnsPerDay, ct))
                 return Results.StatusCode(429);
-            var suggestion = HelpPlans.Suggestion(model.ModelId, site.MaxOutputTokens, text, creating, canUseKnowledge);
+            var suggestion = revising == null
+                ? HelpPlans.Suggestion(model.ModelId, site.MaxOutputTokens, text, creating, canUseKnowledge)
+                : HelpPlans.RevisionRequest(model.ModelId, site.MaxOutputTokens, revising, text, canUseKnowledge);
             try
             {
                 await foreach (var ev in gateway.StreamAsync(suggestion, access.Key, ct))
@@ -139,7 +148,11 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                     stream.Apply(ev);
                     if (stream.ErrorType != null) break;
                 }
-                return HelpPlans.Suggested(stream, creating, canUseKnowledge);
+                if (revising != null)
+                    return await HelpPlans.ProposeAsync(entry, db, target, draft, revising, stream, assignments,
+                        canUseKnowledge, clock.GetUtcNow().UtcDateTime, ct);
+                var steps = HelpPlans.Suggested(stream, creating, canUseKnowledge);
+                return steps == null ? Results.UnprocessableEntity() : Results.Ok(new { steps });
             }
             catch (Exception) when (!ct.IsCancellationRequested) { return Results.StatusCode(503); }
             finally { await usage.AddTokensAsync(site.Id, stream.InputTokens, stream.OutputTokens, 0, 0, CancellationToken.None); }

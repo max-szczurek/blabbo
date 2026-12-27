@@ -776,15 +776,16 @@
     var enabled = controls.filter(function (c) { return !c.disabled; });
     enabled.forEach(function (c) { c.disabled = true; });
     var feedback = planBox.querySelector('[role=status]');
-    if (feedback) feedback.textContent = body.action === 'suggest' ? 'Planning with Haiku…' : 'Checking saved progress…';
+    if (feedback) feedback.textContent = body.action === 'revise' ? 'Preparing revision…' : body.action === 'suggest' ? 'Planning with Haiku…' : 'Checking saved progress…';
     try {
       var r = await api('/help/agents/' + encodeURIComponent(id) + '/plan', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
       });
       if (serial !== planSerial) return;
-      if (r.status === 409) return loadPlan(true, 'Another tab changed this plan. Review the latest version.');
+      if (r.status === 409) return loadPlan(true, 'The plan changed or the review expired. Check the latest plan and try again.');
       if (!r.ok) throw Error(r.status === 429 ? 'Usage limit reached. Try later.' :
         r.status === 400 ? 'Check the goal and steps. Keep secrets out of plans.' :
+        body.action === 'revise' ? 'No valid revision returned. Try a more specific change.' :
         body.action === 'suggest' ? 'Could not suggest steps. Add them manually or retry.' :
         'Could not confirm progress. Reload before retrying.');
       var data = await r.json();
@@ -824,8 +825,78 @@
     return line;
   }
 
+  function asksForRevision(text) {
+    return /\b(?:revise|change|adjust|update|rework|reorder|modify|adapt|expand|extend|redo|rethink)\b.{0,60}\b(?:plan|checklist)\b|\breplan\b|\b(?:add|remove|move|drop|replace|repeat|reopen)\b.{0,100}\b(?:my|the|our|this) (?:plan|checklist)\b/i.test(text) ||
+      /^(?:actually[, ]+)?(?:we(?:'re|’re| are) going to |i(?:'d|’d| would) like to |i want to |let['’]s )?(?:switch|use|move|integrate)\b.*\b(?:instead|from .+ to)\b/i.test(text);
+  }
+
+  function requestRevision(data, request) {
+    if (pendingDraft) return note('Resolve the open agent review before revising the plan.');
+    stopGuide();
+    planBox.open = true;
+    planBox.scrollTop = 0;
+    var panel = el('div','plan-panel');
+    var input = el('input');
+    input.placeholder = 'What should change?';
+    input.setAttribute('aria-label','Revision request');
+    input.maxLength = 200;
+    input.value = request;
+    var status = planStatus('');
+    function propose() {
+      if (!input.value.trim() || input.value.length > 200) {
+        status.textContent = 'Describe the change in 1–200 characters.';
+        return;
+      }
+      planCall({action:'revise',version:data.plan.version,goal:input.value.trim()},function (review) {
+        reviewRevision(data, review);
+      });
+    }
+    panel.append(el('small',null,'Haiku receives your saved goal, step names and request. Leave out credentials.'),
+      input, status, planButton('Suggest revision',propose),planButton('Cancel',function () { renderPlan(data,true); }));
+    planBox.replaceChildren(el('summary',null,'Revise plan'), panel);
+    if (request) propose();
+    else input.focus();
+  }
+
+  function reviewRevision(data, review) {
+    stopGuide();
+    planBox.open = true;
+    var panel = el('div','plan-panel revision');
+    panel.append(el('small',null,'Current goal'),el('div',null,data.plan.goal),
+      el('small',null,'Proposed goal'),el('strong',null,review.goal));
+    review.after.forEach(function (step,i) {
+      var old = review.before.findIndex(function (s) { return s.kind === step.kind; });
+      var prior = review.before[old];
+      var action = !prior ? 'Add' : prior.state !== step.state ?
+        (step.state === 'pending' ? 'Reopen' : 'Update') : 'Keep';
+      var row = el('div','plan-change');
+      row.dataset.action = action;
+      row.append(el('div',null,(i+1)+'. '+step.label),el('small',null,action +
+        (prior && old !== i ? ' · moved from '+(old+1) : '')+' · '+
+        (prior && prior.state !== step.state ? prior.state+' → ' : '')+step.state));
+      if (action === 'Reopen') row.append(el('div',null,'Repeat this check for the revised requirements.'));
+      panel.append(row);
+    });
+    review.before.forEach(function (step,i) {
+      if (!review.after.some(function (s) { return s.kind === step.kind; }))
+        panel.append(el('div','plan-change','Remove step '+(i+1)+' · '+step.label+' ('+step.state+')'));
+    });
+    function decide(approve) {
+      planCall({action:'decision',version:review.version,reviewId:review.id,approve:approve}, function (value) {
+        if (!approve) return loadPlan(true,'Kept the existing plan.');
+        renderPlan(value,true,'Plan revised. Agent settings unchanged.');
+      });
+    }
+    panel.append(el('small',null,'Only the checklist changes. No agent settings, permissions or publication will change. Review expires at '+new Date(review.expires).toLocaleTimeString()+'.'),
+      planStatus(''),planButton('Approve revised plan',function () { decide(true); }),
+      planButton('Keep existing plan',function () { decide(false); }));
+    planBox.replaceChildren(el('summary',null,'Review plan revision'),panel);
+    planBox.scrollTop = 0;
+  }
+
   function renderPlan(data, open, message) {
     stopGuide();
+    planBox.scrollTop = 0;
     var plan = data.plan;
     var option = picker.selectedOptions[0];
     if (option) option.text = option.text.replace(/ · Plan$/, '') + (plan ? ' · Plan' : '');
@@ -854,6 +925,10 @@
     var next = steps.find(function (s) { return s.state === 'pending' || s.state === 'blocked'; });
     if (next) panel.append(el('div','plan-next',(next.state === 'blocked' ? 'Blocked · ' : 'Next · ') + next.label));
     if (next && plan.guide) panel.append(planButton('Continue plan', continuePlan));
+    panel.append(planButton('Revise plan',function () { requestRevision(data,''); }));
+    if (plan.canRestore) panel.append(planButton('Review previous plan',function () {
+      planCall({action:'restore',version:plan.version},function (review) { reviewRevision(data,review); });
+    }));
     steps.forEach(function (s, i) {
       var row = el('div','plan-row');
       var label = el('span', null, (i+1) + '. ' + s.label);
@@ -1034,7 +1109,7 @@
       });
       pendingDraft = data.proposal;
       privateHistory = data.history;
-      if (carriedQuestion && asksForPlan(carriedQuestion)) {
+      if (carriedQuestion && (asksForPlan(carriedQuestion) || asksForRevision(carriedQuestion))) {
         if (/new agent/i.test(carriedQuestion) || !data.items.length) picker.value = newAgentId;
         else if (data.items.length === 1) picker.value = data.items[0].id;
       }
@@ -1343,6 +1418,18 @@
       return;
     }
     if (privateMode) {
+      if (picker.value && picker.value !== sharedId && picker.value !== hostedId && asksForRevision(text)) {
+        if (pendingDraft) return note('Resolve the open agent review before revising the plan.');
+        shareText.checked = false;
+        planCall({action:'read'},function (data) {
+          if (!data.plan) return note('Save a plan first, then ask for a revision.');
+          if (els.input.value.trim() !== text) return;
+          els.input.value = '';
+          els.input.style.height = 'auto';
+          requestRevision(data,text);
+        });
+        return;
+      }
       var resume = /^(?:(?:can|could|would) you |please )?(?:what(?:'s|’s| is) next|resume|continue|guide me)(?: (?:on |with |through )?(?:my |the )?plan)?[?.! ]*$/i.test(text);
       if ((asksForPlan(text) || resume || /^show progress[?.! ]*$/i.test(text)) && picker.value && picker.value !== sharedId && picker.value !== hostedId) {
         els.input.value = '';
@@ -1395,7 +1482,7 @@
       }, text);
       return;
     }
-    if (accountHelp && !draftFiles.length && (asksForPlan(text) || asksForHosted(text) || asksForShared(text) || asksForAgent(text) || /^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|publish|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
+    if (accountHelp && !draftFiles.length && (asksForRevision(text) || asksForPlan(text) || asksForHosted(text) || asksForShared(text) || asksForAgent(text) || /^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|publish|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
       carriedQuestion = text;
       els.input.value = '';
       return switchHelp(true);
