@@ -88,6 +88,7 @@ public sealed partial class KnowledgePreviewTests
         await owner.Db.SaveChangesAsync();
 
         var secret = WebHelpers.NewSecret();
+        await using var budget = await KnowledgeTestBudget.ReserveAsync(owner.Db);
         await using var app = new AppFactory("Staging", new()
         {
             ["BLABBO_DEV_LOGIN_SECRET"] = secret, ["BLABBO_DEV_LOGIN_EMAILS"] = owner.Email,
@@ -100,6 +101,7 @@ public sealed partial class KnowledgePreviewTests
             services.AddSingleton<IAnthropicModelsClient>(new FakeModelsClient());
             services.RemoveAll<IClaudeGateway>();
             services.AddSingleton<IClaudeGateway>(new FakeClaudeGateway { Script = (request, _) => PublishedAnswer(request) });
+            budget.Configure(services);
             services.AddSingleton<IKnowledgeProvider>(new FailedReplacementProvider(original.Id, untouched.Id));
             services.AddSingleton(new KnowledgeOptions
             {
@@ -229,6 +231,7 @@ public sealed partial class KnowledgePreviewTests
         var provider = new FailedReplacementProvider(old.Id, untouched.Id);
         var store = new ReplacementStore();
         var model = new FakeClaudeGateway { Script = (request, _) => PublishedAnswer(request) };
+        await using var budget = await KnowledgeTestBudget.ReserveAsync(owner.Db);
         await using var app = new AppFactory("Staging", new()
         {
             ["BLABBO_DEV_LOGIN_SECRET"] = secret, ["BLABBO_DEV_LOGIN_EMAILS"] = owner.Email,
@@ -242,6 +245,7 @@ public sealed partial class KnowledgePreviewTests
             services.RemoveAll<IClaudeGateway>();
             services.AddSingleton<IClaudeGateway>(model);
             services.AddSingleton<IKnowledgeDocumentStore>(store);
+            budget.Configure(services);
             services.AddSingleton<IKnowledgeProvider>(provider);
             services.AddSingleton(new KnowledgeOptions
             {

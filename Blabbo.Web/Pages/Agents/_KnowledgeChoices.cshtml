@@ -1,0 +1,53 @@
+@model Blabbo.Web.Pages.Agents.EditModel
+@using Blabbo.Core.Knowledge
+<div id="knowledge-choices">
+    <div id="knowledge-libraries">
+        @foreach (var library in Model.AvailableLibraries.Where(l => l.State != "Deleting"))
+        {
+            var pending = library.State == "Syncing" || library.Sources.Any(s => s.SyncQueued);
+            <section class="library-choice" data-library="@library.Id" data-name="@library.Name" data-processing="@(pending ? "true" : null)">
+                <div class="row-between">
+                    <label class="check">
+                        <input type="checkbox" name="libraryIds" value="@library.Id" checked="@Model.SelectedKnowledge.Libraries.Contains(library.Id)" />
+                        <strong>@library.Name</strong>
+                    </label>
+                    <span class="badge">@(library.Sources.Count(KnowledgeVisitorAccess.IsIndexed))/@library.Sources.Count ready · @KnowledgeStatus.Library(library)</span>
+                </div>
+                @if (library.Failure != null) { <p class="error">@library.Failure</p> }
+                @foreach (var source in library.Sources.OrderBy(s => s.DocumentName ?? s.SeedUrl))
+                {
+                    var approval = new KnowledgeSourceApproval(source.Id, source.ApprovalVersion);
+                    var selected = Model.SelectedKnowledge.VisitorSources?.Contains(approval) == true;
+                    var ready = KnowledgeVisitorAccess.CanApprove(library, source);
+                    var name = source.DocumentName ?? source.SeedUrl;
+                    var status = KnowledgeStatus.ForAgent(library, source, Model.SelectedKnowledge, Model.PublishedKnowledge,
+                        Model.IsLive, Model.VisitorApprovalNeedsReview(source.Id));
+                    <div class="row-between source-choice" id="knowledge-source-approval-@source.Id">
+                        @if (ready || selected)
+                        {
+                            <label class="check">
+                                <input type="checkbox" name="visitorSourceApprovals" value="@approval.FormValue"
+                                       data-library-id="@library.Id" checked="@selected" />
+                                Allow visitors to use @name
+                            </label>
+                        }
+                        else
+                        {
+                            <span>@name</span>
+                        }
+                        <span class="badge">@KnowledgeStatus.Label(status)</span>
+                        @if (source.SyncFailure != null) { <small class="error">@source.SyncFailure</small> }
+                        @if (!pending && !ready && source.DocumentState is not ("Uploading" or "Removing"))
+                        {
+                            <button type="button" class="link" data-retry="@source.Id">@(source.LastSyncAttemptUtc == null ? "Start processing" : "Retry processing")</button>
+                        }
+                    </div>
+                }
+            </section>
+        }
+    </div>
+    <details class="knowledge-progress">
+        <summary>Review publishing checklist</summary>
+        <partial name="_KnowledgeChecklist" model="Model" />
+    </details>
+</div>

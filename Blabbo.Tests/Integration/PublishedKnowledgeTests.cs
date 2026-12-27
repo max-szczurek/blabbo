@@ -47,6 +47,7 @@ public sealed partial class KnowledgePreviewTests
         var claude = new FakeClaudeGateway();
         var mcp = new KnowledgeMcp();
         var secret = WebHelpers.NewSecret();
+        await using var budget = await KnowledgeTestBudget.ReserveAsync(a.Db);
         await using var factory = new AppFactory("Staging", new()
         {
             ["BLABBO_DEV_LOGIN_SECRET"] = secret,
@@ -62,6 +63,7 @@ public sealed partial class KnowledgePreviewTests
             services.AddSingleton<IClaudeGateway>(claude);
             services.RemoveAll<IMcpGateway>();
             services.AddSingleton<IMcpGateway>(mcp);
+            budget.Configure(services);
             services.AddSingleton<IKnowledgeProvider>(provider);
             services.AddSingleton(new KnowledgeOptions
             {
