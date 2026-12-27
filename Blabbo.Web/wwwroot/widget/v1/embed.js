@@ -197,6 +197,14 @@
 
   function isKnowledgeCitation(source) { return source.kind === 'knowledge' || source.kind === 'knowledge-file'; }
 
+  // Older saved citations can still contain GitHub's repository tab labels.
+  function displayCitation(source) {
+    if (source.kind !== 'knowledge' || !source.citedText || host(source.url) !== 'github.com') return source;
+    return Object.assign({}, source, {
+      citedText: source.citedText.replace(/^\s*(?:repository\s+)?files\s+navigation\s+README\s+More\s+items\b\s*/i, '')
+    });
+  }
+
   // Website citations link to the page. Private document citations show the file name.
   function applyCitations(root, sources) {
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -1218,7 +1226,7 @@
         });
         d.messages.forEach(function (m) {
           var sources = null;
-          (m.citations || []).forEach(function (c) { sources = sources || {}; sources[c.index] = c; });
+          (m.citations || []).forEach(function (c) { sources = sources || {}; sources[c.index] = displayCitation(c); });
           addMsg(m.role, m.text, { incomplete: m.incomplete, sources: sources, attachments: m.attachments });
         });
         (d.pendingApprovals || []).forEach(function (a) { approvalCard(a); });
@@ -1480,7 +1488,7 @@
           raw += data.text;
           if (!raf) raf = requestAnimationFrame(paint);
         } else if (name === 'citation') {
-          sources[data.index] = data; nSources++;
+          sources[data.index] = displayCitation(data); nSources++;
         } else if (name === 'search.started') {
           chip = el('div', 'chip', 'Searching the web for \u201c' + data.query + '\u201d\u2026');
           els.msgs.appendChild(chip); scroll();

@@ -11,7 +11,9 @@ const key = 'agentdock:v1:fixture:';
 sessionStorage.setItem(key + 'token', 'fixture');
 sessionStorage.setItem(key + 'conv', 'fixture');
 const file = { index: 1, kind: 'knowledge-file', title: 'manual.md', url: '' };
-const site = { index: 2, kind: 'knowledge', title: 'Guide', url: 'https://example.org/docs' };
+const site = { index: 2, kind: 'knowledge', title: 'github.com', url: 'https://github.com/max-szczurek/blabbo',
+  citedText: 'files navigation README More items Blabbo Embed a Claude assistant' };
+const other = { ...site, url: 'https://example.org/docs', title: 'Guide' };
 const attachment = {id:'01234567-89ab-cdef-0123-456789abcdef', name:'sample.pdf', expiresUtc:'2099-01-01'};
 const answer = [
   '## Setup', '', '1. **Save** ⟦1⟧', '2. *Publish* ⟦2⟧', '',
@@ -27,7 +29,8 @@ window.fetch = async (url, options) => {
     {role:'assistant', text:answer, citations:[file,site]},
     {role:'user', text:'Read this', attachments:[attachment]},
     {role:'assistant', text:'**Ordinary** [link](https://example.org) [[source:'+attachment.id+':page 1]]'},
-    {role:'assistant', text:'**File only** ⟦1⟧', citations:[file]}
+    {role:'assistant', text:'**File only** ⟦1⟧', citations:[file]},
+    {role:'assistant', text:'Other site ⟦2⟧', citations:[other]}
   ]});
   if (url.endsWith('/turns')) return new Response(new ReadableStream({start(c){
     controller=c;
@@ -54,13 +57,14 @@ function verify(el) {
   check(el.querySelector('table') && el.scrollWidth <= el.clientWidth, 'table overflow');
   check(el.querySelectorAll('sup.cite').length === 2 && el.querySelector('sup').title === file.title, 'file citation');
   check(el.querySelectorAll('a').length === 1 && el.querySelector('sup a').href === site.url, 'website citation');
+  check(el.querySelector('sup a').title === 'Blabbo Embed a Claude assistant', 'GitHub inline tooltip');
   check(!el.querySelector('img,button,iframe,form'), 'untrusted content');
 }
 async function run() {
   // History loads asynchronously. Wait for the actual fixture messages before inspecting them.
-  for (let i = 0; i < 100 && document.querySelectorAll('.assistant').length < 3; i++) await tick();
+  for (let i = 0; i < 100 && document.querySelectorAll('.assistant').length < 4; i++) await tick();
   const history = document.querySelectorAll('.assistant');
-  check(history.length >= 3, 'saved messages did not render');
+  check(history.length >= 4, 'saved messages did not render');
   verify(history[0]);
   check(history[1].querySelector('a') && history[1].querySelector('strong'), 'ordinary chat');
   check(history[1].querySelector('button.attachment-source'), 'attachment reference');
@@ -95,7 +99,13 @@ async function run() {
   controller.close();
   await tick();
   verify(live);
-  check(document.querySelectorAll('.sources').length === 3, 'live sources');
+  const drawers = document.querySelectorAll('.sources');
+  check(drawers.length === 4, 'live sources');
+  for (const drawer of [drawers[0], drawers[3]]) {
+    check(drawer.querySelector('.knowledge-excerpt').textContent === 'Blabbo Embed a Claude assistant', 'GitHub excerpt');
+    check(drawer.querySelector('a').title === 'Blabbo Embed a Claude assistant', 'GitHub source tooltip');
+  }
+  check(drawers[2].querySelector('.knowledge-excerpt').textContent === other.citedText, 'non-GitHub excerpt');
   check(!input.disabled && !pending() && send.textContent === 'Send', 'unlock after response');
   input.value = 'Cancel before first delta';
   send.click();
