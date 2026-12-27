@@ -2,6 +2,10 @@
 
 Blabbo Help is the documentation and settings assistant for blabbo.dev. Its source is [the Blabbo user manual](user-manual.md). The signed-out copy at [blabbo.dev/help/user-manual.md](https://blabbo.dev/help/user-manual.md) is built from that same file.
 
+## Guided execution (Phase 8B)
+
+Continue reads the owner’s current plan. The server derives the next prompt from the working settings and step catalog. Guided questions carry a plan version and step kind. The server checks the first unfinished step, restricts proposals to its operation, and rechecks the version inside the approval transaction. A conflict requires a fresh review. A successful guided model, instructions, appearance or tool edit records completion in the same transaction. Measured steps still derive from saved facts. Preview, installation and hosted checks require human confirmation. No plan goal, private instructions or credentials are added to the guided model context automatically.
+
 ## Saved plans (Phase 8A)
 
 Migration 0032 adds HelpWorkflow, HelpWorkflowStep and HelpWorkflowEvent. The owner and selected root identify one checklist. The empty agent GUID is the separate New agent slot. The creation decision compares the captured plan version and binds the plan in the draft transaction. Agent deletion clears the plan. Removing a plan cascades to steps and events. A rollback can leave the additive tables in place.

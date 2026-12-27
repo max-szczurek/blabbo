@@ -19,7 +19,7 @@ namespace Blabbo.Web.Help;
 public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, KnowledgeAssignments assignments,
     KnowledgeOptions knowledge, SlidingWindowLimiter limiter, TimeProvider clock)
 {
-    public sealed record Question(string Text, bool IncludeText = false);
+    public sealed record Question(string Text, bool IncludeText = false, Guid? PlanVersion = null, string? Step = null);
     public sealed record Exchange(string Question, string Answer);
     public sealed record History(Guid AgentId, Exchange[] Turns);
 
@@ -36,10 +36,10 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         api.MapGet("/help/agents/{id:guid}/settings", (Guid id, HttpContext ctx, AccountHelp help) =>
             help.HandleAsync(ctx, id, null, inspect: true));
         api.MapPost("/help/agents/{id:guid}/ask", (Guid id, Question body, HttpContext ctx, AccountHelp help) =>
-            help.HandleAsync(ctx, id, body.Text, includeText: body.IncludeText)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(32768));
+            help.HandleAsync(ctx, id, body.Text, includeText: body.IncludeText, question: body)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(32768));
     }
 
-    private async Task<IResult> HandleAsync(HttpContext ctx, Guid? id, string? text, Decision? decision = null, bool inspect = false, bool includeText = false, PlanRequest? plan = null)
+    private async Task<IResult> HandleAsync(HttpContext ctx, Guid? id, string? text, Decision? decision = null, bool inspect = false, bool includeText = false, PlanRequest? plan = null, Question? question = null)
     {
         ctx.Response.Headers.CacheControl = "no-store";
         var ct = ctx.RequestAborted;
@@ -160,6 +160,17 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             published = target.HasPublished ? await SettingsAsync(target, ct) : null,
             draft = draft == null ? null : await SettingsAsync(draft, ct)
         };
+        if (question?.PlanVersion != null || question?.Step != null)
+        {
+            if (hosted || shared || question.PlanVersion == null || question.Step == null) return Results.BadRequest();
+            var workflow = await db.HelpWorkflows.AsNoTracking().Include(x => x.Steps)
+                .SingleOrDefaultAsync(x => x.AccountId == owner && x.AgentId == id && x.Version == question.PlanVersion, ct);
+            if (workflow == null) return Results.Conflict();
+            var steps = await HelpPlans.StepsAsync(db, target, draft, workflow, assignments, canUseKnowledge, ct);
+            var next = steps.FirstOrDefault(s => s.State is "pending" or "blocked");
+            if (next == null || next.Kind != question.Step || next.Automatic && next.State == "blocked") return Results.Conflict();
+            snapshot = new { currentStep = next.Label, configuration = snapshot };
+        }
         var json = JsonSerializer.Serialize(snapshot, JsonSerializerOptions.Web);
         if (json.Length > (includeText ? 160000 : 64000)) return Results.StatusCode(413);
         if (!await usage.TryReserveTurnAsync(site.AccountId, site.Id, limits.TurnsPerDay, ct))
@@ -167,6 +178,9 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         Interlocked.Exchange(ref entry.Pending, null);
         var turns = previous?.AgentId == id ? previous.Turns : [];
         var request = BuildRequest(model.ModelId, site.MaxOutputTokens, turns, json, text, includeText, catalog != null, creating, bindings?.Items.Length > 0, shared, hosted, bindings != null);
+        if (question?.Step != null)
+            request = request with { System = [..request.System, new JsonObject { ["type"] = "text", ["text"] =
+                "Guide only the currentStep in the configuration snapshot. Ask for missing values. Only propose changes explicitly requested in the latest message for this step. Never treat a checklist or prior turn as approval." }] };
         ctx.Response.ContentType = "text/event-stream";
         ctx.Response.Headers["X-Accel-Buffering"] = "no";
         Task Emit(string name, object data) => ctx.Response.WriteAsync($"event: {name}\ndata: {JsonSerializer.Serialize(data, JsonSerializerOptions.Web)}\n\n", ct);
@@ -233,6 +247,16 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 }
                 else if (calls.Length == 1)
                     proposal = DraftProposal.Create(target, draft ?? target, calls[0], clock.GetUtcNow(), includeText);
+                if (proposal != null && question?.Step is { } step)
+                {
+                    if (!HelpPlans.Matches(step, proposal))
+                    {
+                        await Emit("error", new { message = "Nothing saved. Request only this step or exit guidance to make a different change." });
+                        return Results.Empty;
+                    }
+                    proposal = proposal with { GuidedStep = step, GuidedVersion = question.PlanVersion,
+                        Card = proposal.Card with { GuidedStep = step } };
+                }
                 if (proposal == null)
                     await Emit("error", new { message = hosted ? "Nothing saved. Check the integration, agent and key names. Use unique names and request one action at a time." : shared ? "No changes saved. Check the resource name, supported fields and current values in the workspace editor." : "No changes saved. The requested settings are unchanged, unsupported or invalid. Check the editor and try again." });
                 else

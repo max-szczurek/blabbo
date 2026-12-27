@@ -10,11 +10,11 @@ namespace Blabbo.Web.Help;
 
 // The model can describe an edit. It cannot address an account, select an agent,
 // decide a proposal, publish, or dispatch a management tool.
-internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null, SharedProposal? Shared = null, HostedProposal? Hosted = null, LifecycleProposal? Lifecycle = null, Guid? NewPlanVersion = null)
+internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null, SharedProposal? Shared = null, HostedProposal? Hosted = null, LifecycleProposal? Lifecycle = null, Guid? NewPlanVersion = null, Guid? GuidedVersion = null, string? GuidedStep = null)
 {
     internal sealed record Created(Guid AgentId, bool Saved = true);
     internal sealed record Change(string Field, string Before, string After);
-    internal sealed record Review(Guid Id, Guid AgentId, string AgentName, DateTimeOffset Expires, Change[] Changes, string? Action = null);
+    internal sealed record Review(Guid Id, Guid AgentId, string AgentName, DateTimeOffset Expires, Change[] Changes, string? Action = null, string? GuidedStep = null);
 
     private static readonly Dictionary<string, (string Label, string Type)> Fields = new()
     {
@@ -197,6 +197,13 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
             }
             catch (DbUpdateConcurrencyException) { return Results.StatusCode(412); }
         }
+        HelpWorkflow? guided = null;
+        if (GuidedStep != null)
+        {
+            guided = await db.HelpWorkflows.Include(x => x.Steps).SingleOrDefaultAsync(x =>
+                x.AccountId == Owner && x.AgentId == id && x.Version == GuidedVersion, ct);
+            if (guided == null || !HelpPlans.Matches(GuidedStep, this)) return Results.StatusCode(412);
+        }
         if (Creation != null)
         {
             if (Card.Expires <= clock.GetUtcNow()) return Results.StatusCode(412);
@@ -251,6 +258,16 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
                 return Results.StatusCode(412);
             var result = await drafts.SaveAsync(Owner, id, input, ct, user);
             if (!result.Success) return Results.StatusCode(result.Conflict ? 412 : 422);
+        }
+        // A successful reviewed edit and its manual checkpoint commit together.
+        // Measured steps are always recomputed from saved state on the next read.
+        if (guided != null && GuidedStep is "appearance" or "instructions" or "model" or "tools")
+        {
+            var step = guided.Steps.Single(s => s.Kind == GuidedStep);
+            step.State = "done";
+            guided.Version = Guid.NewGuid();
+            guided.UpdatedUtc = clock.GetUtcNow().UtcDateTime;
+            db.HelpWorkflowEvents.Add(new() { WorkflowId = guided.Id, Kind = step.Kind, Action = "done", CreatedUtc = guided.UpdatedUtc });
         }
         db.ManagementEvents.Add(new ManagementEvent { AccountId = Owner, ActorId = user, ResourceId = id,
             CreatedUtc = clock.GetUtcNow().UtcDateTime, Operation = Lifecycle != null ? $"help.agent.{Lifecycle.Action}" : Binding != null ? $"help.binding.{Binding.Kind}.{Binding.Action}" :

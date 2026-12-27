@@ -142,6 +142,18 @@ internal static class HelpPlans
         }
         if (plan == null) return Results.Ok(new { choices, plan = (object?)null });
 
+        var steps = await StepsAsync(db, root, draft, plan, assignments, knowledge, ct);
+        var next = steps.FirstOrDefault(s => s.State is "blocked" or "pending");
+        var guide = next == null ? null : Guide(next, draft ?? root, knowledge, creating, root.HasPublished);
+        return Results.Ok(new { choices, plan = new { plan.Goal, plan.Version, steps, guide } });
+    }
+
+    internal sealed record Step(string Kind, string Label, string State, bool Automatic);
+
+    internal static async Task<Step[]> StepsAsync(BlabboDbContext db, Agent root, Agent? draft,
+        HelpWorkflow plan, KnowledgeAssignments assignments, bool knowledge, CancellationToken ct)
+    {
+        var creating = root.Id == Guid.Empty;
         // Derive facts afresh, including reversals after an edit outside Help.
         var working = draft ?? root;
         var selection = !creating && knowledge && plan.Steps.Any(s => s.Kind is "knowledge" or "index" or "visitors") ? await assignments.LoadAsync(working, ct) : null;
@@ -165,7 +177,54 @@ internal static class HelpPlans
                 _ => s.State
             };
         }
-        return Results.Ok(new { choices, plan = new { plan.Goal, plan.Version, steps = plan.Steps.OrderBy(s => s.Position)
-            .Select(s => new { s.Kind, label = Labels[s.Kind], state = Status(s), automatic = Measured.Contains(s.Kind) }).ToArray() } });
+        return plan.Steps.OrderBy(s => s.Position)
+            .Select(s => new Step(s.Kind, Labels[s.Kind], Status(s), Measured.Contains(s.Kind))).ToArray();
+    }
+
+    private static object Guide(Step step, Agent working, bool knowledge, bool creating, bool published)
+    {
+        var v = creating ? new AgentInput() : AgentService.ToInput(working);
+        var kind = step.Kind;
+        var question = creating && kind != "create" ? "Create the private draft first. Restore the creation step or open New agent." :
+            !knowledge && kind is ("knowledge" or "visitors" or "index") ? "Knowledge is unavailable for this agent. Check account access before continuing." :
+            kind switch
+            {
+                "create" => "What should the agent be called and what should it help with? Request a private draft to review.",
+                "model" => $"The default is {v.DefaultModelFamily}, with {v.MaxOutputTokens} output tokens and {v.Limits.MaxMessageChars} characters per message. Which setting should change?",
+                "instructions" => "What behavior should change? To edit existing instructions, select Share instructions and description for this message.",
+                "appearance" => $"The widget title is “{v.Appearance.Title}”, with {v.Appearance.PrimaryColor} at {v.Appearance.Position}. What title, color or position would you like?",
+                "knowledge" => "Which library should I assign? You can also request indexing a public HTTPS page first. Assignment needs a separate review.",
+                "index" => "Check the assigned libraries in Knowledge. Retry any failed source, wait for Ready, then recheck here.",
+                "visitors" when step.State == "blocked" => "Check that an assigned library is Ready before selecting a visitor source.",
+                "visitors" => "Which indexed source and library should visitors use? Approval affects the draft until you publish.",
+                "tools" => "Which skill, HTTP tool or MCP connection should be assigned or removed? Review permissions before saving.",
+                "preview" => "Open private preview. Try a typical question and one outside your documentation. Check the answers and citations before marking this done.",
+                "origins" => "Which exact site should display the widget? Include the scheme and host, for example https://example.com.",
+                "hosted" => "Open Hosted integrations and verify the agent, history mode and backend connection. Keep keys out of chat.",
+                "publish" => "Review the draft and private preview first. Ask to publish this draft when ready to review visitor impact.",
+                "enable" when !published => "Publish a reviewed draft before enabling this agent. Check your plan order.",
+                "enable" => "The published agent is disabled. Ask to enable it to review who will have access.",
+                _ => "Open the installed widget in a signed-out browser. Send a test question and confirm the reply before marking this done."
+            };
+        var canAsk = (!creating || kind == "create") && kind is not ("index" or "preview" or "hosted" or "install")
+            && !(step.Automatic && step.State == "blocked");
+        return new { kind, question, canAsk };
+    }
+
+    internal static bool Matches(string kind, DraftProposal p)
+    {
+        if (p.Creation != null) return kind == "create";
+        if (p.Lifecycle != null) return kind is "publish" or "enable" && kind == p.Lifecycle.Action;
+        if (p.Binding != null) return kind == "tools";
+        if (p.Knowledge != null) return kind == "knowledge" && p.Knowledge.Action is "assign" or "add_page"
+            || kind == "visitors" && p.Knowledge.Action == "approve";
+        return p.Patch.ValueKind == JsonValueKind.Object && p.Patch.EnumerateObject().All(x => kind switch
+        {
+            "model" => x.Name is "defaultModel" or "allowedModelFamilies" or "lockModelFamily" or "showModelSelector" or "pinnedModelId" or "maxOutputTokens" or "limits",
+            "instructions" => x.Name is "systemPrompt" or "description",
+            "appearance" => x.Name == "appearance",
+            "origins" => x.Name == "origins",
+            _ => false
+        });
     }
 }
