@@ -12,7 +12,7 @@ public sealed partial class KnowledgeResponseService
     {
         private const int MaxChecks = 12;
         private int nextIndex, checks, sent;
-        private bool open, buffered, pendingCitedText;
+        private bool open, buffered, pendingCitedText, thinking;
 
         public (string Text, int SourceCount)? Next(JsonObject chunk, StreamingContentAccumulator acc)
         {
@@ -23,11 +23,24 @@ public sealed partial class KnowledgeResponseService
                 case "message_start" when nextIndex == 0 && !open:
                 case "ping":
                     return null;
+                // Claude can precede the first text with a private thinking
+                // block. Consume its framing only. Format selects text only.
+                case "content_block_start" when !open && index == 0 && nextIndex == 0 &&
+                    (acc.BlockAt(0)?["type"]?.ToString() is "thinking" or "redacted_thinking"):
+                    open = thinking = true;
+                    return null;
+                case "content_block_delta" when thinking && index == 0 &&
+                    (chunk["delta"]?["type"]?.ToString() is "thinking_delta" or "signature_delta"):
+                    return null;
+                case "content_block_stop" when thinking && index == 0:
+                    open = thinking = false;
+                    nextIndex++;
+                    return null;
                 case "content_block_start" when !open && index == nextIndex &&
                     acc.BlockAt(nextIndex) is { } started && started["type"]?.ToString() == "text":
                     open = true;
                     return null;
-                case "content_block_delta" when open && index == nextIndex &&
+                case "content_block_delta" when open && !thinking && index == nextIndex &&
                     chunk["delta"] is JsonObject delta && (delta["type"]?.ToString() == "text_delta" ||
                         delta["type"]?.ToString() == "citations_delta" && delta["citation"] is JsonObject):
                     return null;
@@ -49,7 +62,7 @@ public sealed partial class KnowledgeResponseService
             if (block["citations"] is null or JsonArray { Count: 0 })
             {
                 if (!pendingCitedText && char.IsWhiteSpace(raw[^1]) &&
-                    (nextIndex == 1 || raw.Contains('\n')) && IsListMarker(text)) return null;
+                    (sent == 0 || raw.Contains('\n')) && IsListMarker(text)) return null;
                 if (!pendingCitedText || text.Length != 1 || !endings.Contains(text[0]))
                 {
                     buffered = true;

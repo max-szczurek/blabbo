@@ -79,6 +79,29 @@ public class KnowledgeSectionTests
     }
 
     [TestMethod]
+    public async Task PrivateThinkingBeforeNumberedStepsIsNeverDisplayed()
+    {
+        var prefix = new[]
+        {
+            FakeClaudeGateway.Ev("""{"type":"message_start"}"""),
+            FakeClaudeGateway.Ev("""{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"""),
+            FakeClaudeGateway.Ev("""{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"private"}}"""),
+            FakeClaudeGateway.Ev("""{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"hidden"}}"""),
+            FakeClaudeGateway.Ev("""{"type":"content_block_stop","index":0}""")
+        };
+        var first = Block(2, "Open Agents.", 0).ToArray();
+        // Claude can send the citation before its text.
+        (first[1], first[2]) = (first[2], first[1]);
+        var blocks = prefix.Concat(Block(1, "1. ")).Concat(first)
+            .Concat(Block(3, "\n\n2. ")).Concat(Block(4, "Choose New agent.", 1));
+        var sections = new List<string>();
+        var reply = await Read(Stream(blocks), (s, _) => sections.Add(s));
+        Assert.HasCount(2, sections);
+        Assert.AreEqual("1. Open Agents.⟦1⟧\n\n2. Choose New agent.⟦2⟧", string.Concat(sections));
+        Assert.AreEqual(string.Concat(sections), reply.DisplayText);
+    }
+
+    [TestMethod]
     public async Task ListFormattingAndFragmentsWaitForACitedSentenceAndChecksAreBounded()
     {
         var parts = Block(0, "1. ").Concat(Block(1, "Click Publish", 0)).Concat(Block(2, "."))

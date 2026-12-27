@@ -90,8 +90,14 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 " Omit unrelated steps and background." +
                 " Aim for under 120 words unless the user asks for detail." +
                 " When giving options or steps, use one numbered list with each item on its own line," +
-                " beginning with a label followed by a colon. Use exact documented names for options and controls," +
+                (onSection == null ? " beginning with a label followed by a colon." :
+                    " beginning immediately with a cited sentence after each number. Do not add labels or headings.") +
+                " Use exact documented names for options and controls," +
                 " even when asked for short names. Shorten descriptions instead. Avoid nested lists.";
+        if (onSection != null)
+            instructions["text"] = instructions["text"]!.ToString() +
+                " For a walkthrough, write short standalone steps. Cite each entire step including its final period," +
+                " even when consecutive steps use the same source. Leave only whitespace between cited steps.";
         if (evidence.Reference != null)
             instructions["text"] = instructions["text"]!.ToString() +
                 " The search interpretation is the selected list label. It may be an abbreviated name." +

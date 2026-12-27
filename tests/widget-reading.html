@@ -131,16 +131,18 @@ async function exercise(mode) {
   const anchor = y(doc.querySelector('.reply-progress'));
   const opening = '1. **First step.** Read the instructions.⟦1⟧';
   const steps = Array.from({length:20},(_,i) =>
-    '\n'+(i+2)+'. **Step '+(i+2)+'.** Review the latest version of your document before publishing it.⟦1⟧');
+    '\n\n'+(i+2)+'. **Step '+(i+2)+'.** Review the latest version of your document before publishing it.⟦1⟧');
   section(opening);
   await tick();
   const live = doc.querySelector('.knowledge-answer.streaming');
   check(input.disabled && live?.querySelector('.cite') && close(y(live),anchor), 'no early knowledge text');
   check(!live.querySelector('a') && live.querySelectorAll('li').length===1,'unexpected first section');
+  const firstStep = y(live.querySelector('li'));
   for (let i=0;i<steps.length;i+=5) {
     section(steps.slice(i,i+5).join(''));
     await tick();
     check(close(y(live),anchor) && live.querySelectorAll('li').length===i+6, 'section skipped or moved');
+    check(close(y(live.querySelector('li')),firstStep), 'list paragraph moved the first step');
   }
   check(!jump.hidden && input.disabled,'long reply did not overflow before completion');
   jump.click();
