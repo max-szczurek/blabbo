@@ -12,7 +12,7 @@ namespace Blabbo.Web.Widget;
 
 public sealed record SessionRequest(string? HostOrigin, string? SessionId = null, string? HelpView = null, string? Reference = null);
 public sealed record ApprovalBody(bool Approve);
-public sealed record TurnBody(string? Text, string? Model, Guid[]? AttachmentIds = null);
+public sealed record TurnBody(string? Text, string? Model, Guid[]? AttachmentIds = null, bool StreamKnowledgeSections = false);
 
 public static class WidgetEndpoints
 {
@@ -229,7 +229,7 @@ public static class WidgetEndpoints
 
         var ip = ctx.Connection.RemoteIpAddress?.ToString();
         var prepared = await turns.PrepareAsync(new TurnRequest(agent, session, conversation, body?.Text ?? "", body?.Model, ip, AttachmentIds: body?.AttachmentIds,
-            PreviewOwnerUserId: ctx.PreviewOwner()), ct);
+            PreviewOwnerUserId: ctx.PreviewOwner(), StreamKnowledgeSections: body?.StreamKnowledgeSections == true), ct);
         if (prepared.Rejection is { } rej) return ErrorJson(rej.Status, rej.Code, rej.Message);
 
         return await StreamAsync(prepared.Handle!, ctx);

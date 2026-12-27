@@ -111,6 +111,9 @@ body { font: 14px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans
 .knowledge-answer :is(p, ul, ol, blockquote, pre, table) { margin: .6em 0; }
 .knowledge-answer :is(ul, ol) { padding-left: 1.5em; }
 .knowledge-answer li + li { margin-top: .3em; }
+/* A blank line later in a streamed list makes Markdown wrap earlier items in paragraphs. */
+.knowledge-answer li > p:first-child { margin-top: 0; }
+.knowledge-answer li > p:last-child { margin-bottom: 0; }
 .knowledge-answer blockquote { padding-left: .75em; border-left: 3px solid var(--border); }
 .sources .knowledge-excerpt { margin: .35rem 0 .6rem; overflow-wrap: anywhere; }
 

@@ -224,7 +224,7 @@
           a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow';
           if (src.citedText) a.title = src.citedText;
           sup.appendChild(a); frag.appendChild(sup);
-        } else if (src && src.kind === 'knowledge-file') {
+        } else if (src && (src.pending || src.kind === 'knowledge-file')) {
           var label = el('sup', 'cite', m[1]);
           label.title = src.title;
           label.setAttribute('aria-label', 'Source ' + m[1] + ', ' + src.title);
@@ -1712,6 +1712,7 @@
       return ensureConversation(state.ctrl.signal).then(function (cid) {
         state.ctrl.signal.throwIfAborted();
         var body = { text: text, attachmentIds: files.map(function (file) { return file.id; }) };
+        if (!preview) body.streamKnowledgeSections = true;
         if (els.model) body.model = els.model.value;
         return api('/conversations/' + cid + '/turns', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: state.ctrl.signal
@@ -1741,9 +1742,20 @@
     beginReply(progress);
     var review = null;
     var botEl = null, raw = '', raf = 0, stopped = false, chip = null, toolChip = null, sources = {}, nSources = 0;
+    // Early sections contain only checked text and source numbers. Never mix
+    // them into the final transcript or make their links interactive.
+    var sectionText = '', pendingSources = {};
+
+    function scheduleReply() {
+      if (!botEl) {
+        botEl = el('div', 'm assistant streaming');
+        els.status.textContent = 'Reply started';
+      }
+      if (!raf) raf = requestAnimationFrame(paint);
+    }
 
     function renderReply(streaming) {
-      paintReply(botEl, raw, sources, streaming);
+      paintReply(botEl, sectionText || raw, sectionText ? pendingSources : sources, streaming);
       if (progress.isConnected) {
         progress.replaceWith(botEl);
         if (reading) reading.opening = botEl;
@@ -1758,6 +1770,21 @@
     function finish(opts) {
       var position = els.msgs.scrollTop;
       if (raf) cancelAnimationFrame(raf);
+      if (sectionText) {
+        // A short notice can replace a long draft. If the reader was down
+        // inside the discarded text, keep the notice in view.
+        if ((!nSources || opts?.incomplete || !raw) && botEl.isConnected) {
+          var opening = botEl.getBoundingClientRect().top - els.msgs.getBoundingClientRect().top;
+          if (opening < 0) position = Math.max(0, position + opening - 12);
+        }
+        sectionText = '';
+        // Stop, error or a broken connection before the authoritative answer.
+        if (opts?.incomplete || !raw) {
+          raw = 'Reply interrupted.';
+          sources = {};
+          nSources = 0;
+        }
+      }
       if (botEl) renderReply(!!opts?.incomplete);
       else progress.remove();
       if (nSources) {
@@ -1798,14 +1825,15 @@
           if (data.stage === 'checking') label.textContent = 'Checking sources';
           if (data.stage === 'verifying') label.textContent = 'Verifying answer';
           els.status.textContent = label.textContent;
+        } else if (name === 'knowledge.section' && !privateMode && !raw && data.text) {
+          sectionText += data.text;
+          for (var i = 1; i <= Math.min(data.sourceCount, 100); i++)
+            pendingSources[i] = { kind: 'knowledge', pending: true, title: 'Source details available when complete' };
+          scheduleReply();
         } else if (name === 'text.delta') {
           if (!data.text) return;
-          if (!botEl) {
-            botEl = el('div', 'm assistant streaming');
-            els.status.textContent = 'Reply started';
-          }
           raw += data.text;
-          if (!raf) raf = requestAnimationFrame(paint);
+          if (!sectionText) scheduleReply();
         } else if (name === 'citation') {
           sources[data.index] = displayCitation(data); nSources++;
         } else if (name === 'search.started') {

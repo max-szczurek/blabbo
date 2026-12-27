@@ -10,9 +10,10 @@ Element.prototype.attachShadow = function (options) {
 };
 const appearance = {title:'Reading', panelWidth:360, panelHeight:520, panelBackground:'#ffffff'};
 window.fetch = async () => Response.json({appearance});
-let stream;
+let stream, requestedSections;
 window.fixture = async (url, options) => {
   if (url.endsWith('/turns')) return new Response(new ReadableStream({start(controller) {
+    requestedSections = JSON.parse(options.body).streamKnowledgeSections;
     stream = controller;
     options.signal.addEventListener('abort', () => controller.error(options.signal.reason));
   }}), {headers:{'Content-Type':'text/event-stream'}});
@@ -124,6 +125,57 @@ async function exercise(mode) {
   delta(more);
   await finish();
   check(close(list.scrollTop,waiting), 'knowledge answer jumped');
+  await ask('Detailed steps from the manual');
+  check(requestedSections, 'widget did not opt in to checked sections');
+  const section = text => emit('knowledge.section',{text,sourceCount:1});
+  const anchor = y(doc.querySelector('.reply-progress'));
+  const opening = '1. **First step.** Read the instructions.⟦1⟧';
+  const steps = Array.from({length:20},(_,i) =>
+    '\n\n'+(i+2)+'. **Step '+(i+2)+'.** Review the latest version of your document before publishing it.⟦1⟧');
+  section(opening);
+  await tick();
+  const live = doc.querySelector('.knowledge-answer.streaming');
+  check(input.disabled && live?.querySelector('.cite') && close(y(live),anchor), 'no early knowledge text');
+  check(!live.querySelector('a') && live.querySelectorAll('li').length===1,'unexpected first section');
+  const firstStep = y(live.querySelector('li'));
+  for (let i=0;i<steps.length;i+=5) {
+    section(steps.slice(i,i+5).join(''));
+    await tick();
+    check(close(y(live),anchor) && live.querySelectorAll('li').length===i+6, 'section skipped or moved');
+    check(close(y(live.querySelector('li')),firstStep), 'list paragraph moved the first step');
+  }
+  check(!jump.hidden && input.disabled,'long reply did not overflow before completion');
+  jump.click();
+  const sectionJump = list.scrollTop;
+  section('\n22. Last step.⟦1⟧');
+  await tick();
+  check(close(list.scrollTop,sectionJump) && !jump.hidden,'sections resumed following');
+  list.scrollTop -= 100;
+  const readAt = list.scrollTop;
+  emit('citation',{index:1,kind:'knowledge',title:'Manual',url:'https://example.org/guide'});
+  delta(opening+steps.join('')+'\n22. Last step.⟦1⟧');
+  await finish();
+  check(close(list.scrollTop,readAt) && live.querySelectorAll('li').length===22 &&
+    live.querySelectorAll('sup a').length===22 && !live.classList.contains('streaming'),'duplicate text or lost citations');
+  await ask('Withdraw the document during generation');
+  section('Previously approved.⟦1⟧\n\n'+more);
+  await tick();
+  const provisional = doc.querySelector('.streaming');
+  check(provisional?.textContent.includes('Previously approved'), 'missing provisional reply');
+  jump.click();
+  check(y(provisional)<0,'did not read into draft');
+  delta('The assigned documentation is unavailable right now.');
+  await finish();
+  check(!provisional.querySelector('.cite') && !list.textContent.includes('Previously approved') &&
+    provisional.textContent.includes('unavailable') && y(provisional)>=0 && y(provisional)<list.clientHeight,
+    'withdrawn section retained or notice missing');
+  await ask('Stop knowledge reply');
+  section('Tentative reply. [Untrusted](https://example.org)⟦1⟧');
+  await tick();
+  check(!doc.querySelector('.streaming a'), 'link became active before final validation');
+  send.click();
+  await until(() => !input.disabled,'stop knowledge');
+  check(!list.textContent.includes('Tentative reply'), 'stale answer after Stop');
   await ask('Cut the connection');
   emit('citation',{index:1,kind:'knowledge-file',title:'File',url:''});
   delta('Only the first section.⟦1⟧');
@@ -149,6 +201,15 @@ async function exercise(mode) {
   jump.click();
   const error = doc.querySelectorAll('.err').item(1);
   check(y(error) >= 0 && y(error) < list.clientHeight, 'error unreachable');
+  await ask('Disconnect before completion');
+  section('Unfinished draft.⟦1⟧');
+  await tick();
+  emit('citation',{index:1,kind:'knowledge-file',title:'Incomplete source',url:''});
+  delta('Unfinished draft.⟦1⟧');
+  stream.close();
+  await until(() => !input.disabled, 'unexpected EOF');
+  check(!list.textContent.includes('Unfinished draft') && !list.textContent.includes('Incomplete source'),
+    'partial knowledge text or sources survived EOF');
   await ask('One more question');
   delta(more);
   emit('approval.required',{name:'Test',toolExecutionId:'id'});
