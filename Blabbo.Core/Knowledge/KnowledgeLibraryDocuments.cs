@@ -8,17 +8,17 @@ namespace Blabbo.Core.Knowledge;
 public sealed partial class KnowledgeLibraries
 {
     public async Task UploadDocumentAsync(Guid accountId, Guid libraryId, Guid? replaces, string fileName,
-        Stream content, bool permission, CancellationToken ct)
+        Stream content, bool permission, CancellationToken ct, bool fromEditor = false)
     {
         var (library, source) = await DocumentTargetAsync(accountId, libraryId, replaces, permission, ct, allowAppend: replaces is null);
         if (source.PublicDocumentUrl is not null || source.IsPastedText)
             throw new KeyNotFoundException();
         var upload = await KnowledgeDocuments.ReadAsync(fileName, content, options.DocumentScannerPath, ct);
-        await StoreDocumentAsync(library, source, upload, replaces is null, ct);
+        await StoreDocumentAsync(library, source, upload, replaces is null, ct, fromEditor);
     }
 
     public async Task ImportPublicDocumentAsync(Guid accountId, Guid libraryId, Guid? sourceId, string? url,
-        bool permission, CancellationToken ct)
+        bool permission, CancellationToken ct, bool fromEditor = false)
     {
         var (library, source) = await DocumentTargetAsync(accountId, libraryId, sourceId, permission, ct);
         if (sourceId != null && source.PublicDocumentUrl is null) throw new KeyNotFoundException();
@@ -28,11 +28,11 @@ public sealed partial class KnowledgeLibraries
             throw new KnowledgeInputException("This document link is already in the library. Refresh the existing source.");
         var document = await PublicSources.ReadDocumentAsync(link, options.DocumentScannerPath, ct);
         source.PublicDocumentUrl = link.AbsoluteUri;
-        await StoreDocumentAsync(library, source, document, sourceId is null, ct);
+        await StoreDocumentAsync(library, source, document, sourceId is null, ct, fromEditor);
     }
 
     public async Task SavePastedTextAsync(Guid accountId, Guid libraryId, Guid? sourceId, string? title,
-        string? text, bool permission, CancellationToken ct)
+        string? text, bool permission, CancellationToken ct, bool fromEditor = false)
     {
         var (library, source) = await DocumentTargetAsync(accountId, libraryId, sourceId, permission, ct);
         if (sourceId != null && !source.IsPastedText) throw new KeyNotFoundException();
@@ -45,7 +45,7 @@ public sealed partial class KnowledgeLibraries
         using var bytes = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text), writable: false);
         var document = await KnowledgeDocuments.ReadAsync("pasted.txt", bytes, options.DocumentScannerPath, ct);
         source.IsPastedText = true;
-        await StoreDocumentAsync(library, source, document with { Name = title }, sourceId is null, ct);
+        await StoreDocumentAsync(library, source, document with { Name = title }, sourceId is null, ct, fromEditor);
     }
 
     private async Task<(KnowledgeLibrary Library, KnowledgeSource Source)> DocumentTargetAsync(Guid accountId,
@@ -65,17 +65,17 @@ public sealed partial class KnowledgeLibraries
     }
 
     private async Task StoreDocumentAsync(KnowledgeLibrary library, KnowledgeSource source, ValidatedKnowledgeDocument upload,
-        bool isNew, CancellationToken ct)
+        bool isNew, CancellationToken ct, bool fromEditor)
     {
         if (source.DocumentState == "Uploading" && source.DocumentKey?.StartsWith(
             KnowledgeDocuments.Prefix(source) + "help-", StringComparison.Ordinal) == true)
             throw new KnowledgeInputException("This upload is reserved for automatic Help updates.");
-        await PrepareDocumentAsync(library, source, upload, isNew, ct);
-        await WriteDocumentAsync(library, source, upload, ct);
+        await PrepareDocumentAsync(library, source, upload, isNew, ct, privateAppend: fromEditor && isNew);
+        await WriteDocumentAsync(library, source, upload, ct, queue: fromEditor);
     }
 
     private async Task PrepareDocumentAsync(KnowledgeLibrary library, KnowledgeSource source,
-        ValidatedKnowledgeDocument upload, bool isNew, CancellationToken ct, string? manualKey = null)
+        ValidatedKnowledgeDocument upload, bool isNew, CancellationToken ct, string? manualKey = null, bool privateAppend = false)
     {
         var retry = source.DocumentState == "Uploading";
         if (retry)
@@ -105,13 +105,14 @@ public sealed partial class KnowledgeLibraries
                 library.ReplacementSourceId = source.Id;
             library.SourceSetVersion++;
         }
+        else if (privateAppend) library.SourceSetVersion++;
         else InvalidateVisitorApprovals(library);
 
         await BeginDocumentChangeAsync(library, ct);
     }
 
     private async Task WriteDocumentAsync(KnowledgeLibrary library, KnowledgeSource source,
-        ValidatedKnowledgeDocument upload, CancellationToken ct)
+        ValidatedKnowledgeDocument upload, CancellationToken ct, bool queue = false)
     {
         try
         {
@@ -123,7 +124,7 @@ public sealed partial class KnowledgeLibraries
                 await DocumentStore.DeleteAsync(previous, timeout.Token);
             source.PreviousDocumentKey = null;
             source.DocumentState = "Stored";
-            source.SyncQueued = source.PublicDocumentUrl is null && !source.IsPastedText;
+            source.SyncQueued = queue || source.PublicDocumentUrl is null && !source.IsPastedText;
         }
         catch (Exception ex) when (IsStorageFailure(ex, ct))
         {

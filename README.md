@@ -6,7 +6,7 @@
 
 ## Sharing knowledge with visitors
 
-Add a source in **Knowledge** and wait for **Ready**. In **Agents → Edit → Knowledge**, select the library and check **Allow visitors to use** only for the sources you want this agent to cite. Save the draft, test privately and publish when ready. Publication leaves disabled agents disabled.
+In **Agents → Edit → Knowledge**, open **+ Add knowledge**. Create or choose a library, add files, text, a document link or a website, and wait for **Ready**. Select the library and check **Allow visitors to use** only for the sources you want this agent to cite. Choose **Save and preview** to test privately in the editor. Publish separately when ready. Publication leaves disabled agents disabled.
 
 - **Early access** (formerly “pilot”) means Knowledge is available to selected accounts.
 - **Processing** (“sync” in some controls) prepares a document for search. Ready documents start private.

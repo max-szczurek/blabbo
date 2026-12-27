@@ -10,6 +10,19 @@ public enum VisitorSourceStatus
 // Display state only. Authorization always goes through KnowledgeVisitorAccess.
 public static class KnowledgeStatus
 {
+    public static string Label(VisitorSourceStatus status) => status switch
+    {
+        VisitorSourceStatus.Live => "Live",
+        VisitorSourceStatus.Published => "Published · agent disabled",
+        VisitorSourceStatus.Indexing => "Processing",
+        VisitorSourceStatus.AwaitingIndexing => "Waiting for processing",
+        VisitorSourceStatus.CheckSource => "Needs attention",
+        VisitorSourceStatus.NeedsApproval => "Review required",
+        VisitorSourceStatus.ReadyToPublish => "Approved",
+        VisitorSourceStatus.Unavailable => "Unavailable",
+        _ => "Private"
+    };
+
     public static string Library(KnowledgeLibrary library) => library.State switch
     {
         "Deleting" => "Deleting",

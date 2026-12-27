@@ -52,7 +52,7 @@
                 @switch (i)
                 {
                     case 0:
-                        <a asp-page="/Knowledge/Index">Add a source or check indexing</a>
+                        <a href="#add-knowledge" data-open-add>Add a source or check indexing</a>
                         break;
                     case 1:
                         <a href="#knowledge-libraries">Select @readyLibrary?.Name and save</a>
@@ -64,7 +64,7 @@
                         }
                         else if (pending.Source is not null)
                         {
-                            <a asp-page="/Knowledge/Index" asp-fragment="@($"library-{pending.Library.Id}")">Check replacement indexing</a>
+                            <a href="#knowledge-libraries">Check replacement indexing</a>
                         }
                         else
                         {
@@ -75,7 +75,7 @@
                     case 3:
                         if (approvedCount != approvals.Count)
                         {
-                            <a asp-page="/Knowledge/Index">Finish indexing all approved sources</a>
+                            <a href="#knowledge-libraries">Finish indexing all approved sources</a>
                         }
                         else
                         {
@@ -119,17 +119,13 @@
         <ul class="knowledge-sources" aria-labelledby="knowledge-visitor-status">
         @foreach (var row in sourceStatuses)
         {
-            var (label, style) = row.Status switch
+            var label = KnowledgeStatus.Label(row.Status);
+            var style = row.Status switch
             {
-                VisitorSourceStatus.Live => ("Live", "ok"),
-                VisitorSourceStatus.Published => ("Published · agent disabled", ""),
-                VisitorSourceStatus.Indexing => ("Processing", "warn"),
-                VisitorSourceStatus.AwaitingIndexing => ("Waiting for processing", "warn"),
-                VisitorSourceStatus.CheckSource => ("Needs attention", "bad"),
-                VisitorSourceStatus.NeedsApproval => ("Review required", "warn"),
-                VisitorSourceStatus.ReadyToPublish => ("Approved", "warn"),
-                VisitorSourceStatus.Unavailable => ("Unavailable", "bad"),
-                _ => ("Private", "")
+                VisitorSourceStatus.Live => "ok",
+                VisitorSourceStatus.CheckSource or VisitorSourceStatus.Unavailable => "bad",
+                VisitorSourceStatus.NotApproved or VisitorSourceStatus.Published => "",
+                _ => "warn"
             };
             <li data-knowledge-source="@row.Source.Id">
                 <span class="knowledge-source-name">@(row.Source.DocumentName ?? row.Source.SeedUrl)</span>

@@ -211,3 +211,18 @@ textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 
 #issued-key details { margin-top: 16px; }
 #issued-key summary { color: var(--link); cursor: pointer; }
+
+/* Agent editor · knowledge */
+#add-knowledge, .library-choice { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 14px 0; }
+#add-knowledge { background: var(--bg); }
+#add-knowledge summary { font-weight: 650; color: var(--link); }
+#add-knowledge[open] summary { margin-bottom: 10px; }
+#new-library-name { flex: 1 1 180px; min-width: 0; }
+.source-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,210px),1fr)); gap: 12px; }
+.library-choice:has([name=libraryIds]:checked) { border-color: var(--accent); }
+.library-choice .check { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.source-choice { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; scroll-margin-top: 80px; }
+#knowledge-feedback:empty { display: none; }
+#knowledge-feedback { margin: 10px 0; }
+.knowledge-progress { margin: 12px 0; }
+.knowledge-progress summary { color: var(--link); }

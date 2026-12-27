@@ -76,11 +76,12 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
     }
 
     public async Task AddWebsiteAsync(Guid accountId, Guid libraryId, string? url, int depth,
-        bool permission, CancellationToken ct, bool crawlHost = false)
+        bool permission, CancellationToken ct, bool crawlHost = false, bool fromEditor = false)
     {
         RequirePilot(accountId);
         var source = await WebsiteSourceAsync(url, depth, permission, crawlHost, ct);
-        await AppendWebsiteAsync(accountId, libraryId, source, ct);
+        source.SyncQueued = fromEditor;
+        await AppendWebsiteAsync(accountId, libraryId, source, ct, fromEditor);
     }
 
     // An approved Help action queues one page in the same transaction as its audit record.
@@ -93,7 +94,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         else await CreateLibraryAsync(accountId, name, source, ct, null);
     }
 
-    private async Task AppendWebsiteAsync(Guid accountId, Guid libraryId, KnowledgeSource source, CancellationToken ct)
+    private async Task AppendWebsiteAsync(Guid accountId, Guid libraryId, KnowledgeSource source, CancellationToken ct, bool privateAppend = false)
     {
         var library = await Owned(accountId).Include(x => x.Sources).SingleOrDefaultAsync(x => x.Id == libraryId, ct)
             ?? throw new KeyNotFoundException();
@@ -107,7 +108,8 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             throw new KnowledgeInputException("This website is already in the library.");
 
         library.Sources.Add(source);
-        InvalidateVisitorApprovals(library);
+        if (privateAppend) library.SourceSetVersion++;
+        else InvalidateVisitorApprovals(library);
         library.State = "New";
         library.Failure = null;
         try { await db.SaveChangesAsync(ct); }

@@ -1,0 +1,63 @@
+@model Blabbo.Web.Pages.Agents.EditModel
+<details id="add-knowledge" open="@(Model.AvailableLibraries.Count == 0)">
+    <summary>+ Add knowledge</summary>
+    <p class="muted">Libraries are shared in your workspace. New sources are private and start processing automatically. Processing can temporarily pause answers from this library.</p>
+    @if (Model.CanAddDocuments)
+    {
+        <form method="post" asp-page-handler="AddKnowledge" asp-route-id="@Model.AgentId" id="library-create">
+            <input type="hidden" name="kind" value="create" />
+            <label for="new-library-name">New library name</label>
+            <div class="actions">
+                <input name="title" id="new-library-name" maxlength="140" placeholder="Product guides" required />
+                <button type="submit" class="secondary">Create library</button>
+            </div>
+        </form>
+    }
+    <form method="post" asp-page-handler="AddKnowledge" asp-route-id="@Model.AgentId" id="source-add" enctype="multipart/form-data">
+        <div class="source-fields">
+            <label>Library
+                <select name="libraryId" required>
+                    <option value="">Choose a library</option>
+                    @foreach (var library in Model.AvailableLibraries.Where(l => l.State != "Deleting"))
+                    {
+                        <option value="@library.Id">@library.Name</option>
+                    }
+                </select>
+            </label>
+            <label>Source type
+                <select name="kind">
+                    @if (Model.CanAddDocuments)
+                    {
+                        <option value="upload">Upload documents</option>
+                        <option value="link">Public document link</option>
+                        <option value="text">Paste text</option>
+                    }
+                    <option value="website">Website</option>
+                </select>
+            </label>
+        </div>
+        @if (Model.CanAddDocuments)
+        {
+            <div data-kind="upload">
+                <label>Documents <input type="file" name="file" accept="@Model.FileTypes" multiple required /></label>
+                <small class="muted">@Model.FileTypes · 10 MB per file · Up to five sources per library</small>
+            </div>
+            <div data-kind="text" hidden>
+                <label>Source title <input name="title" maxlength="200" required disabled /></label>
+                <label>Text <textarea name="text" rows="5" maxlength="100000" required disabled></textarea></label>
+            </div>
+        }
+        <label data-kind="link website" hidden>Public HTTPS URL
+            <input type="url" name="url" maxlength="1024" required disabled placeholder="https://example.com/docs/" />
+        </label>
+        <label data-kind="website" hidden>Crawl scope
+            <select name="scope" disabled>
+                <option value="page">This page only</option>
+                <option value="section">This page and its section</option>
+                <option value="host">Whole site on this host (enter the home page)</option>
+            </select>
+        </label>
+        <label class="check"><input type="checkbox" name="permission" value="true" required /> I have permission to index this content.</label>
+        <button type="submit">Add to library</button>
+    </form>
+</details>

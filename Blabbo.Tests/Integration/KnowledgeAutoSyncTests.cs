@@ -226,6 +226,116 @@ public sealed class KnowledgeAutoSyncTests
         }
     }
 
+    [TestMethod]
+    public async Task InlineEditorCreatesUploadsApprovesAndOpensPreviewWithoutPublishing()
+    {
+        TestDb.RequireSql();
+        await using var owner = await AccountHarness.StartAsync();
+        await using var outsider = await AccountHarness.StartAsync();
+        var agent = new Agent { AccountId = owner.AccountId, Name = "Editor test", Status = "Disabled", HasPublished = false };
+        owner.Db.Agents.Add(agent);
+        await owner.Db.SaveChangesAsync();
+        var secret = WebHelpers.NewSecret();
+        await using var app = new AppFactory("Staging", new()
+        {
+            ["BLABBO_DEV_LOGIN_SECRET"] = secret, ["BLABBO_DEV_LOGIN_EMAILS"] = owner.Email + "," + outsider.Email
+        }, services =>
+        {
+            services.AddSingleton<Blabbo.Core.Security.IKeyWrapper>(new Blabbo.Core.Security.LocalKeyWrapper());
+            services.AddSingleton<IKnowledgeProvider>(new SyncProvider { CanComplete = true });
+            services.AddSingleton<IKnowledgeDocumentStore, DocumentStore>();
+            services.AddSingleton(new KnowledgeOptions
+            {
+                AwsAccountId = "123456789012", ServiceRoleArn = "arn:aws:iam::123456789012:role/service",
+                RetrievalRoleArn = "arn:aws:iam::123456789012:role/retrieval", AllowedHosts = ["docs.example.org"],
+                DocumentBucket = "blabbo-knowledge-123456789012-us-east-1-an", PilotAccounts = [owner.AccountId, outsider.AccountId]
+            });
+        }, runKnowledgeWorker: false);
+        using var client = app.NewClient();
+        using var other = app.NewClient();
+        await WebHelpers.LoginAsync(client, owner.Email, secret);
+        await WebHelpers.LoginAsync(other, outsider.Email, secret);
+        var edit = $"/Agents/Edit/{agent.Id}";
+        var post = edit + "?handler=AddKnowledge";
+        var panel = edit + "?handler=KnowledgePanel";
+        var html = await client.GetStringAsync(edit + "?section=knowledge");
+        StringAssert.Contains(html, "Save and preview");
+        var token = WebHelpers.Token(html);
+        var fields = new Dictionary<string, string> { ["kind"] = "create", ["title"] = "Inline guides" };
+        try
+        {
+            Assert.AreEqual(HttpStatusCode.NotFound, (await other.GetAsync(panel)).StatusCode);
+            using var denied = await WebHelpers.PostAsync(other, post, WebHelpers.Token(await other.GetStringAsync("/Knowledge")), fields);
+            Assert.AreEqual(HttpStatusCode.NotFound, denied.StatusCode);
+            using var created = await WebHelpers.PostAsync(client, post, token, fields);
+            Assert.AreEqual(HttpStatusCode.OK, created.StatusCode, await created.Content.ReadAsStringAsync());
+            async Task<KnowledgeLibrary> Read() => await owner.Db.KnowledgeLibraries.AsNoTracking().Include(l => l.Sources)
+                .SingleAsync(l => l.AccountId == owner.AccountId);
+            var id = (await Read()).Id;
+            foreach (var file in new[] { "public.md", "internal.txt" })
+            {
+                using var body = new MultipartFormDataContent();
+                body.Add(new StringContent(token), "__RequestVerificationToken");
+                body.Add(new StringContent("upload"), "kind");
+                body.Add(new StringContent(id.ToString()), "libraryId");
+                body.Add(new StringContent("true"), "permission");
+                body.Add(new ByteArrayContent(Encoding.UTF8.GetBytes("Sample guide for " + file)), "file", file);
+                using var result = await client.PostAsync(post, body);
+                Assert.AreEqual(HttpStatusCode.OK, result.StatusCode, await result.Content.ReadAsStringAsync());
+            }
+            StringAssert.Contains(await client.GetStringAsync(panel), "data-processing");
+            Assert.IsTrue((await Read()).Sources.All(s => s.SyncQueued && !s.VisitorEligible));
+            for (int i = 0; i < 10 && (await Read()).State != "Ready"; i++)
+            {
+                await owner.Db.KnowledgeLibraries.Where(l => l.AccountId == owner.AccountId && l.Id == id)
+                    .ExecuteUpdateAsync(u => u.SetProperty(l => l.NextSyncCheckUtc, (DateTime?)null));
+                await using var tick = app.Services.CreateAsyncScope();
+                await tick.ServiceProvider.GetRequiredService<KnowledgeLibraries>().AdvancePendingSyncAsync(owner.AccountId, id, default);
+            }
+            var ready = await Read();
+            Assert.AreEqual("Ready", ready.State);
+            var approved = ready.Sources.Single(s => s.DocumentName == "public.md");
+            StringAssert.Contains(await client.GetStringAsync(panel), "Allow visitors to use public.md");
+            using var saved = await WebHelpers.PostAsync(client, edit + "?handler=SaveKnowledge", token, new()
+            {
+                ["Input.ConcurrencyStamp"] = AgentPagesTests.Revision(html), ["libraryIds"] = id.ToString(),
+                ["visitorSourceApprovals"] = new KnowledgeSourceApproval(approved.Id, approved.ApprovalVersion).FormValue,
+                ["preview"] = "open"
+            });
+            Assert.AreEqual(HttpStatusCode.Redirect, saved.StatusCode);
+            StringAssert.Contains(saved.Headers.Location!.ToString(), "preview=open");
+            var link = await owner.Db.AgentKnowledgeLibraries.AsNoTracking().SingleAsync(l => l.AgentId == agent.Id);
+            Assert.AreEqual(approved.Id, (await Read()).Sources.Single(s => KnowledgeVisitorAccess.HasApproval(link, s)).Id);
+            Assert.IsEmpty(await KnowledgeVisitorAccess.CurrentReadsAsync(owner.Db, owner.AccountId, agent.Id, [id], default));
+            var state = await owner.Db.Agents.AsNoTracking().SingleAsync(a => a.Id == agent.Id);
+            Assert.IsFalse(state.HasPublished);
+            Assert.AreEqual("Disabled", state.Status);
+            using var preview = await WebHelpers.PostAsync(client, $"/Agents/Preview/{agent.Id}?handler=Session", token, new());
+            Assert.AreEqual(HttpStatusCode.OK, preview.StatusCode);
+            fields["kind"] = "text";
+            fields["libraryId"] = id.ToString();
+            fields["text"] = "Notes from the editor";
+            using var missingPermission = await WebHelpers.PostAsync(client, post, token, fields);
+            Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missingPermission.StatusCode);
+            fields["permission"] = "true";
+            using var notes = await WebHelpers.PostAsync(client, post, token, fields);
+            Assert.AreEqual(HttpStatusCode.OK, notes.StatusCode);
+            fields["kind"] = "website";
+            fields["url"] = "https://docs.example.org/";
+            fields["scope"] = "page";
+            using var page = await WebHelpers.PostAsync(client, post, token, fields);
+            Assert.AreEqual(HttpStatusCode.OK, page.StatusCode);
+            var appended = await Read();
+            Assert.AreEqual(2, appended.Sources.Count(s => s.SyncQueued));
+            Assert.AreEqual(approved.Id, appended.Sources.Single(s => KnowledgeVisitorAccess.HasApproval(link, s)).Id);
+        }
+        finally
+        {
+            await owner.Db.AgentKnowledgeLibraries.Where(x => x.AccountId == owner.AccountId).ExecuteDeleteAsync();
+            await owner.Db.KnowledgeLibraries.Where(x => x.AccountId == owner.AccountId).ExecuteDeleteAsync();
+        }
+    }
+
     private sealed class DocumentStore : IKnowledgeDocumentStore
     {
         public Task PutAsync(string key, Stream content, string contentType, CancellationToken ct) => Task.CompletedTask;

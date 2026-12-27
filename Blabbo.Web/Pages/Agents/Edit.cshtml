@@ -248,45 +248,28 @@
 
 @if (Model.KnowledgeEnabled && Model.AgentId != null)
 {
-    <form method="post" asp-page-handler="SaveKnowledge" asp-route-id="@Model.AgentId" data-saved-only>
-        <input type="hidden" name="Input.ConcurrencyStamp" value="@Model.Input.ConcurrencyStamp" />
-        <fieldset id="knowledge" class="card wide">
-            <legend>Knowledge</legend>
-            <partial name="_KnowledgeChecklist" model="Model" />
-            <p class="muted">Select the libraries to use in owner Preview. Approve each ready source whose excerpts may appear in published chat. <a asp-page="/Knowledge/Index">Manage libraries</a></p>
-            <div id="knowledge-libraries">
-                @foreach (var library in Model.AvailableLibraries.Where(l => l.State != "Deleting"))
-                {
-                    <label class="check">
-                        <input type="checkbox" name="libraryIds" value="@library.Id" checked="@Model.SelectedKnowledge.Libraries.Contains(library.Id)" />
-                        @library.Name <span class="muted">· @KnowledgeStatus.Library(library)</span>
-                    </label>
-                    var choices = library.Sources.Where(s => KnowledgeVisitorAccess.CanApprove(library, s)
-                        || Model.SelectedKnowledge.VisitorSources?.Contains(new KnowledgeSourceApproval(s.Id, s.ApprovalVersion)) == true)
-                        .OrderBy(s => s.DocumentName ?? s.SeedUrl).ToArray();
-                    @foreach (var source in choices)
-                    {
-                        var approval = new KnowledgeSourceApproval(source.Id, source.ApprovalVersion);
-                        <label class="check" id="knowledge-source-approval-@source.Id">
-                            <input type="checkbox" name="visitorSourceApprovals" value="@approval.FormValue"
-                                   data-library-id="@library.Id" checked="@(Model.SelectedKnowledge.VisitorSources?.Contains(approval) == true)" />
-                            Allow visitors to use @(source.DocumentName ?? source.SeedUrl)
-                        </label>
-                    }
-                    @if (choices.Length == 0)
-                    {
-                        <p class="muted">No sources are ready for approval yet.</p>
-                    }
-                }
-            </div>
+    <section id="knowledge" class="card wide" data-panel-url="@Url.Page("/Agents/Edit", "KnowledgePanel", new { id = Model.AgentId })">
+        <div class="row-between">
+            <h2>Knowledge</h2>
+            <a asp-page="/Knowledge/Index">Manage libraries</a>
+        </div>
+        <p class="muted">Select a library for private preview. Only sources you approve and publish can appear in visitor answers.</p>
+        <partial name="_AddKnowledge" model="Model" />
+        <p id="knowledge-feedback" role="status" aria-live="polite"></p>
+        <form method="post" asp-page-handler="SaveKnowledge" asp-route-id="@Model.AgentId" data-saved-only id="knowledge-draft">
+            <input type="hidden" name="Input.ConcurrencyStamp" value="@Model.Input.ConcurrencyStamp" />
+            <partial name="_KnowledgeChoices" model="Model" />
             <label class="check">
                 <input type="checkbox" name="requireSources" value="true" checked="@Model.SelectedKnowledge.Required" />
                 Require an assigned source for answers
             </label>
-            <p class="muted">Publish the draft to apply changes to visitor access. Approve only material you are comfortable sharing with anyone who can use this agent.</p>
-            <button type="submit" id="save-knowledge">Save knowledge to draft</button>
-        </fieldset>
-    </form>
+            <p class="muted">Private preview includes all ready sources in selected libraries. Saving a draft does not publish it.</p>
+            <div class="actions">
+                <button type="submit" id="save-knowledge">Save knowledge to draft</button>
+                <button type="submit" class="secondary" name="preview" value="open">Save and preview</button>
+            </div>
+        </form>
+    </section>
 }
 </div>
 @if (Model.AgentId != null)
@@ -302,5 +285,9 @@
 }
 </div>
 @section Scripts {
+    @if (Model.KnowledgeEnabled)
+    {
+        <script src="~/js/editor-knowledge.js" asp-append-version="true" defer></script>
+    }
     <script src="~/js/preview.js" asp-append-version="true" defer></script>
 }

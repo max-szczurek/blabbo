@@ -10,7 +10,9 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace Blabbo.Web.Pages.Agents;
 
-public class EditModel(ManagementAgents management, IAgentService agents, AgentDraftService drafts, IAnthropicCredentialService credentials, ICurrentAccountAccessor accounts, IWebSearchProbe searchProbe, ISkillService skillService,
+[RequestSizeLimit(12 * 1024 * 1024)]
+[RequestFormLimits(MultipartBodyLengthLimit = 12 * 1024 * 1024)]
+public partial class EditModel(ManagementAgents management, IAgentService agents, AgentDraftService drafts, IAnthropicCredentialService credentials, ICurrentAccountAccessor accounts, IWebSearchProbe searchProbe, ISkillService skillService,
     KnowledgeOptions knowledgeOptions, KnowledgeLibraries libraries, KnowledgeAssignments knowledge, IConfiguration config) : PageModel
 {
     public class Form
@@ -173,7 +175,8 @@ public class EditModel(ManagementAgents management, IAgentService agents, AgentD
         var errors = await knowledge.SaveAsync(account.Id, id, ToInput(Input).ConcurrencyStamp, libraryIds,
             requireSources, ct, approvals.OfType<KnowledgeSourceApproval>());
         Message = errors.Count == 0 ? "Knowledge settings saved to draft." : string.Join(" ", errors);
-        return RedirectToPage(new { id, section = "knowledge" });
+        return RedirectToPage(new { id, section = "knowledge",
+            preview = errors.Count == 0 && Request.Form["preview"] == "open" ? "open" : null });
     }
 
     public async Task<IActionResult> OnPostDiscardAsync(Guid id, CancellationToken ct)
@@ -222,18 +225,8 @@ public class EditModel(ManagementAgents management, IAgentService agents, AgentD
         if (agentId == null) return;
         var root = await agents.GetAsync(accountId, agentId.Value, ct);
         var agent = await drafts.FindAsync(accountId, agentId.Value, ct) ?? root;
-        if (agent is not null && knowledgeOptions.Allows(accountId))
-        {
-            KnowledgeEnabled = true;
-            AvailableLibraries = await libraries.ListAsync(accountId, ct);
-            SelectedKnowledge = await knowledge.LoadAsync(agent, ct);
-            if (root is { HasPublished: true })
-                PublishedKnowledge = agent.Id == root.Id ? SelectedKnowledge : await knowledge.LoadAsync(root, ct);
-            UsesPublicWidget = agent.IdentityMode == "Public" && !HostedChatEndpoints.IsHostedAgent(config, agentId.Value);
-            CanTestWidgetHere = UsesPublicWidget
-                && OriginNormalizer.TryNormalize($"{Request.Scheme}://{Request.Host}", out var origin, out _)
-                && agent.Origins.Any(allowed => allowed.Origin == origin);
-        }
+        if (root is not null && agent is not null && knowledgeOptions.Allows(accountId))
+            await LoadKnowledgeAsync(root, agent, ct);
         var assigned = await skillService.ForAgentAsync(accountId, agent?.Id ?? agentId.Value, ct);
         AssignedSkillIds = assigned.Select(a => a.Id).ToList();
         var prompt = agent?.SystemPrompt ?? "";
