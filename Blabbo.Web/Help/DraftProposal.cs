@@ -171,10 +171,31 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
             return await probe.RunAsync(this, db, services.GetRequiredService<Blabbo.Core.Mcp.IConnectionService>(), user, clock, ct);
         }
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-        if (Creation == null && Shared == null && Hosted == null && db.Database.IsSqlServer())
+        if (Creation == null && Shared == null && (Hosted == null || GuidedStep != null) && db.Database.IsSqlServer())
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT Id FROM dbo.Agent WITH (UPDLOCK) WHERE Id={id} AND AccountId={Owner}", ct);
         if (!await db.Accounts.AnyAsync(a => a.Id == Owner && a.OwnerUserId == user && a.Status == "Active", ct))
             return Results.StatusCode(403);
+        HelpWorkflow? guided = null;
+        if (GuidedStep != null)
+        {
+            guided = await db.HelpWorkflows.Include(x => x.Steps).SingleOrDefaultAsync(x =>
+                x.AccountId == Owner && x.AgentId == id && x.Version == GuidedVersion, ct);
+            if (guided == null || !HelpPlans.Matches(GuidedStep, this)) return Results.StatusCode(412);
+            if (Creation == null)
+            {
+                // Automatic checkpoints can change independently of the checklist version.
+                var selected = await db.Agents.AsNoTracking().Include(a => a.Origins).SingleOrDefaultAsync(a =>
+                    a.Id == id && a.AccountId == Owner && a.DeletedUtc == null && a.DraftOfId == null, ct);
+                if (selected == null) return Results.StatusCode(412);
+                var current = selected.HasPublished ? await drafts.FindAsync(Owner, id, ct) : selected;
+                var steps = await HelpPlans.StepsAsync(db, selected, current, guided,
+                    services.GetRequiredService<KnowledgeAssignments>(),
+                    services.GetRequiredService<KnowledgeOptions>().Allows(Owner) && id != help, ct);
+                var next = steps.FirstOrDefault(s => s.State is "blocked" or "pending");
+                if (next == null || next.Kind != GuidedStep || next.Automatic && next.State == "blocked")
+                    return Results.StatusCode(412);
+            }
+        }
         if (Hosted != null)
         {
             var result = await Hosted.ApplyAsync(this, db, services.GetRequiredService<HostedIntegrationService>(), help, user, clock, ct);
@@ -196,13 +217,6 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
                 return Results.Ok(new { saved = true, resourceId = saved.Value.Id, page = saved.Value.Page });
             }
             catch (DbUpdateConcurrencyException) { return Results.StatusCode(412); }
-        }
-        HelpWorkflow? guided = null;
-        if (GuidedStep != null)
-        {
-            guided = await db.HelpWorkflows.Include(x => x.Steps).SingleOrDefaultAsync(x =>
-                x.AccountId == Owner && x.AgentId == id && x.Version == GuidedVersion, ct);
-            if (guided == null || !HelpPlans.Matches(GuidedStep, this)) return Results.StatusCode(412);
         }
         if (Creation != null)
         {

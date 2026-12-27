@@ -74,7 +74,8 @@ public sealed partial class ManagementWriteTests
     [DataRow(false, false, false, false, false, false, true)]
     [DataRow(false, false, false, false, false, false, false, true)]
     [DataRow(true, false, false, false, false, false, false, false, true)]
-    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false, bool lifecycle = false, bool planning = false, bool revisions = false, bool diagnostics = false)
+    [DataRow(true, false, false, false, false, false, false, false, false, true)]
+    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false, bool lifecycle = false, bool planning = false, bool revisions = false, bool diagnostics = false, bool corrections = false)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
         await connection.OpenAsync();
@@ -295,6 +296,83 @@ public sealed partial class ManagementWriteTests
             if (status != 200) return default;
             Assert.IsTrue(res.Headers.CacheControl?.NoStore == true);
             return JsonDocument.Parse(result).RootElement;
+        }
+        if (corrections)
+        {
+            own.Status = "Disabled";
+            var sibling = new Agent { Name = "Sibling", AccountId = a.Id };
+            db.Add(sibling);
+            await db.SaveChangesAsync();
+            var fixOptions = (await Plan(own.Id, new { action = "corrections" })).GetProperty("options");
+            foreach (var kind in new[] { "origins", "hosted", "knowledge", "publish", "enable" })
+                Assert.IsTrue(fixOptions.TryGetProperty(kind, out _));
+            var prepare = new { action = "correct", steps = new[] { "hosted" } };
+            await Plan(other.Id, prepare, 404);
+            await Plan(own.Id, prepare, 403, reference: guest, login: "");
+            await Plan(own.Id, prepare with { steps = ["delete"] }, 409);
+            await Plan(own.Id, prepare with { steps = ["tools"] }, 409);
+            var review = await Plan(own.Id, prepare);
+            Assert.AreEqual(0, review.GetProperty("before").GetArrayLength());
+            Assert.AreEqual(2, review.GetProperty("after").GetArrayLength());
+            Assert.IsFalse(await db.HelpWorkflows.AnyAsync());
+            object Decision(JsonElement r, bool approve) => new { action = "decision", version = r.GetProperty("version"),
+                reviewId = r.GetProperty("id"), approve };
+            await Plan(own.Id, Decision(review, false));
+            await Plan(own.Id, Decision(review, true), 409);
+            Assert.IsFalse(await db.HelpWorkflows.AnyAsync());
+            var first = (await Plan(own.Id, Decision(await Plan(own.Id, prepare), true))).GetProperty("plan");
+            var version = first.GetProperty("version").GetGuid();
+            var revise = new { action = "correct", version, steps = new[] { "origins", "enable" } };
+            var staleFix = await Plan(own.Id, revise);
+            own.Status = "Enabled";
+            await db.SaveChangesAsync();
+            await Plan(own.Id, Decision(staleFix, true), 409);
+            own.Status = "Disabled";
+            await db.SaveChangesAsync();
+            var revised = await Plan(own.Id, revise);
+            var after = revised.GetProperty("after").EnumerateArray().Select(s => s.GetProperty("kind").GetString()).ToArray();
+            CollectionAssert.AreEqual(new[] { "hosted", "origins", "preview", "publish", "enable", "install" }, after);
+            Assert.IsFalse(await db.ManagementEvents.AnyAsync());
+            Assert.IsTrue((await Plan(own.Id, Decision(revised, true))).GetProperty("plan").GetProperty("canRestore").GetBoolean());
+            await Plan(own.Id, Decision(revised, true), 409);
+            Assert.IsFalse(await db.HostedIntegrations.AnyAsync());
+            Assert.AreEqual("Disabled", (await db.Agents.AsNoTracking().SingleAsync(x => x.Id == own.Id)).Status);
+            version = (await db.HelpWorkflows.AsNoTracking().SingleAsync()).Version;
+            async Task<Guid> ProposeHost(object change, bool valid = true)
+            {
+                gateway.Script = (_, _) => Propose(JsonSerializer.Serialize(change), "propose_hosted");
+                var answer = await Request(200, auth, cookie, own.Id, question: "Review a hosted fix", planVersion: version, step: "hosted");
+                Assert.IsFalse(gateway.Requests.Last().Messages.Last().ToString().Contains("Sibling"));
+                if (!valid) { StringAssert.Contains(answer, "Nothing saved"); return Guid.Empty; }
+                StringAssert.Contains(answer, "draft.review");
+                var card = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal");
+                Assert.AreEqual(own.Id, card.GetProperty("agentId").GetGuid());
+                return card.GetProperty("id").GetGuid();
+            }
+            var create = new { action = "create", agent = "Owned", integration = "Portal", history = "Blabbo", enabled = false };
+            await ProposeHost(create with { agent = "Sibling" }, false);
+            await Decide(await ProposeHost(create), false, 200);
+            var creation = await ProposeHost(create);
+            Assert.IsFalse(await db.HostedIntegrations.AnyAsync());
+            await Decide(creation, true, 200);
+            Assert.AreEqual(1, await db.HostedIntegrations.CountAsync());
+            Assert.IsFalse(await db.HostedIntegrationKeys.AnyAsync());
+            var issue = new { action = "issue", integration = "Portal", key = "Server" };
+            var expiredKey = await ProposeHost(issue);
+            clock.Offset = TimeSpan.FromMinutes(11);
+            await Decide(expiredKey, true, 412);
+            clock.Offset = TimeSpan.Zero;
+            var key = await ProposeHost(issue);
+            Assert.IsFalse(await db.HostedIntegrationKeys.AnyAsync());
+            await Decide(key, true, 200);
+            await Decide(key, true, 409);
+            Assert.AreEqual(1, await db.HostedIntegrationKeys.CountAsync());
+            await ProposeHost(issue with { action = "revoke" }, false);
+            var invalidated = await ProposeHost(issue with { key = "Second" });
+            await Plan(own.Id, new { action = "progress", kind = "hosted", state = "done", version });
+            await Decide(invalidated, true, 412);
+            Assert.AreEqual(1, await db.HostedIntegrationKeys.CountAsync());
+            return;
         }
         if (revisions)
         {

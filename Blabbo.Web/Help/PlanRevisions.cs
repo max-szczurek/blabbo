@@ -37,8 +37,8 @@ internal static partial class HelpPlans
         }
     }
 
-    internal sealed record Revision(Guid Id, Guid Owner, Guid Agent, Guid Version, DateTime Expires,
-        Snapshot Proposed, Step[] Before, Step[] After);
+    internal sealed record Revision(Guid Id, Guid Owner, Guid Agent, Guid? Version, DateTime Expires,
+        Snapshot Proposed, Step[] Before, Step[] After, Dictionary<string,string>? Fixes);
 
     internal static ClaudeRequest RevisionRequest(string model, int tokens, HelpWorkflow plan, string request, bool knowledge)
     {
@@ -48,7 +48,7 @@ internal static partial class HelpPlans
             {"name":"revise_plan","description":"Propose a complete revised checklist, without executing it.",
              "input_schema":{"type":"object","additionalProperties":false,"required":["goal","steps","repeat"],
              "properties":{"goal":{"type":"string","maxLength":200},
-             "steps":{"type":"array","minItems":2,"maxItems":14,"items":{"type":"string"}},
+             "steps":{"type":"array","minItems":2,"maxItems":16,"items":{"type":"string"}},
              "repeat":{"type":"array","items":{"type":"string"}}}}}
             """)!.AsObject();
         var props = tool["input_schema"]!["properties"]!;
@@ -66,7 +66,7 @@ internal static partial class HelpPlans
 
     internal static Snapshot? ValidateRevision(HelpWorkflow plan, JsonObject input, bool knowledge)
     {
-        static string[]? Read(JsonNode? value) => value is JsonArray a && a.Count <= 14 &&
+        static string[]? Read(JsonNode? value) => value is JsonArray a && a.Count <= 16 &&
             a.All(x => x?.GetValueKind() == JsonValueKind.String) ? a.Select(x => x!.ToString()).ToArray() : null;
         var old = Snapshot.From(plan);
         if (input.Count != 3 || input["goal"] is not JsonValue g || !g.TryGetValue<string>(out var goal) || !ValidGoal(goal) ||
@@ -105,14 +105,14 @@ internal static partial class HelpPlans
     }
 
     private static async Task<IResult> ReviewAsync(HelpSessions.Entry entry, BlabboDbContext db, Agent root,
-        Agent? draft, HelpWorkflow plan, Snapshot next, KnowledgeAssignments assignments, bool knowledge,
-        DateTime now, CancellationToken ct)
+        Agent? draft, HelpWorkflow? plan, Snapshot next, KnowledgeAssignments assignments, bool knowledge,
+        DateTime now, CancellationToken ct, Dictionary<string,string>? fixes = null)
     {
-        var before = await StepsAsync(db, root, draft, plan, assignments, knowledge, ct);
+        var before = plan == null ? [] : await StepsAsync(db, root, draft, plan, assignments, knowledge, ct);
         var after = await StepsAsync(db, root, draft, next.AsPlan(), assignments, knowledge, ct);
-        if (before.SequenceEqual(after) && plan.Goal == next.Goal) return Results.UnprocessableEntity();
-        var review = new Revision(Guid.NewGuid(), root.AccountId, root.Id, plan.Version, now.AddMinutes(10), next, before, after);
+        if (before.SequenceEqual(after) && plan?.Goal == next.Goal && fixes == null) return Results.UnprocessableEntity();
+        var review = new Revision(Guid.NewGuid(), root.AccountId, root.Id, plan?.Version, now.AddMinutes(10), next, before, after, fixes);
         Interlocked.Exchange(ref entry.Revision, review);
-        return Results.Ok(new { review.Id, review.Version, review.Expires, goal = next.Goal, before, after });
+        return Results.Ok(new { review.Id, review.Version, review.Expires, goal = next.Goal, before, after, fixes });
     }
 }

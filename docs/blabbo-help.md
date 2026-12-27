@@ -2,6 +2,12 @@
 
 Blabbo Help is the documentation and settings assistant for blabbo.dev. Its source is [the Blabbo user manual](user-manual.md). The signed-out copy at [blabbo.dev/help/user-manual.md](https://blabbo.dev/help/user-manual.md) is built from that same file.
 
+## Corrective plans (Phase 8D.3)
+
+For existing agents, the private plan endpoint accepts `corrections` to list current findings and `correct` to prepare a checklist review for selected finding IDs. Both use the same owner-scoped diagnostics as Diagnose. Neither writes a workflow. The server orders prerequisites, keeps unrelated progress and reopens preview. Checklist approval rechecks the finding descriptions and effective progress in the workflow transaction. A new checklist uses a null previous version. Revisions retain the previous snapshot for recovery.
+
+Guided edits require distinct approval cards. The decision rechecks the next unfinished step, including automatic progress. Hosted guidance limits the catalog and resolved target to the selected agent and accepts only creation or key issuance, one per review. Backend verification remains manual. There is no automatic execution or migration.
+
 ## Read-only diagnostics (Phase 8D.1–8D.2)
 
 The Diagnose button sends a private question for the selected root. AccountHelp applies its usual session, sign-in, owner and usage checks. AgentDiagnostics reads the published and working revisions, saved model catalog, UTC usage, knowledge eligibility and grants, integration key presence and enabled tool bindings. No target credentials are decrypted and no target service is contacted. The tool-free Haiku call receives only the question and available section headings. Its output can move one section to the top. Invalid replies or streaming failures leave the default order intact. The server renders the entire report without entering proposal or plan execution. Usage and private Help history still apply. No migration is required.

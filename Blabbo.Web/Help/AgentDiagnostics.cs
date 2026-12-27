@@ -14,6 +14,7 @@ namespace Blabbo.Web.Help;
 // one section for the user's symptom, never supply prose, URLs or operations.
 internal sealed class AgentDiagnostics
 {
+    internal Dictionary<string, string> Corrections { get; } = new();
     private readonly List<(string Area, string Advice)> findings = [];
 
     public static bool Requested(string text) => Regex.IsMatch(text.Trim(),
@@ -38,7 +39,15 @@ internal sealed class AgentDiagnostics
         KnowledgeAssignments assignments, bool knowledge, DateTime now, CancellationToken ct)
     {
         var report = new AgentDiagnostics();
-        void Add(string area, string advice) => report.findings.Add((area, advice));
+        var fixes = report.Corrections;
+        var working = draft ?? root;
+        void Add(string area, string advice, string? fix = null)
+        {
+            report.findings.Add((area, advice));
+            if (fix != null) fixes.TryAdd(fix, advice);
+        }
+        if (!root.HasPublished || draft != null) fixes["publish"] = "Review and publish the draft for visitors.";
+        if (root.Status != "Enabled") fixes["enable"] = "Enable visitor access after publication.";
         var owner = root.AccountId;
         if (!root.HasPublished)
             Add("Availability", "Draft only. Test in private preview before publishing for visitors.");
@@ -59,33 +68,37 @@ internal sealed class AgentDiagnostics
             catch (JsonException) { /* A corrupt snapshot is not evidence of missing models. */ }
         }
         if (status == "Valid" && models == null)
-            Add("Model", "No readable saved model catalog. Refresh the catalog in Settings to check availability.");
+            Add("Model", "No readable saved model catalog. Refresh the catalog in Settings to check availability.", "credentials");
         if (status != "Valid")
             Add("Model", status == null ? "No Anthropic key saved. Add one in Settings, never in chat."
-                : "The saved Anthropic key is invalid or unverified. Check it in Settings before testing.");
+                : "The saved Anthropic key is invalid or unverified. Check it in Settings before testing.", "credentials");
         var today = DateOnly.FromDateTime(now);
         var used = await db.UsageDailies.Where(u => u.AgentId == root.Id && u.AccountId == owner && u.DateUtc == today)
             .Select(u => u.Turns).FirstOrDefaultAsync(ct);
         foreach (var agent in new[] { root, draft }.OfType<Agent>().DistinctBy(a => a.Id))
         {
+            string? ForWorking(string kind) => agent == working ? kind : null;
             var label = agent.HasPublished ? "Published" : "Draft";
             if (!agent.Origins.Any(o => o.AccountId == owner))
-                Add("Widget", $"{label}: no allowed sites. For embedding, add the exact site origin in the editor and publish. Hosted API use does not need an origin.");
+                Add("Widget", $"{label}: no allowed sites. For embedding, add the exact site origin in the editor and publish. Hosted API use does not need an origin.", ForWorking("origins"));
             var input = AgentService.ToInput(agent);
             if (AgentService.Validate(input, out _, out _).Count != 0)
-                Add("Settings", $"{label}: editor validation failed. Open the editor and resolve the highlighted settings.");
+                Add("Settings", $"{label}: editor validation failed. Open the editor and resolve the highlighted settings.", ForWorking("settings"));
             if (!input.AllowedModelFamilies.Contains(input.DefaultModelFamily))
-                Add("Model", $"{label}: choose a default model from the allowed families.");
+                Add("Model", $"{label}: choose a default model from the allowed families.", ForWorking("model"));
             if (models != null)
             {
                 var pin = agent.PinnedModelId is string id ? ModelResolver.ResolvePinned(models, id) : null;
                 if (agent.PinnedModelId != null && pin == null)
-                    Add("Model", $"{label}: the saved catalog cannot resolve the pinned model. Refresh it in Settings and review the pin.");
+                    Add("Model", $"{label}: the saved catalog cannot resolve the pinned model. Refresh it in Settings and review the pin.", ForWorking("model"));
                 if (pin == null && !ModelResolver.ResolveFamilies(models, now).ContainsKey(input.DefaultModelFamily))
-                    Add("Model", $"{label}: the default family is unavailable in the saved catalog. Refresh it and choose an available model to avoid fallback.");
+                    Add("Model", $"{label}: the default family is unavailable in the saved catalog. Refresh it and choose an available model to avoid fallback.", ForWorking("model"));
             }
+            var count = report.findings.Count;
             await report.CheckToolsAsync(db, agent, label, ct);
+            if (agent == working && report.findings.Count > count) fixes["tools"] = report.findings[count].Advice;
             var limits = AgentLimits.FromJson(agent.LimitsJson);
+            if (used >= limits.TurnsPerDay && agent == working) fixes["model"] = "Review the exhausted daily turn budget.";
             if (agent == root)
                 Add("Limits", $"{label}: {used}/{limits.TurnsPerDay} daily turns used (UTC). " +
                     (used >= limits.TurnsPerDay ? "Daily limit reached. Wait for midnight UTC or review the daily cap." :
@@ -95,7 +108,7 @@ internal sealed class AgentDiagnostics
             var ids = selection.Libraries.ToArray();
             if (ids.Length == 0)
             {
-                Add("Knowledge", $"{label}: no assigned libraries. For document answers, assign a library under Knowledge.");
+                Add("Knowledge", $"{label}: no assigned libraries. For document answers, assign a library under Knowledge.", ForWorking("knowledge"));
                 continue;
             }
             var libraries = await db.KnowledgeLibraries.AsNoTracking().Include(l => l.Sources)
@@ -104,24 +117,24 @@ internal sealed class AgentDiagnostics
                 .SelectMany(l => l.Sources.Where(s => KnowledgeVisitorAccess.IsSearchableSource(l, s))).ToList();
             var available = eligible.Count(s => selection.VisitorSources!.Contains(new(s.Id, s.ApprovalVersion)));
             if (libraries.Any(l => l.State != "Ready" || l.Sources.Any(s => !KnowledgeVisitorAccess.IsIndexed(s))))
-                Add("Knowledge", $"{label}: indexing is incomplete. Check source status in Knowledge, retry failures and wait for Ready. Unchanged sources may still be available.");
+                Add("Knowledge", $"{label}: indexing is incomplete. Check source status in Knowledge, retry failures and wait for Ready. Unchanged sources may still be available.", ForWorking("index"));
             if (selection.VisitorApprovalNeedsReview)
-                Add("Knowledge", $"{label}: visitor approvals need review. Review changed versions before approving them again.");
+                Add("Knowledge", $"{label}: visitor approvals need review. Review changed versions before approving them again.", ForWorking("visitors"));
             if (available == 0)
                 Add("Knowledge", $"{label}: no searchable visitor sources. " +
                     (eligible.Count == 0 ? "Check indexing and visitor visibility first. " : "") +
-                    "For visitor answers, approve only intended sources in the agent’s Knowledge tab and publish. Private preview is separate.");
+                    "For visitor answers, approve only intended sources in the agent’s Knowledge tab and publish. Private preview is separate.", ForWorking("visitors"));
             else Add("Knowledge", $"{label}: {available} searchable source(s) approved for visitors.");
         }
 
         var hosts = await db.HostedIntegrations.Where(h => h.AccountId == owner && h.AgentId == root.Id)
             .Select(h => new { h.Enabled, Key = db.HostedIntegrationKeys.Any(k => k.IntegrationId == h.Id && k.RevokedUtc == null) }).ToListAsync(ct);
         if (hosts.Count == 0)
-            Add("Hosted API", "No hosted integration. If using a backend, create one in Hosted integrations and issue a key for the server. Skip this for widget-only use.");
+            Add("Hosted API", "No hosted integration. If using a backend, create one in Hosted integrations and issue a key for the server. Skip this for widget-only use.", "hosted");
         else
         {
-            if (hosts.Any(h => !h.Enabled)) Add("Hosted API", "A hosted integration is disabled. Check which integration your backend uses before enabling it.");
-            if (hosts.Any(h => h.Enabled && !h.Key)) Add("Hosted API", "An enabled integration has no active key. Issue one in Hosted integrations and store it on your server.");
+            if (hosts.Any(h => !h.Enabled)) Add("Hosted API", "A hosted integration is disabled. Check which integration your backend uses before enabling it.", "hosted");
+            if (hosts.Any(h => h.Enabled && !h.Key)) Add("Hosted API", "An enabled integration has no active key. Issue one in Hosted integrations and store it on your server.", "hosted");
         }
 
         return report;

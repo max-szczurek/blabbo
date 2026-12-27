@@ -54,6 +54,17 @@ Sign in, open **Blabbo Help → My agents**, select an existing agent and click 
 
 The check uses one Help turn. Haiku receives the question and section names to prioritize the answer. Blabbo supplies the findings and fixes. Keep secrets out of your question. Run the check again after making changes to refresh the report.
 
+### Turn diagnostic findings into a corrective plan
+
+1. In **Blabbo Help → My agents**, select an existing agent. Choose **Plan fixes** or type “Create a corrective plan.” Help checks current settings again. You can start here without running **Diagnose** first.
+2. Select only the findings relevant to your goal. For example, choose **Check hosted integration** for backend access. Leave widget sites unchecked if you do not embed a widget. Publication and enabling are separate choices.
+3. Choose **Review corrective plan**. Compare the proposed goal, order and progress against your saved plan. Existing steps remain. Help can reopen completed checks and add prerequisites. Visitor access includes assignment and indexing checks. Enabling includes a publication check. Private preview is always included.
+4. **Approve checklist only** saves the checklist. It grants no permission to apply a fix. Cancel or keep the existing plan to leave everything unchanged. Reviews expire after ten minutes. If settings or progress change, generate a fresh review.
+5. Choose **Continue plan**. Give Help the details for one change. Review the specific agent and proposed change. Decline to leave it unapplied. Publishing and enabling each require a separate review. For checks in Settings, the editor or preview, perform the check yourself before marking it done.
+6. During the hosted step you can ask “Create a disabled integration named Portal for Support Buddy using Blabbo history.” Creation issues no key. Request a key separately by integration name and key label. Approve issuance only when ready to store the one-time value securely on your server. Verify the backend before marking the step done. For revocation use **Hosted integrations**.
+
+Run **Diagnose** again to check current findings. A completed checklist does not establish that external services work.
+
 ### Create and resume a plan in Blabbo Help
 
 Sign in, open **My agents** and select an agent or **+ New agent**. Expand **Create a plan** or type “Create a plan to launch a support widget using our documentation.” With several agents, choose the intended one first.

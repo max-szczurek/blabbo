@@ -20,6 +20,8 @@ internal static partial class HelpPlans
     private static readonly Dictionary<string, string> Labels = new()
     {
         ["create"] = "Create a private draft",
+        ["credentials"] = "Verify provider access in Settings",
+        ["settings"] = "Resolve editor validation errors",
         ["model"] = "Review model and limits",
         ["instructions"] = "Review agent instructions",
         ["appearance"] = "Check widget appearance",
@@ -43,7 +45,7 @@ internal static partial class HelpPlans
         var tool = JsonNode.Parse("""
             {"name":"suggest_steps","description":"Return an ordered checklist only.",
              "input_schema":{"type":"object","additionalProperties":false,"required":["steps"],
-             "properties":{"steps":{"type":"array","minItems":2,"maxItems":14,"items":{"type":"string"}}}}}
+             "properties":{"steps":{"type":"array","minItems":2,"maxItems":16,"items":{"type":"string"}}}}}
             """)!.AsObject();
         tool["input_schema"]!["properties"]!["steps"]!["items"]!["enum"] = JsonSerializer.SerializeToNode(options.Keys);
         var prompt = "Use suggest_steps exactly once. Select distinct steps for this goal in dependency order. " +
@@ -63,7 +65,7 @@ internal static partial class HelpPlans
             .Any(x => goal.Contains(x, StringComparison.OrdinalIgnoreCase));
 
     private static bool ValidSteps(string[]? steps, bool creating, bool knowledge) =>
-        steps is { Length: >= 2 and <= 14 } && steps.All(k => k != null && Choices(creating, knowledge).ContainsKey(k)) &&
+        steps is { Length: >= 2 and <= 16 } && steps.All(k => k != null && Choices(creating, knowledge).ContainsKey(k)) &&
         steps.Distinct().Count() == steps.Length && (!creating || steps[0] == "create");
 
     internal static string[]? Suggested(StreamingContentAccumulator stream, bool creating, bool knowledge)
@@ -85,7 +87,7 @@ internal static partial class HelpPlans
     {
         var creating = root.Id == Guid.Empty;
         // Lock the live root before its plan, in the same order as deletion.
-        await using var transaction = body.Action is "read" or "restore" ? null :
+        await using var transaction = body.Action is "read" or "restore" or "corrections" or "correct" ? null :
             await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         if (transaction != null && !creating && !await db.Agents.AnyAsync(a =>
             a.Id == root.Id && a.AccountId == root.AccountId && a.DeletedUtc == null && a.DraftOfId == null, ct))
@@ -102,27 +104,59 @@ internal static partial class HelpPlans
         var choices = Choices(hasCreationStep, knowledge);
         if (body.Action != "read")
         {
+            if (body.Action == "decision" && !creating)
+            {
+                // The request's original snapshot predates the transaction.
+                root = await db.Agents.AsNoTracking().Include(a => a.Origins)
+                    .SingleAsync(a => a.Id == root.Id && a.AccountId == root.AccountId && a.DeletedUtc == null, ct);
+                draft = root.HasPublished ? await db.Agents.AsNoTracking().Include(a => a.Origins)
+                    .SingleOrDefaultAsync(a => a.DraftOfId == root.Id && a.AccountId == root.AccountId && a.DeletedUtc == null, ct) : root;
+            }
             if (body.Version != plan?.Version) return Results.Conflict();
+            if (body.Action is "corrections" or "correct")
+            {
+                if (creating || body.Goal != null || body.Approve != null || body.ReviewId != null) return Results.BadRequest();
+                var options = await CorrectionsAsync(db, root, draft, assignments, knowledge, now, ct);
+                if (body.Action == "corrections") return Results.Ok(new { options });
+                if (body.Steps is not { Length: > 0 and <= 16 } stepsToFix || stepsToFix.Distinct().Count() != stepsToFix.Length)
+                    return Results.BadRequest();
+                if (stepsToFix.Any(k => k == null || !options.ContainsKey(k))) return Results.Conflict();
+                var nextPlan = CorrectivePlan(plan, stepsToFix);
+                if (!ValidSteps(nextPlan.Kinds, hasCreationStep, knowledge)) return Results.Conflict();
+                return await ReviewAsync(entry, db, root, draft, plan, nextPlan, assignments, knowledge, now, ct,
+                    stepsToFix.ToDictionary(k => k, k => options[k]));
+            }
             if (body.Action == "restore" && plan?.PreviousPlanJson is { } json)
             {
                 var prior = JsonSerializer.Deserialize<Snapshot>(json);
                 if (prior == null || !ValidSteps(prior.Kinds, hasCreationStep, knowledge)) return Results.Conflict();
                 return await ReviewAsync(entry, db, root, draft, plan, prior, assignments, knowledge, now, ct);
             }
-            if (body.Action == "decision" && plan != null)
+            if (body.Action == "decision")
             {
                 var review = Volatile.Read(ref entry.Revision);
                 if (body.Approve == null || body.Goal != null || body.Steps != null || body.Kind != null || body.State != null)
                     return Results.BadRequest();
-                if (review == null || review.Id != body.ReviewId || review.Version != plan.Version ||
+                if (review == null || review.Id != body.ReviewId || review.Version != plan?.Version ||
                     review.Owner != root.AccountId || review.Agent != root.Id || review.Expires <= now ||
                     Interlocked.CompareExchange(ref entry.Revision, null, review) != review) return Results.Conflict();
                 if (body.Approve == false) return Results.Ok(new { declined = true });
+                if (review.Fixes != null)
+                {
+                    var current = await CorrectionsAsync(db, root, draft, assignments, knowledge, now, ct);
+                    if (review.Fixes.Any(f => current.GetValueOrDefault(f.Key) != f.Value)) return Results.Conflict();
+                }
                 if (!ValidSteps(review.Proposed.Kinds, hasCreationStep, knowledge) ||
-                    !Enumerable.SequenceEqual(review.Before, await StepsAsync(db, root, draft, plan, assignments, knowledge, ct)) ||
+                    plan != null && !Enumerable.SequenceEqual(review.Before, await StepsAsync(db, root, draft, plan, assignments, knowledge, ct)) ||
                     !Enumerable.SequenceEqual(review.After, await StepsAsync(db, root, draft, review.Proposed.AsPlan(), assignments, knowledge, ct)))
                     return Results.Conflict();
-                plan.PreviousPlanJson = JsonSerializer.Serialize(Snapshot.From(plan));
+                if (plan == null)
+                {
+                    if (review.Fixes == null) return Results.Conflict();
+                    plan = new() { AccountId = root.AccountId, AgentId = root.Id };
+                    db.HelpWorkflows.Add(plan);
+                }
+                else plan.PreviousPlanJson = JsonSerializer.Serialize(Snapshot.From(plan));
                 review.Proposed.Apply(plan);
             }
             else if (body.Action == "save" && ValidGoal(body.Goal) && ValidSteps(body.Steps, hasCreationStep, knowledge))
@@ -154,7 +188,7 @@ internal static partial class HelpPlans
                 plan.Version = Guid.NewGuid();
                 plan.UpdatedUtc = now;
                 db.HelpWorkflowEvents.Add(new() { WorkflowId = plan.Id, CreatedUtc = now,
-                    Action = body.Action == "progress" ? body.State! : body.Action == "decision" ? "revise" : "save", Kind = body.Action == "progress" ? body.Kind : null });
+                    Action = body.Action == "progress" ? body.State! : body.Action == "decision" && plan.PreviousPlanJson != null ? "revise" : "save", Kind = body.Action == "progress" ? body.Kind : null });
             }
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
@@ -213,6 +247,8 @@ internal static partial class HelpPlans
             kind switch
             {
                 "create" => "What should the agent be called and what should it help with? Request a private draft to review.",
+                "credentials" => "Check your Anthropic key and model catalog in Settings. Never paste credentials here.",
+                "settings" => "Open the editor and resolve validation errors. Review and save any corrections there.",
                 "model" => $"The default is {v.DefaultModelFamily}, with {v.MaxOutputTokens} output tokens and {v.Limits.MaxMessageChars} characters per message. Which setting should change?",
                 "instructions" => "What behavior should change? To edit existing instructions, select Share instructions and description for this message.",
                 "appearance" => $"The widget title is “{v.Appearance.Title}”, with {v.Appearance.PrimaryColor} at {v.Appearance.Position}. What title, color or position would you like?",
@@ -223,19 +259,20 @@ internal static partial class HelpPlans
                 "tools" => "Which skill, HTTP tool or MCP connection should be assigned or removed? Review permissions before saving.",
                 "preview" => "Open private preview. Try a typical question and one outside your documentation. Check the answers and citations before marking this done.",
                 "origins" => "Which exact site should display the widget? Include the scheme and host, for example https://example.com.",
-                "hosted" => "Open Hosted integrations and verify the agent, history mode and backend connection. Keep keys out of chat.",
+                "hosted" => "Request one integration by name and history mode (Host or Blabbo), or one key by integration and label. Each needs approval. Verify the backend before marking done.",
                 "publish" => "Review the draft and private preview first. Ask to publish this draft when ready to review visitor impact.",
                 "enable" when !published => "Publish a reviewed draft before enabling this agent. Check your plan order.",
                 "enable" => "The published agent is disabled. Ask to enable it to review who will have access.",
                 _ => "Open the installed widget in a signed-out browser. Send a test question and confirm the reply before marking this done."
             };
-        var canAsk = (!creating || kind == "create") && kind is not ("index" or "preview" or "hosted" or "install")
+        var canAsk = (!creating || kind == "create") && kind is not ("index" or "preview" or "credentials" or "settings" or "install")
             && !(step.Automatic && step.State == "blocked");
         return new { kind, question, canAsk };
     }
 
     internal static bool Matches(string kind, DraftProposal p)
     {
+        if (p.Hosted != null) return kind == "hosted" && p.Hosted.Action is "create" or "issue";
         if (p.Creation != null) return kind == "create";
         if (p.Lifecycle != null) return kind is "publish" or "enable" && kind == p.Lifecycle.Action;
         if (p.Binding != null) return kind == "tools";
