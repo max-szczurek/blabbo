@@ -28,15 +28,18 @@ internal sealed record KnowledgeProposal(string Action, string Name, string? Pag
     private static string ModelLabel(KnowledgeSource source) => source.Kind == KnowledgeSource.Website
         ? new Uri(source.SeedUrl).IdnHost : Label(source);
 
-    internal sealed record Catalog(KnowledgeLibrary[] Libraries, KnowledgeSelection Selection, HashSet<Guid> Reserved)
+    internal sealed record Catalog(KnowledgeLibrary[] Libraries, KnowledgeSelection Selection, HashSet<Guid> Reserved,
+        KnowledgeSelection Published, bool Enabled, ILookup<Guid, string> Users)
     {
         public object ForModel() => Libraries.Where(l => !Reserved.Contains(l.Id)).Select(l => new
         {
-            library = l.Name, l.State, assigned = Selection.Libraries.Contains(l.Id),
+            library = l.Name, processing = KnowledgeStatus.Library(l), assigned = Selection.Libraries.Contains(l.Id),
+            publishedAssignment = Published.Libraries.Contains(l.Id),
+            agentsUsingLibrary = Users[l.Id].Distinct().Order().Take(20),
             sources = l.Sources.Select(s => new
             {
                 source = ModelLabel(s), s.Kind, indexed = KnowledgeVisitorAccess.IsIndexed(s),
-                approvedInDraft = Selection.VisitorSources!.Any(v => v.SourceId == s.Id)
+                status = KnowledgeStatus.Describe(l, s, Selection, Published, Enabled)
             })
         });
 
@@ -63,8 +66,19 @@ internal sealed record KnowledgeProposal(string Action, string Name, string? Pag
             .Where(l => l.AccountId == working.AccountId).ToArrayAsync(ct);
         var slots = (config["Blabbo:Help:ManualSlots"] ?? "").Split(',')
             .Select(s => Guid.TryParse(s.Split(':')[0], out var id) ? id : Guid.Empty).ToHashSet();
-        return new(libraries, await assignments.LoadAsync(working, ct),
-            libraries.Where(l => l.Sources.Any(s => slots.Contains(s.Id))).Select(l => l.Id).ToHashSet());
+        var root = working.DraftOfId is Guid rootId
+            ? await db.Agents.AsNoTracking().SingleAsync(a => a.AccountId == working.AccountId && a.Id == rootId
+                && a.DraftOfId == null && a.DeletedUtc == null, ct) : working;
+        var selection = await assignments.LoadAsync(working, ct);
+        var published = !root.HasPublished ? new KnowledgeSelection([], false)
+            : working.Id == root.Id ? selection : await assignments.LoadAsync(root, ct);
+        var users = await (from link in db.AgentKnowledgeLibraries.AsNoTracking()
+            join agent in db.Agents on link.AgentId equals agent.Id
+            where link.AccountId == working.AccountId && agent.AccountId == working.AccountId && agent.DeletedUtc == null
+            select new { link.LibraryId, agent.Name }).ToListAsync(ct);
+        return new(libraries, selection,
+            libraries.Where(l => l.Sources.Any(s => slots.Contains(s.Id))).Select(l => l.Id).ToHashSet(),
+            published, root.Status == "Enabled", users.ToLookup(x => x.LibraryId, x => x.Name));
     }
 
     private static KnowledgeInputException Invalid() => new("Choose one unambiguous library and source by name. Check Knowledge for indexing status and existing approvals.");
@@ -114,20 +128,23 @@ internal sealed record KnowledgeProposal(string Action, string Name, string? Pag
                 rows.Add(new("Private preview", "No access", "All indexed sources in this library, including future updates. No new visitor approvals."));
                 break;
             case "approve":
-                if (library?.State != "Ready" || !selected.Libraries.Contains(library.Id)
+                if (library == null || !selected.Libraries.Contains(library.Id)
                     || selected.VisitorApprovalNeedsReview || string.IsNullOrWhiteSpace(value)) throw Invalid();
                 var sources = library.Sources.Where(s => ModelLabel(s) == value || Label(s) == value).ToArray();
-                if (sources.Length != 1 || !KnowledgeVisitorAccess.IsIndexed(sources[0]) || sources[0].SyncQueued
+                if (sources.Length != 1 || !KnowledgeVisitorAccess.CanApprove(library, sources[0])
                     || selected.VisitorSources!.Any(v => v.SourceId == sources[0].Id)) throw Invalid();
                 source = sources[0];
                 rows.Add(new("Library", "Assigned", name));
-                rows.Add(new("Source", "Unapproved", Label(source)));
+                rows.Add(new("Source", "Private in draft", Label(source)));
+                rows.Add(new("Reviewed version", "Current copy", source.ApprovalVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)));
                 rows.Add(new("Indexed copy", source.Kind,
                     source.LastSuccessfulSyncUtc!.Value.ToString("u", System.Globalization.CultureInfo.InvariantCulture)));
                 if (source.Kind == KnowledgeSource.Website)
                     rows.Add(new("Website scope", "Private", source.CrawlDepth == 0 ? "Single page" :
                         $"{(source.CrawlHost ? "Whole host" : "Path")} to depth {source.CrawlDepth}"));
-                rows.Add(new("Visitor access", "None", "Approved for this agent’s draft only. Publish separately to go live."));
+                var status = KnowledgeStatus.Describe(library, source, selected, catalog.Published, catalog.Enabled);
+                rows.Add(new("Draft approval", "Private", "Approved for this agent’s draft only. Other sources unchanged."));
+                rows.Add(new("Visitor access", status.VisitorAccess, "Unchanged. Publish separately to apply the draft."));
                 break;
             default: throw Invalid();
         }
@@ -146,7 +163,7 @@ internal sealed record KnowledgeProposal(string Action, string Name, string? Pag
         if (Snapshot != catalog.Stamp()) throw new DbUpdateConcurrencyException();
         var selected = catalog.Selection;
         var library = catalog.Libraries.SingleOrDefault(l => l.Id == LibraryId);
-        var approvals = selected.VisitorSources!.ToList();
+        IReadOnlyList<string> errors;
         var ids = selected.Libraries.ToList();
         // Existing library mutations invalidate sibling approvals. Never silently disturb
         // another draft or published agent while performing a one-source review.
@@ -163,14 +180,17 @@ internal sealed record KnowledgeProposal(string Action, string Name, string? Pag
             return;
         }
         if (library == null) throw Invalid();
-        if (Action == "assign") ids.Add(library.Id);
+        if (Action == "assign")
+        {
+            ids.Add(library.Id);
+            errors = await assignments.SaveAsync(owner, rootId, working.ConcurrencyStamp, ids, selected.Required, ct, selected.VisitorSources);
+        }
         else if (Action == "approve")
         {
             var source = library.Sources.Single(s => s.Id == SourceId);
-            approvals.Add(new(source.Id, source.ApprovalVersion));
+            errors = await assignments.SaveApprovalAsync(working, rootId, selected, new(source.Id, source.ApprovalVersion), true, ct);
         }
         else throw Invalid();
-        var errors = await assignments.SaveAsync(owner, rootId, working.ConcurrencyStamp, ids, selected.Required, ct, approvals);
         if (errors.Count != 0) throw Invalid();
     }
 }

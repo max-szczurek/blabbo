@@ -116,7 +116,7 @@
                         }
                         @if (source.DocumentState == "Removing")
                         {
-                            <span class="muted">Removal pending sync</span>
+                            <span class="muted">Removal pending update</span>
                         }
                         else if (source.DocumentState == "Uploading")
                         {
@@ -184,8 +184,8 @@
                         var indexing = library.State == "Syncing" && (library.SyncSourceId is null || library.SyncSourceId == source.Id)
                             && source.CompletedSyncRequestId != library.SyncRequestId;
                         <span class="muted" data-sync-display="@($"source-{source.Id}")">@(source.SyncQueued ? "Queued for indexing"
-                            : indexing ? "Indexing…" : source.LastSuccessfulSyncUtc is { } indexed
-                                ? $"Last indexed {indexed:yyyy-MM-dd HH:mm} UTC" : "Awaiting first sync")</span>
+                            : indexing ? "Processing…" : source.LastSuccessfulSyncUtc is { } indexed
+                                ? $"Last indexed {indexed:yyyy-MM-dd HH:mm} UTC" : "Update needed")</span>
                     }
                     @{ var approvedAgents = Model.ApprovedAgents[source.Id]; }
                     <span class="badge">@(approvedAgents.Length == 0 ? "Private" : $"Approved in draft or published settings for {approvedAgents.Length} agent(s)")</span>
@@ -210,7 +210,7 @@
                             <input type="hidden" name="libraryId" value="@library.Id" />
                             <input type="hidden" name="sourceId" value="@source.Id" />
                             <button type="submit" class="link">@(source.SyncFailure is not null ? "Retry source"
-                                : source.DocumentState == "Removing" ? "Sync removal" : source.LastSuccessfulSyncUtc != null ? "Refresh source" : "Sync source")</button>
+                                : source.DocumentState == "Removing" ? "Finish removal" : source.LastSuccessfulSyncUtc != null ? "Update source" : "Start processing")</button>
                         </form>
                     }
                 </li>
@@ -232,7 +232,7 @@
                     </select>
                     <p class="muted">For the whole site, enter its home page.</p>
                     <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this public content.</label>
-                    <p class="muted">Adding a source withdraws the library’s visitor approvals. Sync the library, then review the visitor sources for each published agent.</p>
+                    <p class="muted">Adding a source withdraws the library’s visitor approvals. Update the library, then review the visitor sources for each published agent.</p>
                     <button type="submit" class="secondary">Add website</button>
                 </form>
             </details>
@@ -278,7 +278,7 @@
                 </form>
             </details>
         }
-        <p class="muted" data-sync-display="last">Last successful sync @(library.LastSuccessfulSyncUtc is { } sync ? sync.ToString("yyyy-MM-dd HH:mm 'UTC'") : "pending")</p>
+        <p class="muted" data-sync-display="last">Last successful update @(library.LastSuccessfulSyncUtc is { } sync ? sync.ToString("yyyy-MM-dd HH:mm 'UTC'") : "pending")</p>
         <p class="error" role="status" data-sync-display="error" hidden="@(library.Failure is null)">@library.Failure</p>
         <form method="post">
             <input type="hidden" name="libraryId" value="@library.Id" />
@@ -289,7 +289,7 @@
             }
             else if (library.Sources.Count > 0 && !library.Sources.Any(s => s.DocumentState == "Uploading"))
             {
-                <button type="submit" asp-page-handler="Sync">@(library.State == "Failed" ? "Retry sync" : "Sync sources")</button>
+                <button type="submit" asp-page-handler="Sync">@(library.State == "Failed" ? "Retry processing" : "Update sources")</button>
             }
         </form>
         <h3>Assigned agents</h3>

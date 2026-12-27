@@ -149,11 +149,12 @@ Knowledge routes require early access. All paths below are relative to /api/v1. 
 | GET or POST /libraries | List your libraries or create one with {"name":"Product"}. Include url, permission, depth and crawlHost for a website. |
 | GET, PATCH or DELETE /libraries/{libraryId} | Inspect state, jobId, etag and sources, rename with {"name":"New name"}, or start removal. During deletion use POST /progress on this library until GET returns 404. |
 | POST /libraries/{libraryId}/sources | Add a source using a format below. Read the library to find its new source ID. |
-| GET, PUT or DELETE /libraries/{libraryId}/sources/{sourceId} | Inspect, replace a document, refresh a link, or remove the source. Sync pending removals. |
-| PUT /libraries/{libraryId}/sources/{sourceId}/visibility | Legacy compatibility only. True never approves a source. False immediately withdraws that source across all agents. |
+| GET, PUT or DELETE /libraries/{libraryId}/sources/{sourceId} | Inspect, replace a document, refresh a link, or remove the source. Finish pending removals with the sync endpoint. |
+| PUT /libraries/{libraryId}/sources/{sourceId}/visibility | Deprecated. Retained for v1 compatibility. True never approves a source. False immediately withdraws that source across all agents. |
 | POST /libraries/{libraryId}/sync or /libraries/{libraryId}/sources/{sourceId}/sync | Start or retry indexing. Poll the library for Ready and verify indexed on the source. File uploads queue automatically. |
 | POST /libraries/{libraryId}/search | Send {"agentId":"…","query":"…"} for owner retrieval with an assigned agent. No write headers needed. This consumes retrieval quota and may include private text. |
 | GET or PUT /agents/{id}/knowledge | Read effective and published selections, or replace the complete draft selection. |
+| PATCH /agents/{id}/knowledge | Change one assigned source approval in the draft. |
 
 Set permission to true only when authorized to index the content. Send multipart/form-data with one file field named file (up to 10 MiB) and permission=true, or JSON like one of these examples.
 
@@ -168,6 +169,19 @@ Set permission to true only when authorized to index the content. Send multipart
 ~~~
 
 Omit url when refreshing an existing link by PUT. Add websites with POST and recrawl with sync. Keep crawlHost false for path scope. Changes can invalidate approvals across a library. Recheck visitorApprovalNeedsReview and visitorSourcesNeedingReview after edits.
+
+### Change one source approval
+
+1. GET /agents/{id}/knowledge. Read the agent ETag and the source in `sources` by library and source ID. This list covers both draft and published assignments. Check `status.processing`, `status.draftApproval`, `status.canApprove`, `status.visitorAccess` and `status.pendingRemoval`. Live describes published knowledge on an enabled agent. Channel restrictions still apply.
+2. For an assigned source, PATCH the same URL with Content-Type application/json, If-Match set to that quoted agent ETag and a new Idempotency-Key UUID. Use the reviewed sourceId and sourceVersion. For example
+
+~~~json
+{"sourceId":"22222222-2222-4222-8222-222222222222","sourceVersion":2,"approved":true}
+~~~
+
+3. Read again. First approval may rotate the version. False removes only this exact draft approval. Other sources, assignments and the required setting stay intact. On 412 or 422, reload and review before changing anything. Resolve stale approvals in the editor or with a reviewed full PUT. Publishing is separate.
+
+The legacy /visibility write and visitorEligible field are deprecated for the remainder of v1. Never use that field to infer visitor access. True cannot approve or publish. False immediately withdraws the source across agents. Reopening never restores prior approvals.
 
 ### Publish one reviewed source
 
@@ -227,9 +241,9 @@ The routes documented above are available now. Other routes below are proposed. 
 | Editor | Publish, Discard | AgentDraftService.PublishAsync, DiscardAsync | revision, available dependencies | live state, visitor sessions | POST /agents/{id}/publish, discard | publish_agent, discard_draft | review | ManagementDraftTests |
 | Editor | TestSearch, Preview.Get, Session | IWebSearchProbe, IVisitorSessionService | owner, provider, quota | private session, costs | GET /agents/{id}/preview, POST test-search | preview_agent, test_search | review | private preview isolation |
 | Embed, transcripts | Get, copy | AgentService.GetAsync, owned conversation query | owner, visibility | snippet, messages | GET /agents/{id}/embed, transcripts | get_embed, list_transcripts | read if allowed | foreign transcript |
-| Knowledge | Get, Create, CreateDocumentLibrary, Delete | KnowledgeLibraries | pilot, ownership | library and index | GET, POST, DELETE /libraries | manage_libraries | read or review | library isolation |
+| Knowledge | Get, Create, CreateDocumentLibrary, Delete | KnowledgeLibraries | early access, ownership | library and index | GET, POST, DELETE /libraries | manage_libraries | read or review | library isolation |
 | Knowledge | AddWebsite, UploadDocument, ImportDocument, SavePastedText, DeleteDocument | KnowledgeLibraries, KnowledgePublicSources | scope, file scan, size, ownership | source, storage | POST, DELETE /libraries/{id}/sources | manage_sources | review | replacement and deletion |
-| Knowledge | Visibility, Assignment, Sync, Refresh, Search | KnowledgeAssignments, KnowledgeLibraries | revision, ready state, quota | grants, retrieval, jobs | PUT /agents/{id}/knowledge and library routes above | review_sources, refresh_source, search_library | review | unapproved source denial |
+| Knowledge | Visibility, Assignment, Sync, Refresh, Search | KnowledgeAssignments, KnowledgeLibraries | revision, ready state, quota | approvals, retrieval, jobs | PUT /agents/{id}/knowledge and library routes above | review_sources, refresh_source, search_library | review | unapproved source denial |
 | Skills | Get, Upload, Post, Preview, Delete | ISkillService | owner, prompt limits | skill files | GET, POST, PATCH, DELETE /skills | manage_skills | read or review | skill assignment isolation |
 | Connections | Get, Template, Post, Test, Discover, Delete | IConnectionService | endpoint policy, secret protection | credentials, discovery cache | /connections and test, discover | manage_connections | read or review | ConnectionPagesTests |
 | HTTP tools | Get, Post, Advanced, Test, Delete | IHttpToolService | connection owner, request policy | tool, outbound calls | /http-tools and test | manage_http_tools | read or review | HttpToolTests |

@@ -41,6 +41,7 @@ public sealed class KnowledgePagesTests
         var unassigned = new Agent { AccountId = first.AccountId, Name = "Unassigned agent" };
         first.Db.Agents.AddRange(agentA, agentB, unassigned);
         await first.Db.SaveChangesAsync();
+        await using var budget = live ? null : await KnowledgeTestBudget.ReserveAsync(first.Db);
         var fake = new FakeKnowledgeProvider();
         var awsAccount = live ? retrieval!.Split(':')[4] : "123456789012";
         var options = new KnowledgeOptions
@@ -59,6 +60,7 @@ public sealed class KnowledgePagesTests
         }, services =>
         {
             services.AddSingleton(options);
+            budget?.Configure(services);
             if (!live) services.AddSingleton<IKnowledgeProvider>(fake);
         });
         try
@@ -149,7 +151,7 @@ public sealed class KnowledgePagesTests
                 var selected = original.Single(x => x.SeedUrl == Url);
                 var sibling = original.Single(x => x.SeedUrl == SecondUrl);
                 var sourceFields = new Dictionary<string, string>(fields) { ["sourceId"] = selected.Id.ToString() };
-                StringAssert.Contains(await a.GetStringAsync("/Knowledge"), "Refresh source");
+                StringAssert.Contains(await a.GetStringAsync("/Knowledge"), "Update source");
                 await Check(b, tokenB, "Visibility", new(sourceFields) { ["visitorEligible"] = "true" }, HttpStatusCode.NotFound);
                 await Check(b, tokenB, "Sync", sourceFields, HttpStatusCode.NotFound);
                 await Check(a, tokenA, "Sync", new(fields) { ["sourceId"] = Guid.NewGuid().ToString() }, HttpStatusCode.NotFound);
@@ -162,7 +164,7 @@ public sealed class KnowledgePagesTests
                 StringAssert.Contains(await a.GetStringAsync("/Knowledge"), "Retry source");
                 Assert.AreEqual("Failed", await first.Db.KnowledgeLibraries.Where(x => x.Id == library.Id).Select(x => x.State).SingleAsync());
                 var cooldown = await Check(a, tokenA, "Sync", sourceFields, HttpStatusCode.OK);
-                StringAssert.Contains(cooldown, "Wait five minutes between sync attempts");
+                StringAssert.Contains(cooldown, "Wait five minutes between update attempts");
                 await AgeSelectedAttempt();
                 await Check(a, tokenA, "Sync", sourceFields, HttpStatusCode.Redirect);
                 await Check(a, tokenA, "Refresh", fields, HttpStatusCode.Redirect);

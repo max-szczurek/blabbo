@@ -1,4 +1,4 @@
-// Opt-in pilot check. All data is synthetic. Nothing is written to browser storage.
+// Opt-in early access check. All data is synthetic. Nothing is written to browser storage.
 window.blabboCheckKnowledge = async function (key, report) {
   'use strict';
   const name = 'Approval check ' + crypto.randomUUID().slice(0, 8);
@@ -85,7 +85,17 @@ window.blabboCheckKnowledge = async function (key, report) {
     agent = 'agents/' + created.id;
     await manage('GET', agent);
     await manage('PUT', agent + '/knowledge', { libraries: [ready.id], required: true,
-      visitorSources: [{ sourceId: approved.id, sourceVersion: approved.approvalVersion }] }, agentTag);
+      visitorSources: [] }, agentTag);
+    const selection = await manage('GET', agent + '/knowledge');
+    ensure(selection.sources.length === 2 && selection.sources.every(s =>
+      s.status.draftApproval === 'Private' && s.status.visitorAccess === 'Off' && s.status.canApprove));
+    await manage('PATCH', agent + '/knowledge', {
+      sourceId: approved.id, sourceVersion: approved.approvalVersion, approved: true
+    }, agentTag);
+    const draft = await manage('GET', agent + '/knowledge');
+    ensure(draft.sources.find(s => s.sourceId === approved.id)?.status.draftApproval === 'Approved' &&
+      draft.sources.find(s => s.sourceId === withheld.id)?.status.draftApproval === 'Private' &&
+      draft.sources.every(s => s.status.visitorAccess === 'Off'));
     progress('Checking owner retrieval of Maple Observatory');
     const ownerHits = await manage('POST', library + '/search', { agentId: created.id, query: privateQuestion });
     ensure(ownerHits.some(hit => hit.sourceId === withheld.id && hit.text.includes(privateCode)));

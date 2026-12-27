@@ -68,16 +68,18 @@ public static class BlabboSitemap
 
         if (!signedIn || knowledge)
         {
-            Agent("knowledge", "Agent knowledge", "knowledge|assign a library|attach a library|visitor approval|approve|approval|approve for visitors|require sources");
+            Agent("knowledge", "Agent knowledge", "knowledge|assign a library|attach a library|visitor approval|approve|approval|approve for visitors|require sources|visitor access|draft approval|add knowledge|allow visitors to use");
             var library = Path("/Knowledge/Index");
             Add("libraries", "Knowledge libraries", "libraries|library|knowledge base|knowledge sources|add a source|new source|knowledge source|add a knowledge source|sources|indexing|sync|retry|replace", library);
-            Add("website", "Website source", "crawl|website source|add a website|public website|website url|website documentation", library + "#help-website");
-            Add("visibility", "Visitor access", "visibility|eligible|allow selection|preview only", library + "#help-visibility");
+            string AddSource(string type) => id == null ? library + "#help-" + type
+                : Path("/Agents/Edit", new { id }) + "#add-knowledge";
+            Add("website", "Website source", "crawl|website source|add a website|public website|website url|website documentation", AddSource("website"));
+            Add("visibility", "Withdraw visitor access everywhere", "withdraw visitor access everywhere|withdraw across agents", library + "#help-visibility");
             if (!signedIn || documents)
             {
-                Add("upload", "Upload a document", "upload|upload a document|upload a file|upload documents|add a document|pdf|word document", library + "#help-upload");
-                Add("link", "Document link", "document link|azure blob|public document|document url", library + "#help-link");
-                Add("paste", "Paste text", "paste|pasted text|paste text", library + "#help-paste");
+                Add("upload", "Upload a document", "upload|upload a document|upload a file|upload documents|add a document|pdf|word document", AddSource("upload"));
+                Add("link", "Document link", "document link|azure blob|public document|document url", AddSource("link"));
+                Add("paste", "Paste text", "paste|pasted text|paste text", AddSource("paste"));
             }
             else routes.Add(new("documents", "Document imports are unavailable", null, "upload|document link|paste|pdf"));
         }

@@ -259,9 +259,9 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             var sources = library.Sources.Where(s => sourceId is null || s.Id == sourceId).ToArray();
             if (sourceId is not null && sources.Length == 0) throw new KeyNotFoundException();
             if (sources.Any(source => source.DocumentState == "Uploading"))
-                throw new KnowledgeInputException("Finish uploading or remove the incomplete document before syncing.");
+                throw new KnowledgeInputException("Finish uploading or remove the incomplete document before processing.");
             if (sources.Any(source => source.LastSyncAttemptUtc > Now.AddMinutes(-5)))
-                throw new KnowledgeInputException("Wait five minutes between sync attempts for the same source.");
+                throw new KnowledgeInputException("Wait five minutes between update attempts for the same source.");
             BeginSync(library, sourceId, sources, now);
         }
         if (library.State is not ("Syncing" or "Deleting")) return;
@@ -293,18 +293,18 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         catch (AmazonServiceException ex)
         {
             log.LogWarning("Knowledge operation failed with AWS error {Code} and request {RequestId}", ex.ErrorCode, ex.RequestId);
-            library.Failure = library.State == "Syncing" ? "Bedrock could not complete this step. Sync will retry automatically."
+            library.Failure = library.State == "Syncing" ? "Bedrock could not complete this step. Processing will retry automatically."
                 : "Bedrock could not complete this step. Check progress to retry.";
         }
         catch (AmazonClientException)
         {
             log.LogWarning("The Bedrock client could not complete a knowledge operation.");
-            library.Failure = library.State == "Syncing" ? "Bedrock is unavailable. Sync will retry automatically."
+            library.Failure = library.State == "Syncing" ? "Bedrock is unavailable. Processing will retry automatically."
                 : "Bedrock is unavailable. Check progress to retry.";
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            library.Failure = library.State == "Syncing" ? "Bedrock timed out. Sync will retry automatically."
+            library.Failure = library.State == "Syncing" ? "Bedrock timed out. Processing will retry automatically."
                 : "Bedrock timed out. Check progress to continue.";
         }
         finally
@@ -424,7 +424,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         {
             FailSource(library, source, source.Kind == KnowledgeSource.Document
                 ? "Bedrock could not index a document. Check the file or replace it and try again."
-                : "The website sync failed. Check its crawler rules.");
+                : "The website update failed. Check its crawler rules.");
             return false;
         }
         // A stopped job may already have indexed the current replacement, leaving nothing new for the retry.

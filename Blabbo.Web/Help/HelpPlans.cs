@@ -27,7 +27,7 @@ internal static partial class HelpPlans
         ["appearance"] = "Check widget appearance",
         ["knowledge"] = "Assign a knowledge library",
         ["index"] = "Wait for assigned libraries to be ready",
-        ["visitors"] = "Approve at least one visitor source",
+        ["visitors"] = "Approve a source for visitors in the draft",
         ["tools"] = "Review skills and tools",
         ["preview"] = "Test answers in private preview",
         ["origins"] = "Set allowed widget sites",
@@ -215,8 +215,11 @@ internal static partial class HelpPlans
         var working = draft ?? root;
         var selection = !creating && knowledge && plan.Steps.Any(s => s.Kind is "knowledge" or "index" or "visitors") ? await assignments.LoadAsync(working, ct) : null;
         var ids = selection?.Libraries.ToArray() ?? [];
-        var ready = ids.Length > 0 && await db.KnowledgeLibraries.CountAsync(l =>
-            l.AccountId == root.AccountId && ids.Contains(l.Id) && l.State == "Ready" && l.KnowledgeBaseId != null, ct) == ids.Length;
+        var libraries = ids.Length == 0 ? [] : await db.KnowledgeLibraries.AsNoTracking().Include(l => l.Sources)
+            .Where(l => l.AccountId == root.AccountId && ids.Contains(l.Id)).ToListAsync(ct);
+        var ready = ids.Length > 0 && libraries.Count == ids.Length && libraries.All(l =>
+            l.State == "Ready" && l.Sources.Count > 0 && l.Sources.All(s => KnowledgeVisitorAccess.CanApprove(l, s)));
+        var canApprove = libraries.Any(l => l.Sources.Any(s => KnowledgeVisitorAccess.CanApprove(l, s)));
         string Status(HelpWorkflowStep s)
         {
             if (s.State == "skipped") return s.State;
@@ -227,7 +230,7 @@ internal static partial class HelpPlans
                 "knowledge" => !knowledge ? "blocked" : ids.Length > 0 ? "done" : "pending",
                 "index" => ready ? "done" : "blocked",
                 "visitors" => selection?.VisitorSources?.Any() == true && !selection.VisitorApprovalNeedsReview
-                    ? "done" : ready ? "pending" : "blocked",
+                    ? "done" : canApprove ? "pending" : "blocked",
                 "origins" => working.Origins.Count > 0 ? "done" : "pending",
                 "publish" => root.HasPublished && draft == null ? "done" : "pending",
                 "enable" => !root.HasPublished ? "blocked" : root.Status == "Enabled" ? "done" : "pending",
@@ -254,7 +257,7 @@ internal static partial class HelpPlans
                 "appearance" => $"The widget title is “{v.Appearance.Title}”, with {v.Appearance.PrimaryColor} at {v.Appearance.Position}. What title, color or position would you like?",
                 "knowledge" => "Which library should I assign? You can also request indexing a public HTTPS page first. Assignment needs a separate review.",
                 "index" => "Check the assigned libraries in Knowledge. Retry any failed source, wait for Ready, then recheck here.",
-                "visitors" when step.State == "blocked" => "Check that an assigned library is Ready before selecting a visitor source.",
+                "visitors" when step.State == "blocked" => "Wait for an assigned source to be Ready, then review it in Agent knowledge.",
                 "visitors" => "Which indexed source and library should visitors use? Approval affects the draft until you publish.",
                 "tools" => "Which skill, HTTP tool or MCP connection should be assigned or removed? Review permissions before saving.",
                 "preview" => "Open private preview. Try a typical question and one outside your documentation. Check the answers and citations before marking this done.",

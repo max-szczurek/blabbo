@@ -16,6 +16,7 @@ internal static class ManagementWrites
     {
         api.MapPost("/agents", (Delegate)((HttpContext ctx) => WriteAsync(ctx, "create", null)));
         api.MapPut("/agents/{id:guid}/bindings", (Guid id, HttpContext ctx) => WriteAsync(ctx, "bindings", id));
+        api.MapPatch("/agents/{id:guid}/knowledge", (Guid id, HttpContext ctx) => WriteAsync(ctx, "approval", id));
         api.MapPut("/agents/{id:guid}/knowledge", (Guid id, HttpContext ctx) => WriteAsync(ctx, "knowledge", id));
         api.MapPatch("/agents/{id:guid}/draft", (Guid id, HttpContext ctx) => WriteAsync(ctx, "draft", id));
         api.MapDelete("/agents/{id:guid}", (Guid id, HttpContext ctx) => WriteAsync(ctx, "delete", id));
@@ -36,9 +37,9 @@ internal static class ManagementWrites
         if (id != null && match.Length == 0) return Error(428, "if_match_required");
         if (!Guid.TryParseExact(request.Headers["Idempotency-Key"].ToString(), "D", out var nonce) || nonce == Guid.Empty)
             return Error(400, "idempotency_key_required");
-        if (op == "knowledge" && !ctx.RequestServices.GetRequiredService<KnowledgeOptions>().Allows(owner))
+        if (op is ("knowledge" or "approval") && !ctx.RequestServices.GetRequiredService<KnowledgeOptions>().Allows(owner))
             return Error(404, "not_found");
-        var settings = op is "create" or "draft" or "knowledge" or "bindings";
+        var settings = op is "create" or "draft" or "knowledge" or "approval" or "bindings";
         if (settings && !request.HasJsonContentType()) return Error(415, "json_required");
         const int max = 256 * 1024;
         if (request.ContentLength > max) return Error(413, "body_too_large");
@@ -113,6 +114,21 @@ internal static class ManagementWrites
                         return Results.Json(new { error = "invalid_bindings", details = errors }, statusCode: 422);
                 }
                 catch (JsonException) { return Error(400, "invalid_bindings"); }
+                break;
+            case "approval":
+                try
+                {
+                    var change = ManagementJson.Parse<ManagementKnowledge.ApprovalChange>(
+                        body.GetBuffer().AsSpan(0, (int)body.Length));
+                    if (change.SourceId == Guid.Empty || change.SourceVersion < 0) return Error(400, "invalid_selection");
+                    var assignments = ctx.RequestServices.GetRequiredService<KnowledgeAssignments>();
+                    var current = await assignments.LoadAsync(working!, ct);
+                    var errors = await assignments.SaveApprovalAsync(working!, resource, current,
+                        new(change.SourceId, change.SourceVersion), change.Approved, ct);
+                    if (errors.Count != 0)
+                        return Results.Json(new { error = "invalid_approval", details = errors }, statusCode: 422);
+                }
+                catch (JsonException) { return Error(400, "invalid_selection"); }
                 break;
             case "knowledge":
                 try

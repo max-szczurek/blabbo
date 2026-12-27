@@ -3,7 +3,7 @@
 <output id="result">Running</output>
 <main>
   <h1 data-knowledge-progress-url="fixture">Fixture</h1>
-  <nav class="editor-nav"><a href="#instructions">Instructions</a><a href="#model">Model</a></nav>
+  <nav class="editor-nav"><a href="#instructions">Instructions</a><a href="#model">Model</a><a href="#knowledge">Knowledge</a></nav>
   <a id="new-agent" href="/Agents/Edit">New agent</a>
   <article class="agent-card"><h2><a href="/Agents/Edit/one">A</a></h2></article>
   <article class="agent-card"><h2><a href="/Agents/Edit/two">B</a></h2></article>
@@ -14,6 +14,7 @@
     <fieldset id="model" hidden></fieldset>
     <details class="quick-advanced"></details>
   </form>
+  <section id="knowledge" hidden><details id="add-knowledge"><summary>Add knowledge</summary></details></section>
   <section data-knowledge-library="one"><h2>First</h2><details id="upload-one" data-help-source="upload"></details></section>
   <section data-knowledge-library="two"><h2>Second</h2><details id="upload-two" data-help-source="upload"></details></section>
 </main>
@@ -70,6 +71,9 @@ async function run() {
   link().click();
   check(!document.getElementById('model').hidden && document.activeElement.id === 'model', 'editor section');
   check(draft.value === 'Unsaved' && !root.querySelector('.open'), 'lost edits or obstructed editor');
+  location.hash = 'add-knowledge';
+  await until(() => document.getElementById('add-knowledge').open, 'inline add knowledge');
+  check(!document.getElementById('knowledge').hidden && draft.value === 'Unsaved', 'inline navigation lost edits');
   await ask(root,'Upload a document');
   await until(() => link()?.hash === '#help-upload', 'upload destination');
   link().click();

@@ -30,7 +30,8 @@ internal sealed class ManagementCatalog(EndpointDataSource endpoints)
         get_embed GET /agents/{id}/embed Get widget embed code and published origins.
         get_bindings GET /agents/{id}/bindings Read published and effective skill and tool assignments.
         update_bindings PUT /agents/{id}/bindings Replace all draft skill and tool assignments. Review MCP schema hashes first.
-        get_knowledge GET /agents/{id}/knowledge Read draft and published library assignments and approved source versions.
+        get_knowledge GET /agents/{id}/knowledge Read assignments and source versions with processing, draft approval and current visitor access.
+        set_source_approval PATCH /agents/{id}/knowledge Approve or remove one assigned source version in the draft only. Preserve other approvals. Read get_knowledge first. Never publishes.
         update_knowledge PUT /agents/{id}/knowledge Replace all library assignments and exact visitor approvals in the draft.
         list_libraries GET /libraries List knowledge libraries and sources.
         get_library GET /libraries/{libraryId} Read indexing state, source IDs, approval versions and library etag.
@@ -41,7 +42,7 @@ internal sealed class ManagementCatalog(EndpointDataSource endpoints)
         add_source POST /libraries/{libraryId}/sources Add authorized text, website or public document link. For files use the console.
         replace_source PUT /libraries/{libraryId}/sources/{sourceId} Replace text or refresh a link. Review visitor approvals again.
         remove_source DELETE /libraries/{libraryId}/sources/{sourceId} Remove a knowledge source.
-        set_source_visibility PUT /libraries/{libraryId}/sources/{sourceId}/visibility Legacy compatibility. Skip for approval. False withdraws this source across agents. True never approves.
+        set_source_visibility PUT /libraries/{libraryId}/sources/{sourceId}/visibility Deprecated. Use set_source_approval for draft changes. False withdraws this source across agents. True never approves.
         sync_library POST /libraries/{libraryId}/sync Start library indexing. May incur costs.
         sync_source POST /libraries/{libraryId}/sources/{sourceId}/sync Refresh one source. May incur costs.
         check_library_progress POST /libraries/{libraryId}/progress Advance a pending sync or deletion.

@@ -213,7 +213,7 @@ public sealed partial class KnowledgeLibraries
         if (state == "CREATING") return false;
         if (state != "AVAILABLE")
         {
-            FailSource(library, source, "Bedrock could not remove a document source. Retry the sync.");
+            FailSource(library, source, "Bedrock could not remove a document source. Retry processing.");
             return false;
         }
         if (source.IngestionJobId is null)
@@ -225,7 +225,7 @@ public sealed partial class KnowledgeLibraries
         if (sync.State is "STARTING" or "IN_PROGRESS" or "STOPPING") return false;
         if (sync.State != "COMPLETE" || sync.Failed > 0)
         {
-            FailSource(library, source, "Bedrock could not remove the indexed document. Retry the sync.");
+            FailSource(library, source, "Bedrock could not remove the indexed document. Retry processing.");
             return false;
         }
         await provider.DeleteSourceAsync(library, source, ct);

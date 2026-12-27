@@ -898,6 +898,14 @@ public sealed partial class ManagementWriteTests
                 StringAssert.Contains(output, "event: draft.review", output);
                 var card = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal");
                 Assert.AreEqual(action, card.GetProperty("action").GetString());
+                if (action == "approve")
+                {
+                    StringAssert.Contains(card.ToString(), "Reviewed version");
+                    StringAssert.Contains(card.ToString(), "Other sources unchanged");
+                    StringAssert.Contains(card.ToString(), "Publish separately");
+                    StringAssert.Contains(context, "draftApproval");
+                    StringAssert.Contains(context, "visitorAccess");
+                }
                 return card.GetProperty("id").GetGuid();
             }
             await Knowledge("assign", null, false, "Foreign library");

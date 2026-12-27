@@ -10,6 +10,35 @@ public enum VisitorSourceStatus
 // Display state only. Authorization always goes through KnowledgeVisitorAccess.
 public static class KnowledgeStatus
 {
+    public sealed record SourceState(string Processing, string DraftApproval, string VisitorAccess,
+        bool CanApprove, bool PendingRemoval);
+
+    public static SourceState Describe(KnowledgeLibrary library, KnowledgeSource source,
+        KnowledgeSelection draft, KnowledgeSelection published, bool enabled)
+    {
+        var version = new KnowledgeSourceApproval(source.Id, source.ApprovalVersion);
+        var selected = draft.VisitorSources?.Contains(version) == true;
+        var review = draft.VisitorSourcesNeedingReview?.Contains(source.Id) == true;
+        var wasApproved = published.VisitorSources?.Contains(version) == true;
+        var available = wasApproved && KnowledgeVisitorAccess.CanSearch(library)
+            && KnowledgeVisitorAccess.IsSearchableSource(library, source);
+        return new(Processing(library, source),
+            selected ? "Approved" : review ? "Review required" : "Private",
+            !available ? "Off" : enabled ? "Live" : "Published · agent disabled",
+            draft.Libraries.Contains(library.Id) && KnowledgeVisitorAccess.CanApprove(library, source),
+            wasApproved && !selected);
+    }
+
+    public static string Processing(KnowledgeLibrary library, KnowledgeSource source)
+    {
+        if (source.DocumentState == "Removing" || library.State == "Deleting") return "Removing";
+        if (source.SyncFailure != null || source.DocumentState == "Uploading") return "Needs attention";
+        if (source.SyncQueued || library.State == "Syncing" && (library.SyncSourceId == null || library.SyncSourceId == source.Id)
+            && source.CompletedSyncRequestId != library.SyncRequestId) return "Processing";
+        if (KnowledgeVisitorAccess.IsIndexed(source)) return "Ready";
+        return library.State == "Failed" ? "Needs attention" : "Update needed";
+    }
+
     public static string Label(VisitorSourceStatus status) => status switch
     {
         VisitorSourceStatus.Live => "Live",

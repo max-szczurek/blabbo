@@ -36,9 +36,19 @@ The following are `tools/call` parameters. Replace placeholders with actual valu
 
 ## Coverage and recovery
 
-Discovery includes agents, knowledge sources and approvals, skills, connections, HTTP tools, hosted integrations, provider status and transcripts. Account features and pilot checks still apply. Use the console for credential entry, personal key administration, hosted secret issuance and file uploads. See the [management API](management.md) for field meanings, per-resource revisions and retry rules.
+Discovery includes agents, knowledge sources and approvals, skills, connections, HTTP tools, hosted integrations, provider status and transcripts. Account features and early-access checks still apply. Use the console for credential entry, personal key administration, hosted secret issuance and file uploads. See the [management API](management.md) for field meanings, per-resource revisions and retry rules.
 
 - Reuse a request UUID only for the identical retry. Check current state before repeating an external action. Some actions reject replays with 409.
 - On a tool error inspect `isError` and `structuredContent.status`. A 412 means the revision changed. Read and review again before a new write. A missing or inaccessible agent returns 404.
 - For HTTP 401 check the personal key and expiration. For 403 check the browser origin. For 429 wait a minute before retrying.
 - To verify connectivity from the console, use **Test MCP publishing** in the one-time key dialog. The check creates and removes a temporary disabled agent without calling a model.
+
+## Change one source approval
+
+Call `get_knowledge` with agentId. Review the library, source, version and status in data.sources. For a single assigned source use `set_source_approval` with agentId, the returned quoted etag as ifMatch, a new UUID as requestId and a body like this.
+
+~~~json
+{"sourceId":"22222222-2222-4222-8222-222222222222","sourceVersion":2,"approved":true}
+~~~
+
+Read again to verify draftApproval and visitorAccess separately. False removes the draft approval for this agent. Publication and enabling are separate reviews. If the revision or source changed, stop and review the latest state. Use `update_knowledge` only for a complete selection, including every retained assignment and approval. The deprecated `set_source_visibility` tool remains for v1 compatibility. False immediately withdraws the source across agents. True never approves.

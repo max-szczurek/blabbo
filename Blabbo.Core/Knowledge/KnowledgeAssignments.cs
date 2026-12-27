@@ -56,6 +56,18 @@ public sealed class KnowledgeAssignments(BlabboDbContext db, AgentDraftService d
             selected, needsReview || changed.Count > 0, changed);
     }
 
+    // Change exactly one reviewed version. Never discard an unresolved approval
+    // when translating a targeted edit into the complete draft selection.
+    public Task<IReadOnlyList<string>> SaveApprovalAsync(Agent working, Guid rootId, KnowledgeSelection selection,
+        KnowledgeSourceApproval source, bool approved, CancellationToken ct)
+    {
+        var current = selection.VisitorSources ?? [];
+        if (selection.VisitorApprovalNeedsReview || (!approved && !current.Contains(source)))
+            return Task.FromResult<IReadOnlyList<string>>(["Review the current source versions before changing this approval."]);
+        return SaveAsync(working.AccountId, rootId, working.ConcurrencyStamp, selection.Libraries,
+            selection.Required, ct, approved ? current.Append(source) : current.Where(x => x != source));
+    }
+
     public Task<IReadOnlyList<string>> SaveAsync(Guid accountId, Guid rootId, byte[]? revision,
         IEnumerable<Guid> libraries, bool required, CancellationToken ct, IEnumerable<KnowledgeSourceApproval>? visitorSources = null)
     {

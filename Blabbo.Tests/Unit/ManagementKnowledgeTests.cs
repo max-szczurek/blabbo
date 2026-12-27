@@ -5,6 +5,7 @@ using Blabbo.Core.Data;
 using Blabbo.Core.Knowledge;
 using Blabbo.Core.Services;
 using Microsoft.AspNetCore.TestHost;
+using ModelContextProtocol.Client;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -101,18 +102,70 @@ public sealed partial class ManagementWriteTests
         var savedVersion = draft.GetProperty("effective").GetProperty("visitorSources")[0].GetProperty("sourceVersion").GetInt32();
         var both = new { libraries = new[] { lid }, required = true, visitorSources = new[] {
             new { sourceId, sourceVersion = savedVersion }, new { sourceId = siblingId, sourceVersion = siblingVersion } } };
-        await Call("GET", selection, 200);
-        await Call("PUT", selection, 200, both, tag);
+        var live = await Call("GET", selection, 200);
+        JsonElement State(JsonElement snapshot, Guid id) => snapshot.GetProperty("sources").EnumerateArray()
+            .Single(x => x.GetProperty("sourceId").GetGuid() == id).GetProperty("status");
+        Assert.AreEqual("Live", State(live, sourceId).GetProperty("visitorAccess").GetString());
+        Assert.AreEqual("Private", State(live, siblingId).GetProperty("draftApproval").GetString());
+        Assert.AreEqual("Ready", State(live, siblingId).GetProperty("processing").GetString());
+        var revision = tag;
+        var change = new { sourceId = siblingId, sourceVersion = siblingVersion, approved = true };
+        await Call("PATCH", selection, 404, change, revision, other.Secret);
+        await Call("PATCH", selection, 404, change, revision, nonPilot.Secret);
+        await Call("PATCH", selection, 428, change);
+        await Call("PATCH", selection, 400, new { sourceId, sourceVersion = savedVersion }, revision);
+        await Call("PATCH", selection, 422, change with { sourceVersion = siblingVersion + 1 }, revision);
+        await Call("PATCH", selection, 422, change with { approved = false }, revision);
+        var requestId = Guid.NewGuid();
+        await Call("PATCH", selection, 200, change, revision, nonce: requestId);
+        await Call("PATCH", selection, 200, change, revision, nonce: requestId);
+        await Call("PATCH", selection, 409, change with { approved = false }, revision, nonce: requestId);
+        await Call("PATCH", selection, 412, change, revision);
+        var updated = await Call("GET", selection, 200);
+        Assert.AreEqual("Approved", State(updated, siblingId).GetProperty("draftApproval").GetString());
+        Assert.AreEqual("Off", State(updated, siblingId).GetProperty("visitorAccess").GetString());
+        Assert.IsTrue(updated.GetProperty("effective").GetProperty("required").GetBoolean());
+        Assert.AreEqual(2, updated.GetProperty("effective").GetProperty("visitorSources").GetArrayLength());
+
+        using var http = app.GetTestClient();
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key.Secret);
+        await using var mcp = await McpClient.CreateAsync(new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = new Uri("https://localhost/mcp"), TransportMode = HttpTransportMode.StreamableHttp
+        }, http));
+        async Task<JsonElement> Tool(string name, object input, int status = 200)
+        {
+            var args = JsonSerializer.SerializeToElement(input).EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value);
+            var result = JsonSerializer.SerializeToElement((await mcp.CallToolAsync(name, args)).StructuredContent);
+            Assert.AreEqual(status, result.GetProperty("status").GetInt32(), result.GetRawText());
+            return result;
+        }
+        var read = await Tool("get_knowledge", new { agentId = root.Id });
+        Assert.AreEqual(updated.GetRawText(), read.GetProperty("data").GetRawText());
+        var remove = new { agentId = root.Id, ifMatch = read.GetProperty("etag"), requestId = Guid.NewGuid(),
+            body = new { sourceId, sourceVersion = savedVersion, approved = false } };
+        await Tool("set_source_approval", remove);
+        await Tool("set_source_approval", remove with { requestId = Guid.NewGuid() }, 412);
+        var pending = await Call("GET", selection, 200);
+        Assert.IsTrue(State(pending, sourceId).GetProperty("pendingRemoval").GetBoolean());
+        Assert.AreEqual("Live", State(pending, sourceId).GetProperty("visitorAccess").GetString());
+        Assert.AreEqual("Approved", State(pending, siblingId).GetProperty("draftApproval").GetString());
+        await Tool("set_source_approval", new { agentId = root.Id, ifMatch = tag, requestId = Guid.NewGuid(),
+            body = new { sourceId, sourceVersion = savedVersion, approved = true } });
         Assert.AreEqual(reads.Single(), (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default)).Single());
         await Call("GET", selection, 200);
         await Call("POST", agent + "/publish", 200, revision: tag);
-        Assert.AreEqual(2, (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default)).Count);
+        var published = await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default);
+        Assert.AreEqual(2, published.Count);
+        var renewed = published.Single(r => r.SourceId == sourceId);
+        Assert.AreNotEqual(reads.Single().VisitorGrantId, renewed.VisitorGrantId);
+        both.visitorSources[1] = new { sourceId = siblingId, sourceVersion = published.Single(r => r.SourceId == siblingId).SourceVersion!.Value };
         var visibility = path + "/sources/" + siblingId + "/visibility";
         foreach (var visitorEligible in new[] { false, true })
         {
             await Call("GET", path, 200);
             await Call("PUT", visibility, 202, new { visitorEligible }, tag);
-            Assert.AreEqual(reads.Single(), (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default)).Single());
+            Assert.AreEqual(renewed, (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default)).Single());
         }
         await Call("GET", selection, 200);
         await Call("PUT", selection, 422, both, tag);

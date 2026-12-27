@@ -163,7 +163,7 @@ public sealed class KnowledgeAutoSyncTests
             var syncing = await WaitForLibrary(l => l.State == "Syncing" && l.LeaseUntilUtc == null, timeout.Token);
             Assert.AreEqual(syncing.Sources.Single().Id, syncing.SyncSourceId);
             Assert.IsFalse(syncing.Sources.Single().SyncQueued);
-            StringAssert.Contains(WebUtility.HtmlDecode(await client.GetStringAsync("/Knowledge", timeout.Token)), "Indexing…");
+            StringAssert.Contains(WebUtility.HtmlDecode(await client.GetStringAsync("/Knowledge", timeout.Token)), "Processing…");
             Assert.IsFalse((await other.GetStringAsync("/Knowledge", timeout.Token)).Contains("first-guide.md"));
 
             // Simulate the worker changing the row version after the editor loaded the library.
@@ -317,6 +317,10 @@ public sealed class KnowledgeAutoSyncTests
             StringAssert.Contains(saved.Headers.Location!.ToString(), "preview=open");
             var link = await owner.Db.AgentKnowledgeLibraries.AsNoTracking().SingleAsync(l => l.AgentId == agent.Id);
             Assert.AreEqual(approved.Id, (await Read()).Sources.Single(s => KnowledgeVisitorAccess.HasApproval(link, s)).Id);
+            var badges = WebUtility.HtmlDecode(await client.GetStringAsync(panel));
+            StringAssert.Contains(badges, "Draft · Approved");
+            StringAssert.Contains(badges, "Draft · Private");
+            StringAssert.Contains(badges, "Visitors · Off");
             Assert.IsEmpty(await KnowledgeVisitorAccess.CurrentReadsAsync(owner.Db, owner.AccountId, agent.Id, [id], default));
             var state = await owner.Db.Agents.AsNoTracking().SingleAsync(a => a.Id == agent.Id);
             Assert.IsFalse(state.HasPublished);

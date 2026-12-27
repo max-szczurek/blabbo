@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Blabbo management API",
-    "version": "1.4.0"
+    "version": "1.5.0"
   },
   "servers": [
     {
@@ -1872,14 +1872,16 @@
                 ],
                 "properties": {
                   "visitorEligible": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "deprecated": true
                   }
                 },
                 "additionalProperties": false
               }
             }
           }
-        }
+        },
+        "deprecated": true
       }
     },
     "/libraries/{libraryId}/sync": {
@@ -2030,7 +2032,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Read effective and published selections",
+            "description": "Effective and published selections plus sources for both. Each has libraryId, library, sourceId, sourceVersion, name and status (processing, draftApproval, visitorAccess, canApprove, pendingRemoval).",
             "headers": {
               "ETag": {
                 "schema": {
@@ -2071,6 +2073,58 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Selection"
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change one assigned source version in the draft only. Other approvals are preserved. Read the new version before further changes.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Change one assigned source version in the draft only. Other approvals are preserved. Read the new version before further changes."
+          },
+          "default": {
+            "description": "Request failed. See management reference."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceId",
+                  "sourceVersion",
+                  "approved"
+                ],
+                "properties": {
+                  "sourceId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "sourceVersion": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "approved": {
+                    "type": "boolean",
+                    "description": "True approves for this draft. False removes this draft approval. Publish separately."
+                  }
+                }
               }
             }
           }

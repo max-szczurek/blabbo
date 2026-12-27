@@ -9,9 +9,11 @@
 In **Agents → Edit → Knowledge**, open **+ Add knowledge**. Create or choose a library, add files, text, a document link or a website, and wait for **Ready**. Select the library and check **Allow visitors to use** only for the sources you want this agent to cite. Choose **Save and preview** to test privately in the editor. Publish separately when ready. Publication leaves disabled agents disabled.
 
 - **Early access** (formerly “pilot”) means Knowledge is available to selected accounts.
-- **Processing** (“sync” in some controls) prepares a document for search. Ready documents start private.
+- **Processing** (“sync” in older guides and API paths) prepares a document for search. Ready documents start private.
 - **Visitor approval** (called a “grant” in older technical notes) covers one source version for one agent. Replacing a file requires new approval and publication.
 - **Withdraw visitor access everywhere** immediately revokes that source’s approvals across agents. To remove it from just one agent, clear its checkbox and publish that draft.
+
+The editor, [API](docs/management.md#change-one-source-approval), [MCP](docs/management-mcp.md#change-one-source-approval) and Blabbo Help use the same draft approvals. Check **Draft** for saved changes and **Visitors** for what the published agent can use now. A private draft selection can still be live until you publish the removal.
 
 ## How Blabbo answers a question about the current page
 

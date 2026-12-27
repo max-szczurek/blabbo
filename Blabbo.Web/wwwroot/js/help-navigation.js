@@ -78,6 +78,11 @@
     if (!hash) return;
     const target = document.getElementById(hash);
     if (!target) return;
+    if (hash === 'add-knowledge' && target.closest('#knowledge')) {
+      document.querySelector('.editor-nav a[href="#knowledge"]')?.click();
+      reveal(target);
+      return;
+    }
     const section = Array.from(document.querySelectorAll('.editor-nav a')).find(a => a.hash === location.hash);
     if (section) section.click();
     if (section || target.hasAttribute('data-help-source') || hash === 'publish-box') reveal(target);

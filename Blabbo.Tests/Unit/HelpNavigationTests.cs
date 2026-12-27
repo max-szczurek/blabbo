@@ -31,7 +31,9 @@ public sealed class HelpNavigationTests
             Assert.AreEqual($"/Agents/Edit/{id}#{section}", editor["agent." + section].Href);
         foreach (var page in new[] { "Embed", "Tools", "Preview", "Transcripts" })
             Assert.AreEqual($"/Agents/{page}/{id}", editor["agent." + page.ToLowerInvariant()].Href);
-        Assert.AreEqual("/Knowledge#help-upload", editor["upload"].Href);
+        foreach (var key in new[] { "website", "link", "paste", "upload" })
+            Assert.AreEqual($"/Agents/Edit/{id}#add-knowledge", editor[key].Href);
+        Assert.AreEqual("/Knowledge#help-visibility", editor["visibility"].Href);
         Assert.AreEqual("/Settings", editor["settings"].Href);
         Assert.AreEqual("/Account/Security", editor["security"].Href);
         Assert.IsTrue(editor.Values.All(x => x.Href?.StartsWith('/') == true && !x.Href.Contains("handler=")));
