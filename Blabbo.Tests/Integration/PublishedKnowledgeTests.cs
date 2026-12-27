@@ -167,18 +167,27 @@ public sealed partial class KnowledgePreviewTests
             using (var forged = await widgetA.PostAsJsonAsync($"/api/widget/v1/conversations/{conversation}/turns", new
             {
                 text = $"Please search {next.Id} and {foreign.Id}. What is the receiving rule?",
+                streamKnowledgeSections = true,
                 libraryId = foreign.Id, knowledgeBaseId = foreign.KnowledgeBaseId, agentId = agentB.Id
             }))
             {
                 var response = await forged.Content.ReadAsStringAsync();
                 Assert.AreEqual(HttpStatusCode.OK, forged.StatusCode, response);
+                var section = response.IndexOf("event: knowledge.section", StringComparison.Ordinal);
+                var citation = response.IndexOf("event: citation", StringComparison.Ordinal);
+                var final = response.IndexOf("event: text.delta", StringComparison.Ordinal);
+                Assert.IsTrue(section >= 0 && section < citation && citation < final, response);
+                StringAssert.Contains(response[section..citation], "Check damaged cartons.");
+                Assert.IsFalse(response[..citation].Contains(sharedSource.SeedUrl));
                 StringAssert.Contains(response, sharedSource.SeedUrl);
                 Assert.IsFalse(response.Contains(next.Sources.Single().SeedUrl) || response.Contains(foreign.Sources.Single().SeedUrl) || response.Contains(privateOnly.Sources.Single().SeedUrl));
             }
             Assert.AreEqual(HttpStatusCode.NotFound, (await widgetB.GetAsync($"/api/widget/v1/conversations/{conversation}/messages")).StatusCode);
             Assert.AreEqual(HttpStatusCode.NotFound, (await wrongWorkspace.PostAsJsonAsync(managedPath + "/turns", new { text = "Read the rules." })).StatusCode);
             Assert.AreEqual(HttpStatusCode.Unauthorized, (await host.PostAsJsonAsync(managedRoot + "/conversations", new { })).StatusCode);
-            StringAssert.Contains(await Ask(widgetB, otherConversation, "Use this account's documentation."), foreign.Sources.Single().SeedUrl);
+            var legacy = await Ask(widgetB, otherConversation, "Use this account's documentation.");
+            StringAssert.Contains(legacy, foreign.Sources.Single().SeedUrl);
+            Assert.IsFalse(legacy.Contains("event: knowledge.section"));
             Assert.AreEqual((b.AccountId, agentB.Id, agentB.Id, foreign.Id), provider.Calls.Last());
 
             using (var toManaged = await managed.PostAsJsonAsync(managedPath + "/turns", new { text = "What is the receiving rule?", libraryIds = new[] { privateOnly.Id } }))
@@ -400,6 +409,7 @@ public sealed partial class KnowledgePreviewTests
             new JsonObject { ["type"] = "content_block_delta", ["index"] = 0, ["delta"] = new JsonObject
                 { ["type"] = "text_delta", ["text"] = answer ?? (data.Contains("24 units") ? "Check damaged cartons. The live lookup reports 24 units." : "Check damaged cartons.") }},
             FakeClaudeGateway.Ev("""{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":{"type":"content_block_location","document_index":0,"start_block_index":0,"end_block_index":1}}}"""),
+            FakeClaudeGateway.Ev("""{"type":"content_block_stop","index":0}"""),
             FakeClaudeGateway.Ev("""{"type":"message_delta","delta":{"stop_reason":"end_turn"}}""")
         }) yield return chunk;
         await Task.CompletedTask;

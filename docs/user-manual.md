@@ -373,7 +373,9 @@ Choose **Save tools to draft**, test in **Preview** and publish. Check **Transcr
 
 Both layouts make room for the beginning of each reply when you send a message. You can read or scroll back while the answer continues. Choose the **↓ Jump to latest** button to see the newest text once. The button appears again if more text arrives below the window. You can also use it to reach a pending approval or an error.
 
-Ordinary replies appear as the agent writes. For answers based on assigned knowledge, Blabbo checks the complete answer, citations and access to the sources before sending you any answer text. You may see the verified sections arrive together.
+Ordinary replies appear as the agent writes. In both public widget layouts, answers based on assigned knowledge can appear one section at a time. Before showing a section, Blabbo checks its citation references and confirms that the agent still has access to every source used for the answer. Some answers appear all at once if the agent cannot provide separate citations.
+
+While the agent is writing, the answer is provisional. Source details become available when the answer is complete. If you stop the reply, the connection breaks or a source becomes unavailable, the widget replaces the draft with a notice.
 
 | Appearance control | Default and use |
 | --- | --- |

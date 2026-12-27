@@ -13,7 +13,7 @@ namespace Blabbo.Core.Runtime;
 public sealed record WidgetEvent(string Name, JsonObject Data);
 public sealed record TurnRequest(Agent Agent, VisitorSession Session, Conversation Conversation, string Text, string? ModelFamily, string? ClientIp, HostedMcpTurn? HostedMcp = null, string? PageContext = null,
     Guid[]? AttachmentIds = null, AttachmentOverride? AttachmentOverride = null, string? PreviewOwnerUserId = null,
-    HostedKnowledgeAccess? HostedKnowledge = null);
+    HostedKnowledgeAccess? HostedKnowledge = null, bool StreamKnowledgeSections = false);
 public sealed record TurnRejection(int Status, string Code, string Message);
 
 public sealed class TurnHandle(Guid turnId, ChannelReader<WidgetEvent> events, CancellationTokenSource cts)
@@ -224,9 +224,15 @@ public sealed class ChatTurnService(
                         Emit("turn.progress", new JsonObject { ["stage"] = stage });
                 }
                 if (r.Agent.KnowledgeEverPublished) Progress("checking");
+                var sentSections = false;
+                void Section(string text, int sourceCount)
+                {
+                    sentSections = true;
+                    Emit("knowledge.section", new JsonObject { ["text"] = text, ["sourceCount"] = sourceCount });
+                }
                 var answer = await knowledge.TryAnswerAsync(access, model.ModelId, apiKey, maxTokens, system, ct,
                     r.HostedMcp, () => Progress("writing"),
-                    (i, o) => { inTok += i; outTok += o; });
+                    (i, o) => { inTok += i; outTok += o; }, r.StreamKnowledgeSections ? Section : null);
                 if (answer is not null)
                 {
                     if (answer.Sources.Count > 0) Progress("verifying");
@@ -257,7 +263,7 @@ public sealed class ChatTurnService(
                             ["index"] = source.Index, ["url"] = source.Url, ["title"] = source.Title,
                             ["citedText"] = source.CitedText, ["kind"] = source.Kind
                         });
-                    if (r.HostedKnowledge is not null)
+                    if (r.HostedKnowledge is not null || sentSections)
                     {
                         Emit("text.delta", new JsonObject { ["text"] = answer.DisplayText, ["plainText"] = answer.Text });
                     }
