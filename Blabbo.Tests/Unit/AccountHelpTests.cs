@@ -71,7 +71,8 @@ public sealed partial class ManagementWriteTests
     [DataRow(false, false, false, true)]
     [DataRow(false, false, false, false, true)]
     [DataRow(false, false, false, false, false, true)]
-    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false, bool lifecycle = false)
+    [DataRow(false, false, false, false, false, false, true)]
+    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false, bool lifecycle = false, bool planning = false)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
         await connection.OpenAsync();
@@ -234,6 +235,72 @@ public sealed partial class ManagementWriteTests
             if (expected == 200) Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
             return await response.Content.ReadAsStringAsync();
         }
+        async Task<JsonElement> Plan(Guid target, object body, int status = 200, string? login = null, string? reference = null)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/widget/v1/help/agents/{target}/plan");
+            req.Headers.Add("Cookie", nonce + "; " + (login ?? cookie));
+            req.Headers.Add("Sec-Fetch-Site", "same-origin");
+            req.Headers.Add("Authorization", reference ?? auth);
+            req.Content = JsonContent.Create(body);
+            using var res = await client.SendAsync(req);
+            var result = await res.Content.ReadAsStringAsync();
+            Assert.AreEqual(status, (int)res.StatusCode, result);
+            if (status != 200) return default;
+            Assert.IsTrue(res.Headers.CacheControl?.NoStore == true);
+            return JsonDocument.Parse(result).RootElement;
+        }
+        if (planning)
+        {
+            // The legacy seed bypasses Identity FKs. Exercise real workflow cascades after seeding.
+            await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys=ON");
+            var read = new { action = "read" };
+            var save = new { action = "save", goal = "Launch a product assistant", steps = new[] { "model", "preview", "publish", "enable" } };
+            await Plan(other.Id, save, 404);
+            await Plan(draft.Id, save, 404);
+            await Plan(own.Id, save, 401, second);
+            await Plan(own.Id, save, 403, reference: guest, login: "");
+            await Plan(own.Id, new { action = "save", goal = "ad_host_secret", save.steps }, 400);
+            await Plan(own.Id, new { action = "save", save.goal, steps = new[] { "model", "delete" } }, 400);
+            gateway.Script = (_, _) => Propose("""{"steps":["model","preview","publish","enable"]}""", "suggest_steps");
+            var suggested = await Plan(own.Id, new { action = "suggest", save.goal });
+            Assert.AreEqual(4, suggested.GetProperty("steps").GetArrayLength());
+            Assert.AreEqual("suggest_steps", gateway.Requests.Last().Tools!.Single()["name"]!.ToString());
+            Assert.IsFalse(gateway.Requests.Last().Messages.Single().ToString().Contains("Revision"));
+            gateway.Script = (_, _) => Propose("""{"action":"publish"}""", "propose_lifecycle");
+            await Plan(own.Id, new { action = "suggest", save.goal }, 422);
+            Assert.IsFalse(await db.HelpWorkflows.AnyAsync());
+            var savedPlan = (await Plan(own.Id, save)).GetProperty("plan");
+            var version = savedPlan.GetProperty("version").GetGuid();
+            Assert.AreEqual("pending", savedPlan.GetProperty("steps")[2].GetProperty("state").GetString());
+            Assert.AreEqual("done", savedPlan.GetProperty("steps")[3].GetProperty("state").GetString());
+            await Plan(own.Id, save, 409);
+            await Plan(own.Id, new { action = "progress", version, kind = "publish", state = "done" }, 400);
+            var change = new { action = "progress", version, kind = "model", state = "done" };
+            await Plan(own.Id, change);
+            await Plan(own.Id, change, 409);
+            await db.Agents.Where(x => x.Id == own.Id).ExecuteUpdateAsync(x => x.SetProperty(y => y.Status, "Disabled"));
+            var resumed = (await Plan(own.Id, read, reference: Reference(site.Id))).GetProperty("plan");
+            Assert.AreEqual("done", resumed.GetProperty("steps")[0].GetProperty("state").GetString());
+            Assert.AreEqual("pending", resumed.GetProperty("steps")[3].GetProperty("state").GetString());
+            browser.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "b")], scheme));
+            await Plan(own.Id, read, 404, second, Reference(site.Id));
+            var revised = (await Plan(own.Id, new { action = "save", version = resumed.GetProperty("version"),
+                goal = "Check setup", steps = new[] { "preview", "model", "origins" } })).GetProperty("plan");
+            Assert.AreEqual("done", revised.GetProperty("steps")[1].GetProperty("state").GetString());
+            var blocked = (await Plan(own.Id, new { action = "progress", version = revised.GetProperty("version"),
+                kind = "preview", state = "blocked" })).GetProperty("plan");
+            Assert.AreEqual("blocked", blocked.GetProperty("steps")[0].GetProperty("state").GetString());
+            var skipped = (await Plan(own.Id, new { action = "progress", version = blocked.GetProperty("version"),
+                kind = "origins", state = "skipped" })).GetProperty("plan");
+            Assert.AreEqual("skipped", skipped.GetProperty("steps")[2].GetProperty("state").GetString());
+            Assert.AreEqual(5, await db.HelpWorkflowEvents.CountAsync());
+            await Plan(own.Id, new { action = "abandon", version = resumed.GetProperty("version") }, 409);
+            await Plan(own.Id, new { action = "abandon", version = skipped.GetProperty("version") });
+            Assert.IsFalse(await db.HelpWorkflows.AnyAsync());
+            Assert.IsFalse(await db.HelpWorkflowEvents.AnyAsync());
+            Assert.IsFalse(await db.ManagementEvents.AnyAsync());
+            return;
+        }
         if (lifecycle)
         {
             var fresh = new Agent { AccountId = a.Id, Name = "Pilot", HasPublished = false, Status = "Disabled",
@@ -295,6 +362,7 @@ public sealed partial class ManagementWriteTests
             Assert.AreEqual("Disabled", (await Saved()).Status);
             Assert.AreEqual(3, await db.ManagementEvents.CountAsync(e => e.ResourceId == fresh.Id));
             meter.Turns = -20;
+            await Plan(fresh.Id, new { action = "save", goal = "Check removal", steps = new[] { "model", "preview" } });
             var staleDelete = await LifecycleReview("delete");
             var backend = await db.HostedIntegrations.SingleAsync(h => h.AgentId == fresh.Id);
             backend.Name = "Changed backend";
@@ -313,6 +381,7 @@ public sealed partial class ManagementWriteTests
             await Decide(delete, true, 200, fresh.Id, confirmName: "Pilot");
             await Decide(delete, true, 409, fresh.Id, confirmName: "Pilot");
             Assert.IsNotNull((await Saved()).DeletedUtc);
+            Assert.IsFalse(await db.HelpWorkflows.AnyAsync());
             Assert.AreEqual(1, await db.ManagementEvents.CountAsync(e => e.ResourceId == fresh.Id && e.Operation == "help.agent.delete"));
             Assert.IsTrue(await db.HostedIntegrations.AnyAsync(h => h.AgentId == fresh.Id));
             var stalePublish = await LifecycleReview("publish", target: own.Id);
@@ -707,6 +776,9 @@ public sealed partial class ManagementWriteTests
             await db.KnowledgeSources.Where(s => s.Id == added.Id)
                 .ExecuteUpdateAsync(u => u.SetProperty(s => s.ApprovalVersion, s => s.ApprovalVersion + 1));
             await Decide(staleCreate, true, 412, Guid.Empty);
+            var outdated = await CreateReview(batch);
+            await Plan(Guid.Empty, new { action = "save", goal = "Create support agent", steps = new[] { "create", "knowledge", "preview" } });
+            await Decide(outdated, true, 412, Guid.Empty);
             var create = await CreateReview(batch);
             var buddies = db.Agents.AsNoTracking().Where(x => x.Name == "Support Buddy");
             Assert.IsFalse(await buddies.AnyAsync());
@@ -714,6 +786,9 @@ public sealed partial class ManagementWriteTests
             await Decide(create, true, 200, Guid.Empty);
             await Decide(create, true, 409, Guid.Empty);
             var buddy = await buddies.SingleAsync();
+            var bound = (await Plan(buddy.Id, new { action = "read" })).GetProperty("plan").GetProperty("steps");
+            Assert.AreEqual("done", bound[0].GetProperty("state").GetString());
+            Assert.AreEqual("done", bound[1].GetProperty("state").GetString());
             var restored = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("history");
             Assert.AreEqual(buddy.Id, restored.GetProperty("agentId").GetGuid());
             await CreateReview(batch, false);
