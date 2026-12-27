@@ -532,7 +532,7 @@
     var probe = review.action === 'test' || review.action === 'discover';
     var shared = probe || review.action === 'shared';
     if (probe) card.setAttribute('aria-label', 'Review external request');
-    var hosted = review.agentId === hostedId && hostedActions[review.action];
+    var hosted = (review.agentId === hostedId || review.guidedStep === 'hosted') && hostedActions[review.action];
     if (hosted) card.setAttribute('aria-label', review.agentName);
     var lifecycle = lifecycleActions[review.action];
     if (lifecycle) card.setAttribute('aria-label', lifecycle.title);
@@ -730,8 +730,8 @@
       model:'#model',appearance:'#appearance',origins:'#embed-security',visitors:'#knowledge',knowledge:'#knowledge'};
     if (picker.value !== newAgentId) {
       var link = el('a', null, guide.kind === 'preview' ? 'Open preview' : guide.kind === 'index' ? 'Knowledge' :
-        guide.kind === 'hosted' ? 'Hosted integrations' : 'Open editor');
-      link.href = guide.kind === 'index' ? '/Knowledge' : guide.kind === 'hosted' ? '/HostedIntegrations' :
+        guide.kind === 'credentials' ? 'Settings' : guide.kind === 'hosted' ? 'Hosted integrations' : 'Open editor');
+      link.href = guide.kind === 'index' ? '/Knowledge' : guide.kind === 'credentials' ? '/Settings' : guide.kind === 'hosted' ? '/HostedIntegrations' :
         '/Agents/Edit/' + encodeURIComponent(picker.value) + (routes[guide.kind] || '');
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
@@ -858,11 +858,48 @@
     else input.focus();
   }
 
+  function planFixes() {
+    if (state.busy || !privateMode || !picker.value || [sharedId,hostedId,newAgentId].includes(picker.value)) return;
+    if (pendingDraft || guiding) return note('Finish the open review or exit guidance before planning fixes.');
+    planBox.hidden = false;
+    planBox.open = true;
+    planBox.replaceChildren(el('summary',null,'Plan fixes'),planStatus('Checking saved settings…'));
+    planCall({action:'read'},function (data) {
+      var version = data.plan?.version;
+      planCall({action:'corrections',version:version},function (result) {
+        var panel = el('div','plan-panel');
+        var kinds = Object.keys(result.options);
+        panel.append(el('div',null,kinds.length ?
+          'Choose what to address. Keep existing steps and review the new order before saving. Each change needs separate approval.' :
+          'No current findings to address.'));
+        var inputs = kinds.map(function (kind) {
+          var label = el('label','plan-row'), input = el('input');
+          input.type = 'checkbox';
+          input.value = kind;
+          label.append(input,el('span',null,data.choices[kind]));
+          panel.append(label,el('small',null,result.options[kind]));
+          return input;
+        });
+        var status = planStatus('');
+        panel.append(status);
+        if (kinds.length) panel.append(planButton('Review corrective plan',function () {
+          if (pendingDraft || guiding) return note('Finish the open review or exit guidance first.');
+          var steps = inputs.filter(function (i) { return i.checked; }).map(function (i) { return i.value; });
+          if (!steps.length) { status.textContent = 'Choose at least one finding.'; return; }
+          planCall({action:'correct',version:version,steps:steps},function (review) { reviewRevision(data,review); });
+        }));
+        panel.append(planButton('Cancel',function () { loadPlan(false); }));
+        planBox.replaceChildren(el('summary',null,'Plan fixes'),panel);
+        planBox.scrollTop = 0;
+      });
+    });
+  }
+
   function reviewRevision(data, review) {
     stopGuide();
     planBox.open = true;
     var panel = el('div','plan-panel revision');
-    panel.append(el('small',null,'Current goal'),el('div',null,data.plan.goal),
+    panel.append(el('small',null,'Current goal'),el('div',null,data.plan?.goal || 'No saved plan'),
       el('small',null,'Proposed goal'),el('strong',null,review.goal));
     review.after.forEach(function (step,i) {
       var old = review.before.findIndex(function (s) { return s.kind === step.kind; });
@@ -874,6 +911,7 @@
       row.append(el('div',null,(i+1)+'. '+step.label),el('small',null,action +
         (prior && old !== i ? ' · moved from '+(old+1) : '')+' · '+
         (prior && prior.state !== step.state ? prior.state+' → ' : '')+step.state));
+      if (review.fixes?.[step.kind]) row.append(el('div',null,review.fixes[step.kind]));
       if (action === 'Reopen') row.append(el('div',null,'Repeat this check for the revised requirements.'));
       panel.append(row);
     });
@@ -883,14 +921,14 @@
     });
     function decide(approve) {
       planCall({action:'decision',version:review.version,reviewId:review.id,approve:approve}, function (value) {
-        if (!approve) return loadPlan(true,'Kept the existing plan.');
-        renderPlan(value,true,'Plan revised. Agent settings unchanged.');
+        if (!approve) return loadPlan(!!data.plan,'Kept the existing plan.');
+        renderPlan(value,true,review.fixes ? 'Checklist saved. Continue for separate fix reviews.' : 'Plan revised. Agent settings unchanged.');
       });
     }
     panel.append(el('small',null,'Only the checklist changes. No agent settings, permissions or publication will change. Review expires at '+new Date(review.expires).toLocaleTimeString()+'.'),
-      planStatus(''),planButton('Approve revised plan',function () { decide(true); }),
-      planButton('Keep existing plan',function () { decide(false); }));
-    planBox.replaceChildren(el('summary',null,'Review plan revision'),panel);
+      planStatus(''),planButton(review.fixes ? 'Approve checklist only' : 'Approve revised plan',function () { decide(true); }),
+      planButton(data.plan ? 'Keep existing plan' : 'Cancel',function () { decide(false); }));
+    planBox.replaceChildren(el('summary',null,review.fixes ? 'Review corrective plan' : 'Review plan revision'),panel);
     planBox.scrollTop = 0;
   }
 
@@ -1157,7 +1195,7 @@
       els.input.value = 'Diagnose my agent and recommend fixes without making changes.';
       send();
     });
-    settingsBar.append(compareSettings, diagnose, label);
+    settingsBar.append(compareSettings, diagnose, planButton('Plan fixes',planFixes), label);
     planBox = el('details','help-plan');
     planBox.hidden = true;
     header.after(modeBar, settingsBar, planBox);
@@ -1427,6 +1465,14 @@
       return;
     }
     if (privateMode) {
+      if (picker.value && ![sharedId,hostedId,newAgentId].includes(picker.value) &&
+          /^(?:(?:can|could|would) you |please )?(?:plan (?:the |these )?fixes|(?:make|generate|create|build|suggest) (?:a |the )?(?:corrective plan|remediation plan|plan to (?:fix|resolve|address)))\b/i.test(text)) {
+        if (pendingDraft || guiding) return note('Finish the open review or exit guidance first.');
+        els.input.value = '';
+        els.input.style.height = 'auto';
+        shareText.checked = false;
+        return planFixes();
+      }
       if (picker.value && picker.value !== sharedId && picker.value !== hostedId && asksForRevision(text)) {
         if (pendingDraft) return note('Resolve the open agent review before revising the plan.');
         shareText.checked = false;

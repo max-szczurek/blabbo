@@ -106,6 +106,16 @@ async function run() {
   check(lastQuestion.text.startsWith('Diagnose my agent') && !lastQuestion.includeText && !lastQuestion.step, 'unsafe diagnosis');
   const plan = () => doc()?.querySelector('.help-plan');
   const planButton = label => Array.from(plan().querySelectorAll('button')).find(b=>b.textContent === label);
+  await ask(root,'Create a corrective plan');
+  await until(()=>planButton('Review corrective plan'), 'missing correction choices');
+  check(!plan().querySelector('input:checked'), 'preselected correction');
+  plan().querySelector('input[value=model]').click();
+  planButton('Review corrective plan').click();
+  await until(()=>planButton('Approve checklist only'), 'missing checklist approval');
+  check(!window.workflow && plan().innerText.includes('Check saved catalog') && !plan().innerText.includes('Draft pending'), 'wrong corrective review');
+  planButton('Cancel').click();
+  await until(()=>window.declinedFix && !plan().open,'correction not declined');
+  check(!window.workflow, 'plan changed on decline');
   await ask(root,'Create a plan to launch our assistant');
   await until(()=>plan()?.open && plan().querySelector('input')?.value.includes('launch'), 'goal missing');
   planButton('Suggest steps').click();

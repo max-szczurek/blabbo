@@ -23,6 +23,17 @@ window.fetch = async (url, options) => {
   if (url.endsWith('/help/agents/one/plan') && options.headers.Authorization === 'Help opaque') {
     const input = JSON.parse(options.body);
     const choices = {model:'Review model',instructions:'Review instructions',preview:'Preview',publish:'Publish'};
+    if (input.action === 'corrections') return Response.json({options:{model:'Check saved catalog',publish:'Draft pending'}});
+    if (input.action === 'correct') {
+      if (input.steps.join()!=='model') throw Error('unexpected remediation');
+      return Response.json({id:'correct',version:null,goal:'Fix model',expires:'2099-01-01',before:[],
+        after:[{kind:'model',label:'Review model',state:'pending'},{kind:'preview',label:'Preview',state:'pending'}],
+        fixes:{model:'Check saved catalog'}});
+    }
+    if (input.action === 'decision' && input.reviewId==='correct' && !input.approve) {
+      parent.declinedFix=true;
+      return Response.json({declined:true});
+    }
     if (input.action === 'suggest') return Response.json({steps:['model','preview','publish']});
     if (input.action === 'save') parent.workflow = {goal:input.goal,version:'v1',steps:input.steps.map(kind =>
       ({kind,label:choices[kind],state:'pending',automatic:kind === 'publish'}))};

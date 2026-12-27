@@ -34,9 +34,10 @@ internal sealed record HostedProposal(string Action, string Integration, string?
     private static IQueryable<Agent> Agents(BlabboDbContext db, Guid owner, Guid help) =>
         db.Agents.AsNoTracking().Where(a => a.AccountId == owner && a.DraftOfId == null && a.DeletedUtc == null && a.Id != help);
 
-    internal static async Task<object> CatalogAsync(BlabboDbContext db, Guid owner, Guid help, CancellationToken ct)
+    internal static async Task<object> CatalogAsync(BlabboDbContext db, Guid owner, Guid help, CancellationToken ct, Guid? selected = null)
     {
         var agents = Agents(db, owner, help);
+        if (selected != null) agents = agents.Where(a => a.Id == selected);
         return new
         {
             agents = await agents.Select(a => new { a.Name, a.Status }).ToArrayAsync(ct),
@@ -107,16 +108,16 @@ internal sealed record HostedProposal(string Action, string Integration, string?
     }
 
     internal static async Task<DraftProposal?> PrepareAsync(Guid owner, Guid help, JsonObject call,
-        BlabboDbContext db, IServiceProvider services, DateTimeOffset now, CancellationToken ct)
+        BlabboDbContext db, IServiceProvider services, DateTimeOffset now, CancellationToken ct, Guid? selected = null)
     {
         if (call["name"]?.ToString() != "propose_hosted" || call["input"] is not JsonObject input) return null;
         HostedProposal request;
         try { request = ManagementJson.Parse<HostedProposal>(JsonSerializer.SerializeToUtf8Bytes(input)); }
         catch (JsonException) { return null; }
         var plan = await request.ResolveAsync(db, services.GetRequiredService<HostedIntegrationService>(), owner, help, ct);
-        if (plan == null) return null;
+        if (plan == null || selected != null && (plan.AgentId != selected || request.Action == "revoke")) return null;
         var title = request.Action switch { "create" => "Create hosted integration", "issue" => "Issue hosted key", _ => "Revoke hosted key" };
-        return new(owner, plan.Stamp, default, new(Guid.NewGuid(), Picker, title, now.AddMinutes(10),
+        return new(owner, plan.Stamp, default, new(Guid.NewGuid(), selected ?? Picker, title, now.AddMinutes(10),
             plan.Changes, "hosted_" + request.Action), Hosted: request);
     }
 
@@ -127,7 +128,7 @@ internal sealed record HostedProposal(string Action, string Integration, string?
     {
         var owner = review.Owner;
         var plan = await ResolveAsync(db, service, owner, help, ct);
-        if (plan == null || plan.Stamp != review.Version || review.Card.Expires <= clock.GetUtcNow()) return null;
+        if (plan == null || review.GuidedStep != null && plan.AgentId != review.Card.AgentId || plan.Stamp != review.Version || review.Card.Expires <= clock.GetUtcNow()) return null;
         Guid id;
         string? secret = null;
         var keyId = plan.KeyId;

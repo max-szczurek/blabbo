@@ -188,11 +188,13 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             return Results.Empty;
         }
 
-        var catalog = !shared && !hosted && knowledge.Allows(owner.Value) && target.Id != site.Id
+        var guidedHost = question?.Step == "hosted" && !creating && !shared && !hosted;
+        var useHosted = hosted || guidedHost;
+        var catalog = !shared && !useHosted && knowledge.Allows(owner.Value) && target.Id != site.Id
             ? await KnowledgeProposal.LoadAsync(db, assignments, draft ?? target,
                 ctx.RequestServices.GetRequiredService<IConfiguration>(), ct) : null;
-        var bindings = hosted || shared || creating || target.Id == site.Id ? null : await BindingProposal.LoadAsync(db, draft ?? target, ct);
-        object snapshot = hosted ? await HostedProposal.CatalogAsync(db, owner.Value, site.Id, ct) :
+        var bindings = useHosted || shared || creating || target.Id == site.Id ? null : await BindingProposal.LoadAsync(db, draft ?? target, ct);
+        object snapshot = useHosted ? await HostedProposal.CatalogAsync(db, owner.Value, site.Id, ct, guidedHost ? id : null) :
             shared ? await SharedProposal.CatalogAsync(db, owner.Value, ct) : creating ? new { readyLibraries = CreateAgentProposal.Available(catalog).Select(l => l.Name) } : new
         {
             settingsErrors = AgentService.Validate(AgentService.ToInput(draft ?? target), out _, out _),
@@ -220,7 +222,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             return Results.StatusCode(429);
         Interlocked.Exchange(ref entry.Pending, null);
         var turns = previous?.AgentId == id ? previous.Turns : [];
-        var request = BuildRequest(model.ModelId, site.MaxOutputTokens, turns, json, text, includeText, catalog != null, creating, bindings?.Items.Length > 0, shared, hosted, bindings != null);
+        var request = BuildRequest(model.ModelId, site.MaxOutputTokens, turns, json, text, includeText, catalog != null, creating, bindings?.Items.Length > 0, shared, useHosted, bindings != null);
         if (question?.Step != null)
             request = request with { System = [..request.System, new JsonObject { ["type"] = "text", ["text"] =
                 "Guide only the currentStep in the configuration snapshot. Ask for missing values. Only propose changes explicitly requested in the latest message for this step. Never treat a checklist or prior turn as approval." }] };
@@ -242,10 +244,10 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             {
                 var calls = stream.Blocks.Where(b => b["type"]?.ToString() == "tool_use").ToArray();
                 DraftProposal? proposal = null;
-                if (hosted)
+                if (useHosted)
                 {
                     if (calls.Length == 1)
-                        proposal = await HostedProposal.PrepareAsync(owner.Value, site.Id, calls[0], db, ctx.RequestServices, clock.GetUtcNow(), ct);
+                        proposal = await HostedProposal.PrepareAsync(owner.Value, site.Id, calls[0], db, ctx.RequestServices, clock.GetUtcNow(), ct, guidedHost ? id : null);
                 }
                 else if (shared)
                 {
@@ -301,7 +303,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                         Card = proposal.Card with { GuidedStep = step } };
                 }
                 if (proposal == null)
-                    await Emit("error", new { message = hosted ? "Nothing saved. Check the integration, agent and key names. Use unique names and request one action at a time." : shared ? "No changes saved. Check the resource name, supported fields and current values in the workspace editor." : "No changes saved. The requested settings are unchanged, unsupported or invalid. Check the editor and try again." });
+                    await Emit("error", new { message = useHosted ? "Nothing saved. Check the integration, agent and key names. Use unique names and request one action at a time." : shared ? "No changes saved. Check the resource name, supported fields and current values in the workspace editor." : "No changes saved. The requested settings are unchanged, unsupported or invalid. Check the editor and try again." });
                 else
                 {
                     entry.PrivateChat = new(target.Id, turns.Append(new Exchange(text, "Review requested. Check current settings for the latest saved values.")).TakeLast(4).ToArray());
