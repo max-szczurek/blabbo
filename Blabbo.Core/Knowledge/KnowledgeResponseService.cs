@@ -147,7 +147,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                     var isFile = hit.DocumentId is not null;
                     sources.Add(new CitationSource(index, hit.SourceUrl,
                         isFile ? hit.DocumentName ?? "Uploaded document" : new Uri(hit.SourceUrl).Host,
-                        hit.Text[..Math.Min(hit.Text.Length, 300)], isFile && hit.SourceUrl.Length == 0 ? "knowledge-file" : "knowledge"));
+                        CitationPreview(hit.SourceUrl, hit.Text), isFile && hit.SourceUrl.Length == 0 ? "knowledge-file" : "knowledge"));
                     sourceIndexes.Add(key, index);
                 }
                 if (blockMarkers.Add(index)) display.Append(CitationRegistry.Marker(index));
@@ -162,6 +162,19 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             : new(answer.ToString().Trim(), display.ToString().Trim(), sources, input, output, facts.ToolCalls,
                 request.IsPreview ? null : evidence.Reads, continuation);
     }
+
+    // GitHub's repository tabs can be included in the crawled README passage.
+    // Strip only the leading navigation signature, before limiting the display excerpt.
+    internal static string CitationPreview(string url, string passage)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var source) && source.Host is "github.com" or "www.github.com")
+            passage = GitHubReadmeHeader().Replace(passage, "");
+        return passage[..Math.Min(passage.Length, 300)];
+    }
+
+    [GeneratedRegex(@"^\s*(?:repository\s+)?files\s+navigation\s+README\s+More\s+items\b\s*",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex GitHubReadmeHeader();
 
     private static bool TryResolveCitation(JsonObject citation, IReadOnlyList<KnowledgeHit> passages, out KnowledgeHit hit)
     {
