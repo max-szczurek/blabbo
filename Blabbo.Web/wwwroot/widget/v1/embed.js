@@ -515,6 +515,7 @@
   function draftReview(review) {
     if (!privateMode || picker.value !== review.agentId) return;
     pendingDraft = review;
+    planBox.open = false;
     var card = el('section', 'approval draft-review');
     card.setAttribute('aria-label', 'Review draft changes');
     var page = review.action === 'add_page';
@@ -650,6 +651,7 @@
           return;
         }
         if (approve && creating) {
+          picker.selectedOptions[0].text = '+ New agent';
           if (!result.agentId) throw Error();
           finish('Draft created. Nothing published. ');
           picker.add(new Option(review.agentName + ' · Draft', result.agentId));
@@ -669,6 +671,7 @@
         finish('Could not confirm the result. Check the editor before retrying.');
       } finally {
         modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = false;
+        if (approve && picker.value) loadPlan(false);
         if (!picker.value) els.input.disabled = els.send.disabled = true;
       }
     }
@@ -684,7 +687,202 @@
     details.appendChild(link);
   }
 
+  // Private state lives on the server. Discard late responses on any context switch.
+  var planBox, planSerial = 0, currentPlan;
+  function resetPlan() {
+    planSerial++;
+    currentPlan = null;
+    planBox.hidden = true;
+    planBox.open = false;
+    planBox.replaceChildren();
+  }
+
+  function planButton(label, action, name) {
+    var button = el('button', null, label);
+    button.type = 'button';
+    if (name) button.setAttribute('aria-label', name);
+    button.onclick = function () { if (!picker.disabled && !state.busy) action(); };
+    return button;
+  }
+
+  async function planCall(body, receive) {
+    var id = picker.value, serial = ++planSerial;
+    var controls = Array.from(planBox.querySelectorAll('button,select,input'));
+    var enabled = controls.filter(function (c) { return !c.disabled; });
+    enabled.forEach(function (c) { c.disabled = true; });
+    var feedback = planBox.querySelector('[role=status]');
+    if (feedback) feedback.textContent = body.action === 'suggest' ? 'Planning with Haiku…' : 'Checking saved progress…';
+    try {
+      var r = await api('/help/agents/' + encodeURIComponent(id) + '/plan', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      if (serial !== planSerial) return;
+      if (r.status === 409) return loadPlan(true, 'Another tab changed this plan. Review the latest version.');
+      if (!r.ok) throw Error(r.status === 429 ? 'Usage limit reached. Try later.' :
+        r.status === 400 ? 'Check the goal and steps. Keep secrets out of plans.' :
+        body.action === 'suggest' ? 'Could not suggest steps. Add them manually or retry.' :
+        'Could not confirm progress. Reload before retrying.');
+      var data = await r.json();
+      if (serial === planSerial && privateMode && id === picker.value) {
+        if (feedback) feedback.textContent = '';
+        receive(data);
+      }
+    } catch (error) {
+      if (serial !== planSerial) return;
+      if (feedback) feedback.textContent = error.message;
+      else {
+        planBox.replaceChildren(el('summary', null, 'Plan unavailable'), planButton('Retry', function () { loadPlan(true); }));
+        planBox.hidden = false;
+      }
+    } finally {
+      enabled.forEach(function (c) { c.disabled = false; });
+    }
+  }
+
+  function loadPlan(open, message, goal) {
+    resetPlan();
+    if (!privateMode || !picker.value || picker.value === sharedId || picker.value === hostedId) return;
+    return planCall({action:'read'}, function (data) {
+      renderPlan(data, open, message);
+      if (goal && !data.plan) editPlan(data, goal);
+    });
+  }
+
+  function planStatus(text) {
+    var line = el('div', 'plan-status', text);
+    line.setAttribute('role','status');
+    return line;
+  }
+
+  function renderPlan(data, open, message) {
+    var plan = currentPlan = data.plan;
+    var option = picker.selectedOptions[0];
+    if (option) option.text = option.text.replace(/ · Plan$/, '') + (plan ? ' · Plan' : '');
+    var steps = plan ? plan.steps : [];
+    var done = steps.filter(function (s) { return s.state === 'done'; }).length;
+    var skipped = steps.filter(function (s) { return s.state === 'skipped'; }).length;
+    var remaining = steps.length - skipped - done;
+    var summary = el('summary', null, plan ? (remaining ? 'Plan' : 'Plan finished') + ' · ' + done + '/' + steps.length +
+      ' done' + (skipped ? ' · ' + skipped + ' skipped' : '') : 'Create a plan');
+    planBox.replaceChildren(summary);
+    planBox.hidden = false;
+    planBox.open = !!open;
+    if (!plan) {
+      editPlan(data);
+      if (message) planBox.querySelector('[role=status]').textContent = message;
+      planBox.open = !!open;
+      return;
+    }
+    var panel = el('div','plan-panel');
+    panel.append(el('strong', null, plan.goal));
+    var progress = el('progress');
+    progress.max = steps.length;
+    progress.value = done + skipped;
+    progress.setAttribute('aria-label','Steps finished or skipped');
+    panel.append(progress);
+    var next = steps.find(function (s) { return s.state === 'pending' || s.state === 'blocked'; });
+    if (next) panel.append(el('div','plan-next',(next.state === 'blocked' ? 'Blocked · ' : 'Next · ') + next.label));
+    steps.forEach(function (s, i) {
+      var row = el('div','plan-row');
+      var label = el('span', null, (i+1) + '. ' + s.label);
+      var select = el('select');
+      select.setAttribute('aria-label', s.label);
+      var options = s.automatic ? [s.state] : ['pending','done','blocked','skipped'];
+      if (s.automatic) options.push(s.state === 'skipped' ? 'pending' : 'skipped');
+      options.forEach(function (v) {
+        select.add(new Option(s.automatic && v === 'pending' && s.state === 'skipped' ? 'Recheck' :
+          v.charAt(0).toUpperCase()+v.slice(1), v));
+      });
+      select.value = s.state;
+      select.onchange = function () {
+        var next = select.value;
+        select.value = s.state;
+        if (picker.disabled || state.busy) return;
+        planCall({action:'progress',version:plan.version,kind:s.kind,state:next}, function (value) { renderPlan(value,true); });
+      };
+      row.dataset.state = s.state;
+      if (s.automatic) label.append(el('small', null, ' · Auto'));
+      row.append(label, select);
+      panel.append(row);
+    });
+    panel.append(el('small', null, 'Auto checks use saved settings. Other steps are yours to track. Updating progress never changes the agent.'));
+    var buttons = el('div','plan-buttons');
+    buttons.append(planButton('Refresh', function () { loadPlan(true); }),
+      planButton('Edit', function () { editPlan(data); }),
+      planButton('Abandon', function () {
+        var confirmRow = el('div','plan-buttons');
+        confirmRow.append(el('span',null,'Remove this plan and its progress? Your agent stays unchanged.'),
+          planButton('Remove plan',function () {
+            planCall({action:'abandon',version:plan.version},function (value) { renderPlan(value,false); });
+          }), planButton('Cancel',function () { confirmRow.replaceWith(buttons); }));
+        buttons.replaceWith(confirmRow);
+        confirmRow.scrollIntoView({block:'nearest'});
+      }));
+    panel.append(buttons, planStatus(message));
+    planBox.append(panel);
+  }
+
+  function editPlan(data, seed) {
+    var plan = data.plan, fresh = !!data.choices.create;
+    var kinds = plan ? plan.steps.map(function (s) { return s.kind; }).filter(function(k){return data.choices[k];}) :
+      (fresh ? ['create'] : []).concat(['instructions','preview']);
+    planBox.replaceChildren(el('summary', null, plan ? 'Edit plan' : 'Create a plan'));
+    planBox.open = true;
+    var panel = el('div','plan-panel');
+    var goal = el('input');
+    goal.placeholder = 'Goal, e.g. Launch a docs assistant';
+    goal.setAttribute('aria-label','Plan goal');
+    goal.maxLength = 200;
+    goal.value = plan ? plan.goal : (seed || '').slice(0,200);
+    var list = el('div'), add = el('select'), status = planStatus('');
+    add.setAttribute('aria-label','Add a step');
+    function draw() {
+      list.replaceChildren();
+      kinds.forEach(function (k,i) {
+        var row = el('div','plan-row');
+        row.append(el('span',null,(i+1)+'. '+data.choices[k]));
+        if (i > (fresh ? 1 : 0)) row.append(planButton('↑',function () {
+          kinds.splice(i-1,0,kinds.splice(i,1)[0]); draw();
+        },'Move up '+data.choices[k]));
+        if (k !== 'create') row.append(planButton('×', function () { kinds.splice(i,1); draw(); },'Remove '+data.choices[k]));
+        list.append(row);
+      });
+      add.replaceChildren(new Option('+ Add a step',''));
+      Object.keys(data.choices).forEach(function (k) { if (!kinds.includes(k)) add.add(new Option(data.choices[k],k)); });
+    }
+    add.onchange = function () { if (add.value) { kinds.push(add.value); draw(); } };
+    function valid() {
+      if (goal.value.trim()) return true;
+      status.textContent = 'Enter a plan goal.';
+      goal.focus();
+      return false;
+    }
+    var buttons = el('div','plan-buttons');
+    buttons.append(planButton('Save plan',function () {
+      if (!valid()) return;
+      if (kinds.length < 2) { status.textContent = 'Choose at least two steps.'; return; }
+      planCall({action:'save',goal:goal.value.trim(),steps:kinds,version:plan?.version},function (value) { renderPlan(value,true,'Plan saved.'); });
+    }),planButton('Cancel',function () { renderPlan(data,!!plan); }));
+    panel.append(goal,el('small',null,'Suggest sends the goal to Haiku. Save keeps it in your account. No secrets or keys.'),
+      planButton('Suggest steps',function () {
+        if (valid()) planCall({action:'suggest',goal:goal.value.trim()},function (value) {
+          kinds = value.steps;
+          if (fresh && !kinds.includes('create')) kinds.unshift('create');
+          draw(); status.textContent = 'Review the suggested steps, then save.';
+        });
+      }),status,list,add,buttons);
+    draw();
+    planBox.append(panel);
+  }
+
+  function asksForPlan(text) {
+    return /^(?:(?:can|could|would) you |please )?(?:plan\b|(?:make|create|build|draft|give me|show me) (?:me )?(?:a |an |my )?(?:multi-step |step-by-step )?(?:plan|checklist)\b)/i.test(text);
+  }
+
   function showAgent() {
+    var seed = carriedQuestion && asksForPlan(carriedQuestion) ? carriedQuestion : null;
+    if (seed && picker.value) carriedQuestion = null;
+    loadPlan(!!seed, null, seed);
     els.msgs.replaceChildren();
     els.input.value = '';
     shareText.checked = false;
@@ -724,6 +922,7 @@
   function switchHelp(makePrivate, resume) {
     if (state.busy || uploading || draftFiles.length) return;
     if (!resume && els.input.value.trim() && !confirm('Discard your unsent question and switch Help modes?')) return;
+    resetPlan();
     settingsBar.hidden = true;
     if (!makePrivate) carriedQuestion = null;
     privateMode = makePrivate;
@@ -757,12 +956,21 @@
       picker.add(new Option('+ New agent', newAgentId), 1);
       picker.add(new Option('Shared resources', sharedId), 2);
       picker.add(new Option('Hosted integrations', hostedId), 3);
+      Array.from(picker.options).forEach(function (option) {
+        if (data.plans?.includes(option.value)) option.text += ' · Plan';
+      });
       pendingDraft = data.proposal;
       privateHistory = data.history;
-      if (carriedQuestion && asksForHosted(carriedQuestion)) picker.value = hostedId;
+      if (carriedQuestion && asksForPlan(carriedQuestion)) {
+        if (/new agent/i.test(carriedQuestion) || !data.items.length) picker.value = newAgentId;
+        else if (data.items.length === 1) picker.value = data.items[0].id;
+      }
+      else if (carriedQuestion && asksForHosted(carriedQuestion)) picker.value = hostedId;
       else if (carriedQuestion && asksForShared(carriedQuestion)) picker.value = sharedId;
       else if (carriedQuestion && asksForAgent(carriedQuestion)) picker.value = newAgentId;
-      else if (privateHistory) picker.value = privateHistory.agentId;
+      else if (pendingDraft) picker.value = pendingDraft.agentId;
+      else if (privateHistory && (!data.plans?.length || data.plans.includes(privateHistory.agentId))) picker.value = privateHistory.agentId;
+      else if (data.plans?.length && !carriedQuestion) picker.value = data.plans[0];
       else if (!data.items.length) picker.value = newAgentId;
       else if (data.items.length === 1) picker.value = data.items[0].id;
       try { sessionStorage.setItem(tabKey + ':private', reference); } catch (_) {}
@@ -793,7 +1001,9 @@
     shareText.type = 'checkbox';
     label.append(shareText, 'Share instructions and description with Haiku once');
     settingsBar.append(compareSettings, label);
-    header.after(modeBar, settingsBar);
+    planBox = el('details','help-plan');
+    planBox.hidden = true;
+    header.after(modeBar, settingsBar, planBox);
   }
 
   function buildUi(cfg) {
@@ -993,6 +1203,7 @@
     if (accountHelp) {
       pendingDraft = null;
       privateHistory = null;
+      resetPlan();
       picker.replaceChildren();
       els.msgs.replaceChildren();
       els.input.disabled = els.send.disabled = modeButton.disabled = els.newConversation.disabled = true;
@@ -1053,12 +1264,19 @@
   function send() {
     var text = els.input.value.trim();
     if (!text || state.busy || uploading || draftFiles.some(function (file) { return file.status !== 'ready'; })) return;
-    if (accountHelp && /ad_host_/i.test(text)) {
+    if (accountHelp && /ad_host_|blb_mgmt_|sk-ant-/i.test(text)) {
       els.input.value = '';
-      note('Keep hosted credentials out of chat. Use only the key label.', 'err');
+      note('Keep credentials out of chat. Use only the key label.', 'err');
       return;
     }
     if (privateMode) {
+      if ((asksForPlan(text) || (currentPlan && /^(?:what(?:'s|’s| is) next|resume|continue|show progress)(?: (?:on |with )?(?:my |the )?plan)?[?.! ]*$/i.test(text))) && picker.value && picker.value !== sharedId && picker.value !== hostedId) {
+        els.input.value = '';
+        els.input.style.height = 'auto';
+        shareText.checked = false;
+        loadPlan(true,null,text);
+        return;
+      }
       if (picker.value !== hostedId && asksForHosted(text)) {
         picker.value = hostedId;
         showAgent();
@@ -1092,7 +1310,7 @@
       }, text);
       return;
     }
-    if (accountHelp && !draftFiles.length && (asksForHosted(text) || asksForShared(text) || asksForAgent(text) || /^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|publish|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
+    if (accountHelp && !draftFiles.length && (asksForPlan(text) || asksForHosted(text) || asksForShared(text) || asksForAgent(text) || /^(?:add|assign|approve|attach|index) .*\b(?:knowledge|library|source|visitors)\b/i.test(text) || /^(?:(?:can|could) you |please )?(?:change|set|update|edit|review|compare|show|enable|disable|publish|adjust|increase|reduce) .{0,80}\bmy (?:agent|widget|draft)\b/i.test(text))) {
       carriedQuestion = text;
       els.input.value = '';
       return switchHelp(true);

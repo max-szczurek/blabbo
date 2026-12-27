@@ -20,6 +20,16 @@ window.fetch = async (url, options) => {
   }
   if (url.endsWith('/help/agents') && options.headers.Authorization === 'Help opaque')
     return Response.json({items:[{id:'one',name:'Only mine',published:true,enabled:true}]});
+  if (url.endsWith('/help/agents/one/plan') && options.headers.Authorization === 'Help opaque') {
+    const input = JSON.parse(options.body);
+    const choices = {model:'Review model',instructions:'Review instructions',preview:'Preview',publish:'Publish'};
+    if (input.action === 'suggest') return Response.json({steps:['model','preview','publish']});
+    if (input.action === 'save') parent.workflow = {goal:input.goal,version:'v1',steps:input.steps.map(kind =>
+      ({kind,label:choices[kind],state:'pending',automatic:kind === 'publish'}))};
+    if (input.action === 'progress') parent.workflow.steps.find(s=>s.kind === input.kind).state = input.state;
+    if (input.action === 'abandon') parent.workflow = null;
+    return Response.json({choices,plan:parent.workflow || null});
+  }
   const hosted = 'ffffffff-ffff-ffff-ffff-fffffffffffe';
   if (url.endsWith('/help/agents/'+hosted+'/ask')) {
     const action = JSON.parse(options.body).text.split(' ')[0].toLowerCase();

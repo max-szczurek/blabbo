@@ -30,6 +30,8 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
     {
         api.MapPost("/help/agents/{id:guid}/decision", (Guid id, Decision body, HttpContext ctx, AccountHelp help) =>
             help.HandleAsync(ctx, id, null, body)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024));
+        api.MapPost("/help/agents/{id:guid}/plan", (Guid id, PlanRequest body, HttpContext ctx, AccountHelp help) =>
+            help.HandleAsync(ctx, id, body.Goal, plan: body)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
         api.MapGet("/help/agents", (HttpContext ctx, AccountHelp help) => help.HandleAsync(ctx, null, null));
         api.MapGet("/help/agents/{id:guid}/settings", (Guid id, HttpContext ctx, AccountHelp help) =>
             help.HandleAsync(ctx, id, null, inspect: true));
@@ -37,7 +39,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             help.HandleAsync(ctx, id, body.Text, includeText: body.IncludeText)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(32768));
     }
 
-    private async Task<IResult> HandleAsync(HttpContext ctx, Guid? id, string? text, Decision? decision = null, bool inspect = false, bool includeText = false)
+    private async Task<IResult> HandleAsync(HttpContext ctx, Guid? id, string? text, Decision? decision = null, bool inspect = false, bool includeText = false, PlanRequest? plan = null)
     {
         ctx.Response.Headers.CacheControl = "no-store";
         var ct = ctx.RequestAborted;
@@ -79,7 +81,10 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         if (id == null)
         {
             var items = await agents.ListAsync(owner.Value, ct);
-            return Results.Ok(new { items, history = previous?.AgentId == Guid.Empty || previous?.AgentId == SharedProposal.Picker || previous?.AgentId == HostedProposal.Picker || items.Any(i => i.Id == previous?.AgentId) ? previous : null,
+            var planned = await db.HelpWorkflows.AsNoTracking().Where(x => x.AccountId == owner)
+                .OrderByDescending(x => x.UpdatedUtc).Select(x => x.AgentId).ToListAsync(ct);
+            var plans = planned.Where(x => x == Guid.Empty || items.Any(i => i.Id == x)).ToArray();
+            return Results.Ok(new { items, plans, history = previous?.AgentId == Guid.Empty || previous?.AgentId == SharedProposal.Picker || previous?.AgentId == HostedProposal.Picker || items.Any(i => i.Id == previous?.AgentId) ? previous : null,
                 proposal = pending != null && pending.Owner == owner && pending.Card.Expires > clock.GetUtcNow()
                     && (pending.Creation != null || pending.Shared != null || pending.Hosted != null || items.Any(i => i.Id == pending.Card.AgentId)) ? pending.Card : null });
         }
@@ -93,18 +98,52 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         if (target == null) return Results.NotFound();
         var draft = target.HasPublished ? await db.Agents.AsNoTracking().Include(a => a.Origins)
             .SingleOrDefaultAsync(a => a.AccountId == owner && a.DraftOfId == id && a.DeletedUtc == null, ct) : target;
+        var canUseKnowledge = knowledge.Allows(owner.Value) && target.Id != site.Id;
+        if (plan != null)
+        {
+            if (shared || hosted) return Results.BadRequest();
+            if (plan.Action != "suggest")
+                return await HelpPlans.HandleAsync(db, target, draft, plan, assignments, canUseKnowledge, clock.GetUtcNow().UtcDateTime, ct);
+            if (!HelpPlans.ValidGoal(text)) return Results.BadRequest();
+        }
         if (inspect)
         {
             var published = target.HasPublished ? AgentService.ToInput(target) : null;
             return Results.Ok(new { target.Name, target.HasPublished, hasDraft = draft != null,
                 settings = DraftProposal.Compare(published, AgentService.ToInput(draft ?? target), true) });
         }
-        if (string.IsNullOrWhiteSpace(text) || text.Contains("ad_host_", StringComparison.OrdinalIgnoreCase) || text.Length > Math.Min(4000, limits.MaxMessageChars))
+        if (string.IsNullOrWhiteSpace(text) || text.Contains("ad_host_", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("blb_mgmt_", StringComparison.OrdinalIgnoreCase) || text.Contains("sk-ant-", StringComparison.OrdinalIgnoreCase) || text.Length > Math.Min(4000, limits.MaxMessageChars))
             return Results.BadRequest();
         var ip = ctx.Connection.RemoteIpAddress?.ToString();
         if (!limiter.TryAcquire($"s:{session.Id}", limits.TurnsPerSessionPerHour, TimeSpan.FromHours(1)) ||
             !limiter.TryAcquire($"i:{site.Id}:{ip}", limits.TurnsPerIpPerHour, TimeSpan.FromHours(1)))
             return Results.StatusCode(429);
+
+        var usage = ctx.RequestServices.GetRequiredService<IUsageService>();
+        var access = await ctx.RequestServices.GetRequiredService<IAnthropicCredentialService>()
+            .GetChatModelAccessAsync(site.AccountId, ct);
+        if (access == null || !access.Catalog.Families.TryGetValue(ModelFamily.Haiku, out var model))
+            return Results.StatusCode(503);
+        var gateway = ctx.RequestServices.GetRequiredService<IClaudeGateway>();
+        var stream = new StreamingContentAccumulator();
+        if (plan != null)
+        {
+            if (!await usage.TryReserveTurnAsync(site.AccountId, site.Id, limits.TurnsPerDay, ct))
+                return Results.StatusCode(429);
+            var suggestion = HelpPlans.Suggestion(model.ModelId, site.MaxOutputTokens, text, creating, canUseKnowledge);
+            try
+            {
+                await foreach (var ev in gateway.StreamAsync(suggestion, access.Key, ct))
+                {
+                    stream.Apply(ev);
+                    if (stream.ErrorType != null) break;
+                }
+                return HelpPlans.Suggested(stream, creating, canUseKnowledge);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested) { return Results.StatusCode(503); }
+            finally { await usage.AddTokensAsync(site.Id, stream.InputTokens, stream.OutputTokens, 0, 0, CancellationToken.None); }
+        }
 
         var catalog = !shared && !hosted && knowledge.Allows(owner.Value) && target.Id != site.Id
             ? await KnowledgeProposal.LoadAsync(db, assignments, draft ?? target,
@@ -123,18 +162,11 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         };
         var json = JsonSerializer.Serialize(snapshot, JsonSerializerOptions.Web);
         if (json.Length > (includeText ? 160000 : 64000)) return Results.StatusCode(413);
-        var usage = ctx.RequestServices.GetRequiredService<IUsageService>();
-        var access = await ctx.RequestServices.GetRequiredService<IAnthropicCredentialService>()
-            .GetChatModelAccessAsync(site.AccountId, ct);
-        if (access == null || !access.Catalog.Families.TryGetValue(ModelFamily.Haiku, out var model))
-            return Results.StatusCode(503);
         if (!await usage.TryReserveTurnAsync(site.AccountId, site.Id, limits.TurnsPerDay, ct))
             return Results.StatusCode(429);
         Interlocked.Exchange(ref entry.Pending, null);
         var turns = previous?.AgentId == id ? previous.Turns : [];
         var request = BuildRequest(model.ModelId, site.MaxOutputTokens, turns, json, text, includeText, catalog != null, creating, bindings?.Items.Length > 0, shared, hosted, bindings != null);
-        var gateway = ctx.RequestServices.GetRequiredService<IClaudeGateway>();
-        var stream = new StreamingContentAccumulator();
         ctx.Response.ContentType = "text/event-stream";
         ctx.Response.Headers["X-Accel-Buffering"] = "no";
         Task Emit(string name, object data) => ctx.Response.WriteAsync($"event: {name}\ndata: {JsonSerializer.Serialize(data, JsonSerializerOptions.Web)}\n\n", ct);
@@ -167,6 +199,12 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 {
                     if (calls.Length == 1)
                         proposal = CreateAgentProposal.Create(owner.Value, catalog, calls[0], clock.GetUtcNow());
+                    if (proposal != null)
+                    {
+                        var version = await db.HelpWorkflows.Where(x => x.AccountId == owner && x.AgentId == Guid.Empty)
+                            .Select(x => (Guid?)x.Version).SingleOrDefaultAsync(ct);
+                        proposal = proposal with { NewPlanVersion = version };
+                    }
                     if (proposal != null && await CreateAgentProposal.ExistsAsync(db, owner.Value, proposal.Card.AgentName, ct))
                     {
                         await Emit("error", new { message = "Nothing saved. An agent with that name already exists. Choose a different name." });

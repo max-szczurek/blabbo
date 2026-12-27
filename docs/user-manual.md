@@ -43,6 +43,19 @@ Sign in, open Blabbo Help, select **My agents** and choose an agent. You can als
 
 Try “Which model do visitors get and can they change it?”, “What changed in my draft?”, “Which tools require confirmation?” or “How many indexed sources are approved?”. Help reads saved settings again on each question. Save local edits first. A disabled agent may still have a published version. **Open editor** opens the selected agent in a new tab. **Back to docs** returns to manual questions and citations.
 
+### Create and resume a plan in Blabbo Help
+
+Sign in, open **My agents** and select an agent or **+ New agent**. Expand **Create a plan** or type “Create a plan to launch a support widget using our documentation.” With several agents, choose the intended one first.
+
+1. Enter a short goal (up to 200 characters). Leave out credentials, private documents and personal details. **Suggest steps** sends the goal to Haiku. You can also build the checklist yourself.
+2. Review the order. Use **+ Add a step**, the up arrow and the remove button to choose two or more steps. **Save plan** stores the goal and checklist in your workspace. This does not create, change or publish an agent.
+3. Expand **Plan** to see progress or ask “What’s next?” For a manual task, choose **Done**, **Blocked**, **Pending** or **Skipped**. Changes save immediately. Use **Edit** to revise the goal or steps. Steps you keep retain their progress.
+4. **Auto** steps reflect saved facts. Help checks for a draft created from New agent, assigned libraries, library readiness, at least one current visitor approval, allowed sites, publication without pending edits and enabled status. A missing prerequisite can block a step. Use **Refresh** after editing elsewhere or waiting for indexing. Changes outside Help can reopen an automatic step. **Skipped** bypasses only checklist tracking. Choose **Recheck** to track an automatic step again.
+5. Ask Help for each actual change separately or use the editor. A plan cannot grant permissions, run a test, publish or enable anything. For example, marking preview testing done records your own assessment.
+6. Return to **My agents** after navigation, refresh or a new sign-in. Select the entry marked **Plan** and expand it. One plan is saved per agent. The separate **+ New agent** plan moves to the next draft you approve through Help in that slot. Creating an agent directly in the editor does not move it.
+
+**New** resets chat and keeps saved plans. Unsaved checklist edits can be lost on navigation. If another tab changed a plan, review the refreshed version before retrying. **Abandon → Remove plan** clears the checklist and its tracking history without undoing agent changes. Deleting an agent also clears its plan.
+
 ### Review a proposed change
 
 In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Choose **Shared resources** for workspace definitions. Choose **Hosted integrations** to create an integration or manage server keys. Use the editor to edit existing integrations. Select an agent in My agents for publication and availability reviews.

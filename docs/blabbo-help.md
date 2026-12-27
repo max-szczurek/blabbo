@@ -2,6 +2,14 @@
 
 Blabbo Help is the documentation and settings assistant for blabbo.dev. Its source is [the Blabbo user manual](user-manual.md). The signed-out copy at [blabbo.dev/help/user-manual.md](https://blabbo.dev/help/user-manual.md) is built from that same file.
 
+## Saved plans (Phase 8A)
+
+Migration 0032 adds HelpWorkflow, HelpWorkflowStep and HelpWorkflowEvent. The owner and selected root identify one checklist. The empty agent GUID is the separate New agent slot. The creation decision compares the captured plan version and binds the plan in the draft transaction. Agent deletion clears the plan. Removing a plan cascades to steps and events. A rollback can leave the additive tables in place.
+
+The signed-in plan endpoint uses the same private Help reference, original viewer, site and active owner checks as My agents. Reads recompute automatic progress from the working version. Manual states and edits require the current plan version. Events contain action, step kind and time, without prompt text. The goal is stored as entered. The suggestion call receives the goal and permitted step names only and uses normal Haiku metering. It cannot call a management tool. A suggestion alone writes nothing. Plans are independent of temporary chat history and do not store approvals.
+
+For release verification save a private plan, mark one manual step done and another blocked, navigate to Knowledge, return to Agents, refresh and inspect the same plan. Verify settings and publication are unchanged. Test the New agent transfer and abandonment with the isolated AccountHelp tests. The navigation fixture also recreates the iframe and checks browser storage.
+
 ## Signed-in My agents mode
 
 The documentation prompt below applies only to manual chat. My agents uses AccountHelp and the authenticated site session. This path requires the configured public Help agent, its bound Help reference, same-origin browser context and the active owner cookie. The selected ID is scoped to that owner. The site pays for Haiku and the normal Help turn limits apply. Compare settings loads the saved editor fields through an owner-only endpoint with no Claude call. Only a request with explicit one-time text sharing includes the effective instructions and description or permits proposals for these fields. Haiku can request a draft review with propose_draft. The server validates the requested fields, computes the diff and keeps one pending proposal for ten minutes. The decision endpoint requires the same Help session and owner, consumes the proposal once and rechecks the draft and published versions before saving. Check help.draft.approved in ManagementEvent for successful saves. There is no personal key, external tool loop or visitor transcript. Only the last four completed exchanges for one agent are retained in the temporary Help session.

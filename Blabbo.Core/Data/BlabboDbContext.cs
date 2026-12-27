@@ -8,6 +8,8 @@ namespace Blabbo.Core.Data;
 public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
     : IdentityDbContext<IdentityUser>(options), IDataProtectionKeyContext
 {
+    public DbSet<HelpWorkflow> HelpWorkflows => Set<HelpWorkflow>();
+    public DbSet<HelpWorkflowEvent> HelpWorkflowEvents => Set<HelpWorkflowEvent>();
     public DbSet<ManagementKey> ManagementKeys => Set<ManagementKey>();
     public DbSet<ManagementEvent> ManagementEvents => Set<ManagementEvent>();
     public DbSet<AccountLink> AccountLinks => Set<AccountLink>();
@@ -42,6 +44,29 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<HelpWorkflow>(e =>
+        {
+            e.ToTable("HelpWorkflow");
+            e.HasIndex(x => new { x.AccountId, x.AgentId }).IsUnique();
+            e.Property(x => x.Version).IsConcurrencyToken();
+            e.Property(x => x.Goal).HasMaxLength(200);
+            e.HasOne<Account>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Steps).WithOne().HasForeignKey(x => x.WorkflowId).OnDelete(DeleteBehavior.Cascade);
+        });
+        builder.Entity<HelpWorkflowStep>(e =>
+        {
+            e.ToTable("HelpWorkflowStep");
+            e.HasKey(x => new { x.WorkflowId, x.Kind });
+            e.Property(x => x.Kind).HasMaxLength(32);
+            e.Property(x => x.State).HasMaxLength(16);
+        });
+        builder.Entity<HelpWorkflowEvent>(e =>
+        {
+            e.ToTable("HelpWorkflowEvent");
+            e.Property(x => x.Action).HasMaxLength(16);
+            e.Property(x => x.Kind).HasMaxLength(32);
+            e.HasOne<HelpWorkflow>().WithMany().HasForeignKey(x => x.WorkflowId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         builder.Entity<IdentityUser>().HasIndex(x => x.NormalizedEmail)
             .HasDatabaseName("EmailIndex").IsUnique().HasFilter("[NormalizedEmail] IS NOT NULL");

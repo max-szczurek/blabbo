@@ -10,7 +10,7 @@ namespace Blabbo.Web.Help;
 
 // The model can describe an edit. It cannot address an account, select an agent,
 // decide a proposal, publish, or dispatch a management tool.
-internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null, SharedProposal? Shared = null, HostedProposal? Hosted = null, LifecycleProposal? Lifecycle = null)
+internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null, SharedProposal? Shared = null, HostedProposal? Hosted = null, LifecycleProposal? Lifecycle = null, Guid? NewPlanVersion = null)
 {
     internal sealed record Created(Guid AgentId, bool Saved = true);
     internal sealed record Change(string Field, string Before, string After);
@@ -200,8 +200,17 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
         if (Creation != null)
         {
             if (Card.Expires <= clock.GetUtcNow()) return Results.StatusCode(412);
+            var plan = await db.HelpWorkflows.SingleOrDefaultAsync(x => x.AccountId == Owner && x.AgentId == Guid.Empty, ct);
+            if (plan?.Version != NewPlanVersion) return Results.StatusCode(412);
             var created = await Creation.ApplyAsync(db, Owner, drafts, services, ct);
             if (created == null) return Results.StatusCode(412);
+            if (plan != null)
+            {
+                plan.AgentId = created.Value;
+                plan.Version = Guid.NewGuid();
+                plan.UpdatedUtc = clock.GetUtcNow().UtcDateTime;
+                db.HelpWorkflowEvents.Add(new() { WorkflowId = plan.Id, CreatedUtc = plan.UpdatedUtc, Action = "bind" });
+            }
             db.ManagementEvents.Add(new ManagementEvent { AccountId = Owner, ActorId = user, ResourceId = created.Value,
                 CreatedUtc = clock.GetUtcNow().UtcDateTime, Operation = "help.agent.create", RequestId = Card.Id });
             await db.SaveChangesAsync(ct);
