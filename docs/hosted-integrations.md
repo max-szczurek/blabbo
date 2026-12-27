@@ -77,8 +77,17 @@ Check the HTTP status, then read `text/event-stream`. Ignore lines starting with
 | --- | --- |
 | `status` | Display the progress message from `text`. |
 | `delta` | Append `text` to the reply. |
+| `usage` | Record the optional server-side model usage receipt. |
 | `done` | Finalize the reply. |
 | `error` | Treat the reply as incomplete and show the error from `text`. |
+
+For a hosted integration whose agent has never published knowledge, set `includeUsage` to `true` in the turn request to receive a `usage` object after each provider round, including tool calls. The default stream is unchanged. Keep these events on your server.
+
+```json
+{"type":"usage","usage":{"round":1,"model":"provider-model-id","input":500,"output":60,"read":120,"write5m":40,"write1h":0,"complete":true,"retried":false}}
+```
+
+Rounds start at one. Each receipt reports the returned model, uncached input, final output, cache reads and writes by lifetime, all in tokens. A model lookup retry sets `retried` on that round. Price each round separately. Treat missing rounds, an interrupted stream, an unknown model or any `complete: false` as incomplete accounting. Usage is independent of reply success and does not include infrastructure charges.
 
 Closing the request cancels the turn. A connection that ends before `done` or `error` is an interrupted turn.
 

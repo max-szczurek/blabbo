@@ -12,7 +12,12 @@ namespace Blabbo.Core.Runtime;
 public sealed record ExecutionMessage(string Role, string Text);
 public sealed record ExecutionEvent(string Type, string? Text = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CitationSource? Citation = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Continuation = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Continuation = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ModelUsageReceipt? Usage = null);
+
+// One provider request per receipt. Stream usage deltas are cumulative within a request.
+public sealed record ModelUsageReceipt(int Round, string? Model, int Input, int Output, int Read,
+    int Write5m, int Write1h, bool Complete, bool Retried);
 
 /// <summary>Runs one host-owned turn with in-memory conversation state and aggregate usage accounting.</summary>
 public sealed class HostedExecutionService(
@@ -33,7 +38,7 @@ public sealed class HostedExecutionService(
     public async Task RunAsync(Agent agent, Guid user, Guid workspace, HostedMcpTurn hosted,
         IReadOnlyList<ExecutionMessage> input, Func<ExecutionEvent, CancellationToken, Task> emit, CancellationToken cancellationToken,
         string? pageContext = null, AttachmentContext? attachments = null, HostedKnowledgeAccess? knowledgeAccess = null,
-        Guid? threadId = null, string? continuation = null)
+        Guid? threadId = null, string? continuation = null, bool includeUsage = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(ChatTurnService.TurnDeadline);
@@ -123,6 +128,7 @@ public sealed class HostedExecutionService(
             var allowedHistory = agent.KnowledgeEverPublished ? input.TakeLast(1) : input;
             var history = allowedHistory.Select(x => (JsonNode)new JsonObject { ["role"] = x.Role, ["content"] = x.Text }).ToList();
             var refreshedModel = false;
+            var retriedRound = 0;
             var replyLength = 0;
             for (var iteration = 0; iteration < ChatTurnService.MaxIterations; iteration++)
             {
@@ -158,6 +164,7 @@ public sealed class HostedExecutionService(
                 catch (ClaudeApiException ex) when (ex.IsModelNotFound && content.Blocks.Count == 0 && !refreshedModel)
                 {
                     refreshedModel = true;
+                    retriedRound = iteration + 1;
                     var catalog = await credentials.GetCatalogAsync(agent.AccountId, forceRefresh: true, ct);
                     var replacement = ChatTurnService.ResolveModel(agent, null, catalog);
                     if (replacement is null) throw;
@@ -168,6 +175,8 @@ public sealed class HostedExecutionService(
 
                 inputTokens += content.InputTokens;
                 outputTokens += content.OutputTokens;
+                if (includeUsage)
+                    await emit(new("usage", Usage: content.Receipt(iteration + 1, retriedRound == iteration + 1)), ct);
                 if (content.ErrorType is not null || content.StopReason is null or "max_tokens")
                 {
                     await emit(new("error", "The assistant’s reply was interrupted."), ct);
