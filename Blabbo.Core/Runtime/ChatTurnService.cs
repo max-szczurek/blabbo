@@ -229,6 +229,7 @@ public sealed class ChatTurnService(
                     (i, o) => { inTok += i; outTok += o; });
                 if (answer is not null)
                 {
+                    if (answer.Sources.Count > 0) Progress("verifying");
                     inTok += answer.InputTokens;
                     outTok += answer.OutputTokens;
                     toolCalls += answer.ToolCalls;
@@ -256,7 +257,15 @@ public sealed class ChatTurnService(
                             ["index"] = source.Index, ["url"] = source.Url, ["title"] = source.Title,
                             ["citedText"] = source.CitedText, ["kind"] = source.Kind
                         });
-                    Emit("text.delta", new JsonObject { ["text"] = answer.DisplayText, ["plainText"] = answer.Text });
+                    if (r.HostedKnowledge is not null)
+                    {
+                        Emit("text.delta", new JsonObject { ["text"] = answer.DisplayText, ["plainText"] = answer.Text });
+                    }
+                    else
+                    {
+                        foreach (var (display, plain) in KnowledgeResponseService.VerifiedDeltas(answer))
+                            Emit("text.delta", new JsonObject { ["text"] = display, ["plainText"] = plain });
+                    }
                     Emit("message.completed", new JsonObject { ["messageId"] = message.Id, ["stopReason"] = "end_turn" });
                     return;
                 }

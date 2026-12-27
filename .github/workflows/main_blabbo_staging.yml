@@ -12,6 +12,7 @@ on:
       - 'scripts/test-widget-markdown.sh'
       - 'scripts/test-help-navigation.py'
       - 'tests/help-navigation.html'
+      - 'tests/widget-reading.html'
       - '.github/workflows/main_blabbo_staging.yml'
   pull_request:
     branches: [main]
@@ -24,6 +25,7 @@ on:
       - 'scripts/test-widget-markdown.sh'
       - 'scripts/test-help-navigation.py'
       - 'tests/help-navigation.html'
+      - 'tests/widget-reading.html'
       - '.github/workflows/main_blabbo_staging.yml'
   workflow_dispatch:
 

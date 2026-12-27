@@ -1,0 +1,171 @@
+<!doctype html>
+<meta charset="utf-8">
+<output id="result">Running</output>
+<div style="height:2400px"></div>
+<script>
+const roots = {};
+const attach = Element.prototype.attachShadow;
+Element.prototype.attachShadow = function (options) {
+  return roots[this.dataset.blabbo] = attach.call(this, options);
+};
+const appearance = {title:'Reading', panelWidth:360, panelHeight:520, panelBackground:'#ffffff'};
+window.fetch = async () => Response.json({appearance});
+let stream;
+window.fixture = async (url, options) => {
+  if (url.endsWith('/turns')) return new Response(new ReadableStream({start(controller) {
+    stream = controller;
+    options.signal.addEventListener('abort', () => controller.error(options.signal.reason));
+  }}), {headers:{'Content-Type':'text/event-stream'}});
+  return Response.json({token:'fixture', id:'conversation', appearance});
+};
+function emit(name, data) {
+  stream.enqueue(new TextEncoder().encode('event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n'));
+}
+const tick = () => new Promise(resolve => setTimeout(resolve, 15));
+async function until(test, reason) {
+  for (let i=0; i<90; i++) { if (test()) return; await tick(); }
+  throw Error(reason);
+}
+function check(test, reason) { if (!test) throw Error(reason); }
+</script>
+<script src="/widget/v1/blabbo.js" data-agent-id="docked" data-page-session="true"></script>
+<script src="/widget/v1/blabbo.js" data-agent-id="fullscreen" data-page-session="true" data-mode="fullscreen"></script>
+<script>
+async function exercise(mode) {
+  await until(() => roots[mode], 'loader');
+  const root = roots[mode], launcher = root.querySelector('.btn');
+  if (launcher) launcher.click();
+  await until(() => root.querySelector('iframe')?.contentDocument?.querySelector('textarea'), 'iframe');
+  const doc = root.querySelector('iframe').contentDocument;
+  const list = doc.querySelector('.msgs'), jump = doc.querySelector('.jump');
+  const input = doc.querySelector('textarea'), send = doc.querySelector('#send');
+  const y = node => node.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  const close = (a,b) => Math.abs(a-b) <= 2;
+  async function ask(question) {
+    stream = null;
+    input.value = question;
+    send.click();
+    await until(() => stream, 'request');
+    emit('turn.started',{});
+  }
+  const delta = text => emit('text.delta', {text});
+  async function finish() {
+    emit('message.completed',{});
+    stream.close();
+    await until(() => !input.disabled, 'completion');
+  }
+  check(doc.querySelector('#app').classList.contains('fullscreen') === !launcher, 'incorrect mode');
+  await ask('Hi');
+  delta('Hello');
+  await finish();
+  check(list.scrollTop === 0 && jump.hidden, 'short answer');
+  await ask('Long question. '.repeat(180));
+  const top = y(doc.querySelector('.reply-progress'));
+  check(close(top,launcher ? list.clientHeight/4 : Math.min(180,list.clientHeight/3)), 'initial placement '+top);
+  emit('tool.started',{name:'Lookup'});
+  emit('tool.completed',{name:'Lookup'});
+  delta('Opening paragraph.\n\n');
+  await tick();
+  const first = doc.querySelector('.streaming p');
+  check(first && close(y(first.parentNode),top), 'first chunk shifted');
+  const baseline = y(first);
+  const more = 'More text for the visitor to read.\n\n'.repeat(35);
+  const selection = doc.getSelection();
+  selection.selectAllChildren(first);
+  delta(more);
+  await tick();
+  check(!jump.hidden && doc.contains(first) && close(y(first),baseline), 'followed stream');
+  check(selection.toString().includes('Opening paragraph.'), 'lost selection');
+  selection.removeAllRanges();
+  const frame = root.querySelector('iframe');
+  frame.style.width = '82%';
+  frame.contentWindow.dispatchEvent(new Event('resize'));
+  await tick();
+  check(close(y(first),baseline), 'rewrapping lost the opening '+y(first)+' vs '+baseline);
+  frame.style.width = '';
+  frame.contentWindow.dispatchEvent(new Event('resize'));
+  await tick();
+  jump.click();
+  const afterJump = list.scrollTop;
+  check(jump.hidden && afterJump > 100, 'jump to latest');
+  delta(more);
+  await tick();
+  check(!jump.hidden && close(list.scrollTop,afterJump), 'jump resumed following');
+  list.scrollTop -= 110;
+  const manual = list.scrollTop;
+  if (launcher) launcher.click();
+  delta(more);
+  await tick();
+  if (launcher) launcher.click();
+  await tick();
+  check(close(manual,list.scrollTop), 'lost manual position after reopen');
+  list.focus({preventScroll:true});
+  emit('citation',{index:1,url:'https://example.org/',title:'Example'});
+  delta('Source ⟦1⟧');
+  await finish();
+  check(doc.querySelector('.sources') && close(manual,list.scrollTop), 'completion moved transcript');
+  check(doc.activeElement === list, 'stole keyboard focus');
+  await ask('Short response please');
+  const slot = y(doc.querySelector('.reply-progress'));
+  delta('Yes.');
+  await tick();
+  const oneLine = doc.querySelector('.streaming');
+  check(close(y(oneLine),slot), 'short stream moved');
+  await finish();
+  check(close(y(oneLine),slot) && jump.hidden, 'short completion moved '+y(oneLine)+' vs '+slot);
+  await ask('Check the manual');
+  list.scrollTop -= 250;
+  const waiting = list.scrollTop;
+  emit('turn.progress',{stage:'writing'});
+  emit('citation',{index:1,kind:'knowledge-file',title:'File',url:''});
+  delta('Verified opening.⟦1⟧');
+  await tick();
+  check(doc.querySelector('.streaming .cite') && close(list.scrollTop,waiting), 'moved while waiting');
+  delta(more);
+  await finish();
+  check(close(list.scrollTop,waiting), 'knowledge answer jumped');
+  await ask('Cut the connection');
+  emit('citation',{index:1,kind:'knowledge-file',title:'File',url:''});
+  delta('Only the first section.⟦1⟧');
+  stream.close();
+  await until(() => !input.disabled, 'interrupted answer');
+  check(doc.querySelector('.knowledge-answer.incomplete') &&
+    doc.querySelector('.err')?.textContent.includes('interrupted'), 'partial answer treated as complete');
+  await ask('Stop this reply');
+  delta(more);
+  await tick();
+  const beforeStop = list.scrollTop;
+  send.click();
+  await until(() => !input.disabled, 'stop');
+  check(close(list.scrollTop,beforeStop) && doc.querySelector('.incomplete'), 'stop moved transcript');
+  await ask('Fail this reply');
+  delta(more);
+  await tick();
+  const beforeError = list.scrollTop;
+  emit('error',{message:'Unable to finish'});
+  stream.close();
+  await until(() => !input.disabled, 'failed reply');
+  check(close(list.scrollTop,beforeError) && jump.title === 'View error', 'error moved transcript');
+  jump.click();
+  const error = doc.querySelectorAll('.err').item(1);
+  check(y(error) >= 0 && y(error) < list.clientHeight, 'error unreachable');
+  await ask('One more question');
+  delta(more);
+  emit('approval.required',{name:'Test',toolExecutionId:'id'});
+  await finish();
+  check(jump.title === 'Review request' && !jump.hidden, 'approval missing');
+  jump.click();
+  check(y(doc.querySelector('.approval')) < list.clientHeight, 'approval unreachable');
+  doc.querySelector('#new-conv').click();
+  await tick();
+  check(jump.hidden && !list.childElementCount && !list.scrollTop,'new conversation');
+  check(window.scrollY === 430, 'moved host page');
+}
+async function run() {
+  window.scrollTo(0,430);
+  for (const mode of ['docked','fullscreen']) {
+    try { await exercise(mode); } catch(e) { throw Error(mode+' '+e.message); }
+  }
+}
+run().then(()=>result.textContent='PASS',e=>result.textContent='FAIL '+e.message);
+</script>

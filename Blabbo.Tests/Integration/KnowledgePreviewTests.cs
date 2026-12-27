@@ -104,6 +104,11 @@ public sealed partial class KnowledgePreviewTests
             claude.Script = (_, _) => Cited(0);
             var reply = await Ask(preview, conversation, "How long does shipping take?");
             StringAssert.Contains(reply, "event: citation");
+            var firstDelta = reply.IndexOf("event: text.delta", StringComparison.Ordinal);
+            Assert.IsTrue(reply.IndexOf("event: citation", StringComparison.Ordinal) < firstDelta);
+            Assert.IsTrue(firstDelta < reply.LastIndexOf("event: text.delta", StringComparison.Ordinal));
+            Assert.IsTrue(reply.LastIndexOf("event: text.delta", StringComparison.Ordinal) <
+                reply.IndexOf("event: message.completed", StringComparison.Ordinal));
             StringAssert.Contains(reply, Source);
             StringAssert.Contains(reply, "Three business days");
             Assert.IsFalse(reply.Contains("unverified.example.com"));
@@ -242,7 +247,7 @@ public sealed partial class KnowledgePreviewTests
     {
         yield return FakeClaudeGateway.Ev("""{"type":"message_start","message":{"model":"claude-fake","usage":{"input_tokens":10}}}""");
         yield return FakeClaudeGateway.Ev("""{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""");
-        yield return FakeClaudeGateway.Ev("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Three business days. ⟦999⟧"}}""");
+        yield return FakeClaudeGateway.Ev("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Shipping time\nThree business days. ⟦999⟧"}}""");
         yield return FakeClaudeGateway.Ev(
             $$$$"""{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":{"type":"content_block_location","document_index":{{{{index}}}},"start_block_index":0,"end_block_index":1,"url":"https://unverified.example.com"}}}""");
         yield return FakeClaudeGateway.Ev("""{"type":"content_block_stop","index":0}""");

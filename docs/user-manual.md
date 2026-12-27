@@ -363,6 +363,10 @@ Choose **Save tools to draft**, test in **Preview** and publish. Check **Transcr
 4. To make a dedicated chat page, use the **Full-screen chat** snippet, which adds `data-mode="fullscreen"`. The docked version starts with a button and creates a chat frame on open. Test from the actual configured host.
 5. Check with a fresh signed-out browser. If the launcher is missing, check agent status, script URL, agent ID and the host's Content Security Policy. The page must allow the loader script and requests to Blabbo, and allow the Blabbo iframe. If the frame is blocked, compare the scheme, host and port of the actual page with the published allowlist. A CMS preview can run on a different origin.
 
+Both layouts make room for the beginning of each reply when you send a message. You can read or scroll back while the answer continues. Choose the **↓ Jump to latest** button to see the newest text once. The button appears again if more text arrives below the window. You can also use it to reach a pending approval or an error.
+
+Ordinary replies appear as the agent writes. For answers based on assigned knowledge, Blabbo checks the complete answer, citations and access to the sources before sending you any answer text. You may see the verified sections arrive together.
+
 | Appearance control | Default and use |
 | --- | --- |
 | **Title** | “Ask us”. Set the public chat label, 1–60 characters. |
