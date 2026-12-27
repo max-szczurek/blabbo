@@ -100,6 +100,10 @@ async function run() {
   mode().click();
   await until(() => doc().querySelector('.help-mode select').value === 'one', 'agent picker');
   check(!doc().body.innerText.includes('restored question'), 'mixed public and private history');
+  const diagnose = Array.from(doc().querySelectorAll('.help-settings button')).find(b=>b.textContent === 'Diagnose');
+  diagnose.click();
+  await until(()=>doc().body.innerText.includes('Configuration check'), 'diagnostics unavailable');
+  check(lastQuestion.text.startsWith('Diagnose my agent') && !lastQuestion.includeText && !lastQuestion.step, 'unsafe diagnosis');
   const plan = () => doc()?.querySelector('.help-plan');
   const planButton = label => Array.from(plan().querySelectorAll('button')).find(b=>b.textContent === label);
   await ask(root,'Create a plan to launch our assistant');

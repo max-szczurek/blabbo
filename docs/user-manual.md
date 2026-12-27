@@ -43,6 +43,17 @@ Sign in, open Blabbo Help, select **My agents** and choose an agent. You can als
 
 Try “Which model do visitors get and can they change it?”, “What changed in my draft?”, “Which tools require confirmation?” or “How many indexed sources are approved?”. Help reads saved settings again on each question. Save local edits first. A disabled agent may still have a published version. **Open editor** opens the selected agent in a new tab. **Back to docs** returns to manual questions and citations.
 
+### Diagnose an agent without making changes
+
+Sign in, open **Blabbo Help → My agents**, select an existing agent and click **Diagnose**. You can also ask “Why isn't my agent answering questions from my documents?” or “Diagnose my hosted API setup.” Finish any open review or guided step first. The report uses saved settings. It never publishes, enables, approves sources, changes your checklist or runs external connection tests.
+
+- **Availability and widget.** A disabled agent can still be tested privately. Visitors need an enabled, published agent. Draft changes only reach visitors after publication. An embedded widget needs the exact allowed site origin. A hosted backend does not.
+- **Knowledge.** Compare the published and draft findings. A source that works in private preview may have no visitor approval. Check indexing and visitor eligibility, review the current version, approve only material suitable for visitors and publish when ready. A replaced file may need fresh approval even if other files still work.
+- **Hosted API and tools.** For a hosted backend check the integration and active keys. Ignore a missing integration if you only use the widget. Connection findings use saved test results. An MCP connection also needs selected tools. Run a separate connection test if you need to confirm current reachability.
+- **Models and limits.** Help checks credential status and the last saved model catalog, without testing your key. Daily usage resets at midnight UTC. Hourly caps are configuration values, not live session or IP usage.
+
+The check uses one Help turn. Haiku receives the question and section names to prioritize the answer. Blabbo supplies the findings and fixes. Keep secrets out of your question. Run the check again after making changes to refresh the report.
+
 ### Create and resume a plan in Blabbo Help
 
 Sign in, open **My agents** and select an agent or **+ New agent**. Expand **Create a plan** or type “Create a plan to launch a support widget using our documentation.” With several agents, choose the intended one first.

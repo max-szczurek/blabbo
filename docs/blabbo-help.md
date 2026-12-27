@@ -2,6 +2,10 @@
 
 Blabbo Help is the documentation and settings assistant for blabbo.dev. Its source is [the Blabbo user manual](user-manual.md). The signed-out copy at [blabbo.dev/help/user-manual.md](https://blabbo.dev/help/user-manual.md) is built from that same file.
 
+## Read-only diagnostics (Phase 8D.1–8D.2)
+
+The Diagnose button sends a private question for the selected root. AccountHelp applies its usual session, sign-in, owner and usage checks. AgentDiagnostics reads the published and working revisions, saved model catalog, UTC usage, knowledge eligibility and grants, integration key presence and enabled tool bindings. No target credentials are decrypted and no target service is contacted. The tool-free Haiku call receives only the question and available section headings. Its output can move one section to the top. Invalid replies or streaming failures leave the default order intact. The server renders the entire report without entering proposal or plan execution. Usage and private Help history still apply. No migration is required.
+
 ## Plan revisions (Phase 8C.1–8C.3)
 
 Migration 0033 adds a nullable PreviousPlanJson column to HelpWorkflow. Only the goal, ordered kinds and raw step states of the previous approved checklist are retained for recovery. Manual saves clear it. Removing the workflow deletes it. Rollback can leave this column in place.

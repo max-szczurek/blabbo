@@ -121,6 +121,9 @@ window.fetch = async (url, options) => {
     return new Response('event: draft.review\\ndata: '+JSON.stringify(review)+'\\n\\n',
       {headers:{'Content-Type':'text/event-stream'}});
   }
+  if (url.endsWith('/help/agents/one/ask') && parent.lastQuestion.text.startsWith('Diagnose my agent'))
+    return new Response('event: text.delta\\ndata: {"text":"**Configuration check**","diagnostic":true}\\n\\n',
+      {headers:{'Content-Type':'text/event-stream'}});
   if (url.endsWith('/help/agents/one/ask') && options.headers.Authorization === 'Help opaque')
     return new Response('event: text.delta\\ndata: {"text":"private answer"}\\n\\n',
       {headers:{'Content-Type':'text/event-stream'}});
