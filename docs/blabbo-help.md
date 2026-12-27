@@ -2,6 +2,12 @@
 
 Blabbo Help is the documentation and settings assistant for blabbo.dev. Its source is [the Blabbo user manual](user-manual.md). The signed-out copy at [blabbo.dev/help/user-manual.md](https://blabbo.dev/help/user-manual.md) is built from that same file.
 
+## Plan revisions (Phase 8C.1–8C.3)
+
+Migration 0033 adds a nullable PreviousPlanJson column to HelpWorkflow. Only the goal, ordered kinds and raw step states of the previous approved checklist are retained for recovery. Manual saves clear it. Removing the workflow deletes it. Rollback can leave this column in place.
+
+The authenticated plan endpoint accepts revise, restore and decision. Revision requests use the metered Haiku path with a single checklist tool. The server validates the step catalog and computes progress. Restore bypasses the model. Both create a ten-minute review held in the current Help session. An explicit decision uses its ID and plan version. Approval rechecks the owner, selected agent, version and effective states and writes a revise event inside the workflow transaction. The agent approval path is separate. A restart or a superseding proposal requires a fresh review.
+
 ## Guided execution (Phase 8B)
 
 Continue reads the owner’s current plan. The server derives the next prompt from the working settings and step catalog. Guided questions carry a plan version and step kind. The server checks the first unfinished step, restricts proposals to its operation, and rechecks the version inside the approval transaction. A conflict requires a fresh review. A successful guided model, instructions, appearance or tool edit records completion in the same transaction. Measured steps still derive from saved facts. Preview, installation and hosted checks require human confirmation. No plan goal, private instructions or credentials are added to the guided model context automatically.

@@ -72,7 +72,8 @@ public sealed partial class ManagementWriteTests
     [DataRow(false, false, false, false, true)]
     [DataRow(false, false, false, false, false, true)]
     [DataRow(false, false, false, false, false, false, true)]
-    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false, bool lifecycle = false, bool planning = false)
+    [DataRow(false, false, false, false, false, false, false, true)]
+    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false, bool lifecycle = false, bool planning = false, bool revisions = false)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
         await connection.OpenAsync();
@@ -248,6 +249,66 @@ public sealed partial class ManagementWriteTests
             if (status != 200) return default;
             Assert.IsTrue(res.Headers.CacheControl?.NoStore == true);
             return JsonDocument.Parse(result).RootElement;
+        }
+        if (revisions)
+        {
+            var read = new { action = "read" };
+            async Task<JsonElement> Current() => (await Plan(own.Id, read)).GetProperty("plan");
+            var savedChecklist = (await Plan(own.Id, new { action = "save", goal = "Support widget",
+                steps = new[] { "model", "appearance", "preview" } })).GetProperty("plan");
+            var version = savedChecklist.GetProperty("version").GetGuid();
+            foreach (var kind in new[] { "model", "appearance", "preview" })
+                version = (await Plan(own.Id, new { action = "progress", version, kind, state = "done" }))
+                    .GetProperty("plan").GetProperty("version").GetGuid();
+            gateway.Script = (_, _) => Propose("""{"goal":"Support widget","steps":["appearance","model","preview"],"repeat":[]}""", "revise_plan");
+            var reordered = await Plan(own.Id, new { action = "revise", version, goal = "Check appearance before model" });
+            Assert.IsTrue(reordered.GetProperty("after").EnumerateArray().All(x => x.GetProperty("state").GetString() == "done"));
+            Assert.AreEqual("appearance", reordered.GetProperty("after")[0].GetProperty("kind").GetString());
+            gateway.Script = (_, _) => Propose("""{"goal":"Support widget","steps":["appearance","model","preview"],"repeat":["model"]}""", "revise_plan");
+            var repeat = await Plan(own.Id, new { action = "revise", version, goal = "Review the model again" });
+            CollectionAssert.AreEqual(new[] { "done", "pending", "pending" },
+                repeat.GetProperty("after").EnumerateArray().Select(x => x.GetProperty("state").GetString()).ToArray());
+            var request = new { action = "revise", version, goal = "Switch to hosted instead of widget" };
+            await Plan(other.Id, request, 404);
+            await Plan(own.Id, request, 403, reference: guest, login: "");
+            await Plan(own.Id, new { action = "revise", version, goal = "password=secret" }, 400);
+            gateway.Script = (_, _) => Propose("""{"goal":"Bad","steps":["model","delete"],"repeat":[]}""", "revise_plan");
+            await Plan(own.Id, request, 422);
+            gateway.Script = (_, _) => Propose("""{"goal":"Hosted support","steps":["model","hosted","preview"],"repeat":[]}""", "revise_plan");
+            var review = await Plan(own.Id, request);
+            var after = review.GetProperty("after");
+            Assert.AreEqual("done", after[0].GetProperty("state").GetString());
+            Assert.AreEqual("pending", after[2].GetProperty("state").GetString());
+            Assert.IsFalse(gateway.Requests.Last().Messages.Single().ToString().Contains("draft instructions"));
+            Assert.AreEqual(version, (await Current()).GetProperty("version").GetGuid());
+            object Decision(JsonElement r, bool approve) => new { action = "decision", version = r.GetProperty("version"),
+                reviewId = r.GetProperty("id"), approve };
+            await Plan(own.Id, Decision(review, true), 409, reference: Reference(site.Id));
+            await Plan(own.Id, new { action = "decision", version, reviewId = review.GetProperty("id"), approve = true, steps = new[] { "enable" } }, 400);
+            await Plan(own.Id, Decision(review, false));
+            await Plan(own.Id, Decision(review, true), 409);
+            Assert.AreEqual(version, (await Current()).GetProperty("version").GetGuid());
+            var expiredReview = await Plan(own.Id, request);
+            clock.Offset = TimeSpan.FromMinutes(11);
+            await Plan(own.Id, Decision(expiredReview, true), 409);
+            clock.Offset = TimeSpan.Zero;
+            var approved = await Plan(own.Id, request);
+            var changed = (await Plan(own.Id, Decision(approved, true))).GetProperty("plan");
+            await Plan(own.Id, Decision(approved, true), 409);
+            Assert.AreEqual("Hosted support", changed.GetProperty("goal").GetString());
+            Assert.AreEqual(after.ToString(), (await Current()).GetProperty("steps").ToString());
+            Assert.IsTrue(changed.GetProperty("canRestore").GetBoolean());
+            var restore = await Plan(own.Id, new { action = "restore", version = changed.GetProperty("version") });
+            Assert.AreEqual("Hosted support", (await Current()).GetProperty("goal").GetString());
+            var restored = (await Plan(own.Id, Decision(restore, true))).GetProperty("plan");
+            Assert.AreEqual("Support widget", restored.GetProperty("goal").GetString());
+            Assert.IsTrue(restored.GetProperty("steps").EnumerateArray().All(x => x.GetProperty("state").GetString() == "done"));
+            var staleReview = await Plan(own.Id, new { action = "revise", version = restored.GetProperty("version"), request.goal });
+            await Plan(own.Id, new { action = "progress", version = restored.GetProperty("version"), kind = "model", state = "blocked" });
+            await Plan(own.Id, Decision(staleReview, true), 409);
+            Assert.IsFalse(await db.ManagementEvents.AnyAsync());
+            Assert.AreEqual(2, await db.HelpWorkflowEvents.CountAsync(x => x.Action == "revise"));
+            return;
         }
         if (planning)
         {

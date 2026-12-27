@@ -20,6 +20,7 @@ public sealed class HelpSessions(IConfiguration config) : IDisposable
         public string? ConversationId { get; set; }
         public volatile AccountHelp.History? PrivateChat;
         internal DraftProposal? Pending;
+        internal HelpPlans.Revision? Revision;
     }
 
     public static Task Rotate(HttpContext context)

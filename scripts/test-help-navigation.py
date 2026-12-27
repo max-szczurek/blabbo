@@ -27,6 +27,16 @@ window.fetch = async (url, options) => {
     if (input.action === 'save') parent.workflow = {goal:input.goal,version:'v1',steps:input.steps.map(kind =>
       ({kind,label:choices[kind],state:'pending',automatic:kind === 'publish'}))};
     if (input.action === 'progress') parent.workflow.steps.find(s=>s.kind === input.kind).state = input.state;
+    if (input.action === 'revise') {
+      const before = parent.workflow.steps;
+      parent.revision = {id:'review',version:'v1',expires:'2099-01-01',goal:'Hosted <b>assistant</b>',before,
+        after:[before[0],{kind:'hosted',label:'Hosted',state:'pending'},{...before[1],state:'pending'}]};
+      return Response.json(parent.revision);
+    }
+    if (input.action === 'decision') {
+      if (input.reviewId!=='review' || input.version!=='v1' || input.steps) throw Error('bad decision');
+      if (input.approve) parent.workflow={version:'v2',steps:parent.revision.after,goal:parent.revision.goal,canRestore:true};
+    }
     if (input.action === 'abandon') parent.workflow = null;
     const next = parent.workflow?.steps.find(s=>s.state==='pending');
     const guide = next && {kind:next.kind,question:'Check '+next.label,canAsk:next.kind!=='preview'};

@@ -57,6 +57,18 @@ Sign in, open **My agents** and select an agent or **+ New agent**. Expand **Cre
 
 **New** resets chat and keeps saved plans. Unsaved checklist edits can be lost on navigation. If another tab changed a plan, review the refreshed version before retrying. **Abandon → Remove plan** clears the checklist and its tracking history without undoing agent changes. Deleting an agent also clears its plan.
 
+### Revise a saved plan
+
+In **My agents**, select the agent, then ask “Revise my plan to use a hosted API instead of a widget. Keep the library and repeat private preview.” You can also expand the checklist, choose **Revise plan**, describe the change in up to 200 characters, and choose **Suggest revision**. Haiku receives the request, saved goal and step names. Leave credentials and personal data out.
+
+Read both goals and the numbered comparison. **Keep** preserves progress even when the position changes. **Add** introduces a step. **Remove** drops it from the checklist only. **Reopen** means a completed check needs another pass. For example, adding tools can reopen preview testing while keeping a completed appearance review. Automatic checks use the current saved configuration.
+
+- **Keep existing plan** discards the proposal. Closing the panel or refreshing does not approve it.
+- **Approve revised plan** saves the displayed checklist only. The agent, visitor access and publication state stay unchanged. Continue the plan to review actual changes separately.
+- **Review previous plan** proposes restoring the prior goal, order and manual progress. Check for later progress you would lose before approving. One previous version is retained. Saving a manual edit clears this recovery copy.
+- Reviews expire after ten minutes. If another tab changes the plan, refresh and request a new comparison.
+
+
 ### Review a proposed change
 
 In **My agents**, try “Change the widget title to Customer support” or “Set the output limit to 1200 tokens.” Help can propose all 36 draft settings, including the name, description, instructions, model families and pin, visitor model selection, output tokens, web search and domain filters, allowed origins, external session ID, attachment policy, appearance and usage limits. Choose **Shared resources** for workspace definitions. Choose **Hosted integrations** to create an integration or manage server keys. Use the editor to edit existing integrations. Select an agent in My agents for publication and availability reviews.
