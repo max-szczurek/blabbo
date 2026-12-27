@@ -514,6 +514,7 @@
 
   function draftReview(review) {
     if (!privateMode || picker.value !== review.agentId) return;
+    stopGuide();
     pendingDraft = review;
     planBox.open = false;
     var card = el('section', 'approval draft-review');
@@ -570,6 +571,8 @@
       following = false;
       card.scrollIntoView({ block: 'start' });
     } else scroll();
+    if (['appearance','instructions','model','tools'].includes(review.guidedStep))
+      info.before(el('small', null, 'Approval also marks this plan step done.'));
     function finish(message) {
       following = true;
       pendingDraft = null;
@@ -589,7 +592,7 @@
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ proposalId: review.id, approve: approve, confirmName: approve && confirmation ? confirmation.value : undefined })
         });
-        if (response.status === 412) return finish('The settings changed or the review expired. Nothing saved. Ask again.');
+        if (response.status === 412) return finish('The settings or plan changed, or the review expired. Nothing saved. Ask again.');
         if (response.status === 409) return finish('Review no longer active. Check the editor before trying again.');
         if (response.status === 422) {
           var error = await response.json().catch(function () { return {}; });
@@ -671,7 +674,7 @@
         finish('Could not confirm the result. Check the editor before retrying.');
       } finally {
         modeButton.disabled = picker.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = false;
-        if (approve && picker.value) loadPlan(false);
+        if (picker.value && (approve || review.guidedStep)) loadPlan(false,null,null,!!review.guidedStep);
         if (!picker.value) els.input.disabled = els.send.disabled = true;
       }
     }
@@ -688,10 +691,64 @@
   }
 
   // Private state lives on the server. Discard late responses on any context switch.
-  var planBox, planSerial = 0, currentPlan;
+  var planBox, planSerial = 0, guiding;
+  function stopGuide() {
+    guiding = null;
+    els.msgs.querySelector('.plan-guide')?.remove();
+  }
+
+  function continuePlan() {
+    if (pendingDraft) {
+      note('Approve or decline the open review before continuing.');
+      return;
+    }
+    loadPlan(false, null, null, true);
+  }
+
+  function guideNext(plan) {
+    var guide = plan?.guide;
+    if (!guide) {
+      if (plan) note('Plan finished. Review completed and skipped steps in Plan.');
+      else note('No saved plan here. Expand Create a plan to get started.');
+      return;
+    }
+    var step = plan.steps.find(function (s) { return s.kind === guide.kind; });
+    var box = el('section', 'plan-guide');
+    box.setAttribute('aria-live','polite');
+    box.append(el('strong', null, 'Step ' + (plan.steps.indexOf(step)+1) + ' of ' + plan.steps.length + ' · ' + step.label),
+      el('div', null, guide.question));
+    var actions = el('div','plan-buttons');
+    var routes = {preview:'?preview=open',install:'#embed-security',instructions:'#instructions',
+      model:'#model',appearance:'#appearance',origins:'#embed-security',visitors:'#knowledge',knowledge:'#knowledge'};
+    if (picker.value !== newAgentId) {
+      var link = el('a', null, guide.kind === 'preview' ? 'Open preview' : guide.kind === 'index' ? 'Knowledge' :
+        guide.kind === 'hosted' ? 'Hosted integrations' : 'Open editor');
+      link.href = guide.kind === 'index' ? '/Knowledge' : guide.kind === 'hosted' ? '/HostedIntegrations' :
+        '/Agents/Edit/' + encodeURIComponent(picker.value) + (routes[guide.kind] || '');
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      actions.append(link);
+    }
+    guiding = {version:plan.version, kind:step.kind, canAsk:guide.canAsk};
+    if (guide.canAsk) {
+      box.append(el('small',null,'Reply below to request a review for this step. Nothing changes without approval.'));
+    }
+    if (!step.automatic) actions.append(planButton('Mark done', function () {
+      if (pendingDraft) return;
+      planCall({action:'progress', version:plan.version, kind:step.kind, state:'done'}, function (value) {
+        renderPlan(value,false);
+        guideNext(value.plan);
+      });
+    }));
+    actions.append(planButton('Recheck',continuePlan),planButton('Exit guidance',stopGuide));
+    box.append(actions);
+    els.msgs.append(box);
+    following = true;
+    scroll();
+  }
   function resetPlan() {
+    stopGuide();
     planSerial++;
-    currentPlan = null;
     planBox.hidden = true;
     planBox.open = false;
     planBox.replaceChildren();
@@ -707,7 +764,7 @@
 
   async function planCall(body, receive) {
     var id = picker.value, serial = ++planSerial;
-    var controls = Array.from(planBox.querySelectorAll('button,select,input'));
+    var controls = Array.from(planBox.querySelectorAll('button,select,input')).concat(Array.from(els.msgs.querySelectorAll('.plan-guide button')));
     var enabled = controls.filter(function (c) { return !c.disabled; });
     enabled.forEach(function (c) { c.disabled = true; });
     var feedback = planBox.querySelector('[role=status]');
@@ -729,7 +786,11 @@
       }
     } catch (error) {
       if (serial !== planSerial) return;
-      if (feedback) feedback.textContent = error.message;
+      var guideBox = els.msgs.querySelector('.plan-guide');
+      if (guideBox) {
+        guideBox.querySelector('[role=status]')?.remove();
+        guideBox.append(planStatus(error.message));
+      } else if (feedback) feedback.textContent = error.message;
       else {
         planBox.replaceChildren(el('summary', null, 'Plan unavailable'), planButton('Retry', function () { loadPlan(true); }));
         planBox.hidden = false;
@@ -739,11 +800,12 @@
     }
   }
 
-  function loadPlan(open, message, goal) {
+  function loadPlan(open, message, goal, resume) {
     resetPlan();
     if (!privateMode || !picker.value || picker.value === sharedId || picker.value === hostedId) return;
     return planCall({action:'read'}, function (data) {
       renderPlan(data, open, message);
+      if (resume) guideNext(data.plan);
       if (goal && !data.plan) editPlan(data, goal);
     });
   }
@@ -755,7 +817,8 @@
   }
 
   function renderPlan(data, open, message) {
-    var plan = currentPlan = data.plan;
+    stopGuide();
+    var plan = data.plan;
     var option = picker.selectedOptions[0];
     if (option) option.text = option.text.replace(/ · Plan$/, '') + (plan ? ' · Plan' : '');
     var steps = plan ? plan.steps : [];
@@ -782,6 +845,7 @@
     panel.append(progress);
     var next = steps.find(function (s) { return s.state === 'pending' || s.state === 'blocked'; });
     if (next) panel.append(el('div','plan-next',(next.state === 'blocked' ? 'Blocked · ' : 'Next · ') + next.label));
+    if (next && plan.guide) panel.append(planButton('Continue plan', continuePlan));
     steps.forEach(function (s, i) {
       var row = el('div','plan-row');
       var label = el('span', null, (i+1) + '. ' + s.label);
@@ -823,6 +887,7 @@
   }
 
   function editPlan(data, seed) {
+    stopGuide();
     var plan = data.plan, fresh = !!data.choices.create;
     var kinds = plan ? plan.steps.map(function (s) { return s.kind; }).filter(function(k){return data.choices[k];}) :
       (fresh ? ['create'] : []).concat(['instructions','preview']);
@@ -1270,22 +1335,30 @@
       return;
     }
     if (privateMode) {
-      if ((asksForPlan(text) || (currentPlan && /^(?:what(?:'s|’s| is) next|resume|continue|show progress)(?: (?:on |with )?(?:my |the )?plan)?[?.! ]*$/i.test(text))) && picker.value && picker.value !== sharedId && picker.value !== hostedId) {
+      var resume = /^(?:(?:can|could|would) you |please )?(?:what(?:'s|’s| is) next|resume|continue|guide me)(?: (?:on |with |through )?(?:my |the )?plan)?[?.! ]*$/i.test(text);
+      if ((asksForPlan(text) || resume || /^show progress[?.! ]*$/i.test(text)) && picker.value && picker.value !== sharedId && picker.value !== hostedId) {
         els.input.value = '';
         els.input.style.height = 'auto';
         shareText.checked = false;
-        loadPlan(true,null,text);
+        if (resume) continuePlan();
+        else loadPlan(true,null,asksForPlan(text) ? text : null);
         return;
       }
-      if (picker.value !== hostedId && asksForHosted(text)) {
-        picker.value = hostedId;
-        showAgent();
-      } else if (picker.value !== sharedId && asksForShared(text)) {
-        picker.value = sharedId;
-        showAgent();
-      } else if (picker.value !== newAgentId && asksForAgent(text)) {
-        picker.value = newAgentId;
-        showAgent();
+      if (guiding && !guiding.canAsk) {
+        note('Use the step controls or exit guidance to ask a separate question.');
+        return;
+      }
+      if (!guiding) {
+        if (picker.value !== hostedId && asksForHosted(text)) {
+          picker.value = hostedId;
+          showAgent();
+        } else if (picker.value !== sharedId && asksForShared(text)) {
+          picker.value = sharedId;
+          showAgent();
+        } else if (picker.value !== newAgentId && asksForAgent(text)) {
+          picker.value = newAgentId;
+          showAgent();
+        }
       }
       if (!picker.value) return;
       var includeText = shareText.checked;
@@ -1301,9 +1374,13 @@
       runStream(function () {
         return api('/help/agents/' + encodeURIComponent(picker.value) + '/ask', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: text, includeText: includeText }), signal: state.ctrl.signal
+          body: JSON.stringify({ text: text, includeText: includeText, planVersion: guiding?.version, step: guiding?.kind }), signal: state.ctrl.signal
         });
       }, function (d, status) {
+        if (status === 409) {
+          note('The plan changed. Check the current step before asking again.');
+          return continuePlan();
+        }
         var errors = { 429: 'Help has reached a usage limit. Try again later.', 404: 'Agent unavailable. Return to docs and reopen My agents.',
           413: 'This configuration is too large for Help. Use Open editor to review it.' };
         note(errors[status] || 'Settings unavailable. Check the selected agent or try again later.', 'err');

@@ -28,7 +28,9 @@ window.fetch = async (url, options) => {
       ({kind,label:choices[kind],state:'pending',automatic:kind === 'publish'}))};
     if (input.action === 'progress') parent.workflow.steps.find(s=>s.kind === input.kind).state = input.state;
     if (input.action === 'abandon') parent.workflow = null;
-    return Response.json({choices,plan:parent.workflow || null});
+    const next = parent.workflow?.steps.find(s=>s.state==='pending');
+    const guide = next && {kind:next.kind,question:'Check '+next.label,canAsk:next.kind!=='preview'};
+    return Response.json({choices,plan:parent.workflow ? {...parent.workflow,guide} : null});
   }
   const hosted = 'ffffffff-ffff-ffff-ffff-fffffffffffe';
   if (url.endsWith('/help/agents/'+hosted+'/ask')) {
@@ -89,6 +91,7 @@ window.fetch = async (url, options) => {
     parent.decisions.push(decision.approve);
     return Response.json({saved:decision.approve});
   }
+  if (url.endsWith('/help/agents/one/ask')) parent.lastQuestion = JSON.parse(options.body);
   if (url.endsWith('/help/agents/one/ask') && /^(publish|enable|disable|delete)$/.test(JSON.parse(options.body).text)) {
     const action = JSON.parse(options.body).text;
     const review = {id:action,action,agentId:'one',agentName:'Only mine',expires:new Date(Date.now()+600000),

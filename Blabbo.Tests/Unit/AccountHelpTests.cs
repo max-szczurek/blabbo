@@ -152,14 +152,14 @@ public sealed partial class ManagementWriteTests
         browser.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "a")], scheme));
         var auth = Reference(site.Id);
         async Task<string> Request(int status, string header, string login, Guid? id = null, string origin = "same-origin",
-            bool inspect = false, bool includeText = false, string question = "Compare my models")
+            bool inspect = false, bool includeText = false, string question = "Compare my models", Guid? planVersion = null, string? step = null)
         {
             using var req = new HttpRequestMessage(id == null || inspect ? HttpMethod.Get : HttpMethod.Post,
                 "/api/widget/v1/help/agents" + (id == null ? "" : inspect ? $"/{id}/settings" : $"/{id}/ask"));
             req.Headers.Add("Cookie", nonce + "; " + login);
             req.Headers.Add("Sec-Fetch-Site", origin);
             req.Headers.Add("Authorization", header);
-            if (id != null && !inspect) req.Content = JsonContent.Create(new { includeText, text = question, accountId = b.Id, model = "opus" });
+            if (id != null && !inspect) req.Content = JsonContent.Create(new { includeText, planVersion, step, text = question, accountId = b.Id, model = "opus" });
             using var res = await client.SendAsync(req);
             var body = await res.Content.ReadAsStringAsync();
             Assert.AreEqual(status, (int)res.StatusCode, body);
@@ -299,6 +299,36 @@ public sealed partial class ManagementWriteTests
             Assert.IsFalse(await db.HelpWorkflows.AnyAsync());
             Assert.IsFalse(await db.HelpWorkflowEvents.AnyAsync());
             Assert.IsFalse(await db.ManagementEvents.AnyAsync());
+            var guided = (await Plan(own.Id, new { action = "save", goal = "Review the widget",
+                steps = new[] { "appearance", "preview" } })).GetProperty("plan");
+            var stamp = guided.GetProperty("version").GetGuid();
+            StringAssert.Contains(guided.GetProperty("guide").GetProperty("question").GetString()!, "Ask us");
+            Assert.IsFalse(guided.ToString().Contains("private instruction"));
+            await Request(409, auth, cookie, own.Id, planVersion: stamp, step: "model");
+            async Task<string> Guided() => await Request(200, auth, cookie, own.Id,
+                question: "Change the title to Guided", planVersion: stamp, step: "appearance");
+            gateway.Script = (_, _) => Propose("""{"appearance.title":"Guided","maxOutputTokens":1200}""");
+            StringAssert.Contains(await Guided(), "Request only this step");
+            gateway.Script = (_, _) => Propose("""{"appearance.title":"Guided"}""");
+            async Task<Guid> GuidedReview()
+            {
+                StringAssert.Contains(await Guided(), "event: draft.review");
+                return JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal").GetProperty("id").GetGuid();
+            }
+            await Decide(await GuidedReview(), false, 200);
+            Assert.AreEqual(stamp, (await Plan(own.Id, read)).GetProperty("plan").GetProperty("version").GetGuid());
+            var staleGuided = await GuidedReview();
+            stamp = (await Plan(own.Id, new { action = "progress", version = stamp, kind = "appearance", state = "blocked" }))
+                .GetProperty("plan").GetProperty("version").GetGuid();
+            await Decide(staleGuided, true, 412);
+            Assert.IsFalse(await db.ManagementEvents.AnyAsync());
+            var approved = await GuidedReview();
+            await Decide(approved, true, 200);
+            await Decide(approved, true, 409);
+            var after = (await Plan(own.Id, read)).GetProperty("plan");
+            Assert.AreEqual("done", after.GetProperty("steps")[0].GetProperty("state").GetString());
+            Assert.AreEqual("preview", after.GetProperty("guide").GetProperty("kind").GetString());
+            Assert.IsTrue(await db.ManagementEvents.AnyAsync(e => e.RequestId == approved));
             return;
         }
         if (lifecycle)
