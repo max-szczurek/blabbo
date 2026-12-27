@@ -79,14 +79,15 @@ public sealed class AgentDraftService(BlabboDbContext db, IAgentService agents, 
 
     public Task<IReadOnlyList<string>> SaveAssignmentsAsync(
         Guid accountId, Guid id, byte[]? revision,
-        Func<Guid, Task<IReadOnlyList<string>>> save, CancellationToken ct) =>
-        RetryDeadlockAsync(() => SaveAssignmentsOnceAsync(accountId, id, revision, save, ct), ct);
+        Func<Guid, Task<IReadOnlyList<string>>> save, CancellationToken ct,
+        IsolationLevel isolation = IsolationLevel.ReadCommitted) =>
+        RetryDeadlockAsync(() => SaveAssignmentsOnceAsync(accountId, id, revision, save, ct, isolation), ct);
 
     private async Task<IReadOnlyList<string>> SaveAssignmentsOnceAsync(
         Guid accountId, Guid id, byte[]? revision,
-        Func<Guid, Task<IReadOnlyList<string>>> save, CancellationToken ct)
+        Func<Guid, Task<IReadOnlyList<string>>> save, CancellationToken ct, IsolationLevel isolation)
     {
-        await using var transaction = await BeginAsync(IsolationLevel.ReadCommitted, ct);
+        await using var transaction = await BeginAsync(isolation, ct);
         var root = await LockRootAsync(accountId, id, ct);
         if (root is null) return ["Agent not found."];
         var draft = await DraftQuery(accountId, id).SingleOrDefaultAsync(ct);

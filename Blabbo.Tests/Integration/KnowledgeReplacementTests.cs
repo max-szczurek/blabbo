@@ -137,14 +137,14 @@ public sealed partial class KnowledgePreviewTests
             library.SyncRequestId = Guid.NewGuid();
             library.SyncSourceId = original.Id;
             await owner.Db.SaveChangesAsync();
-            await Check(first, "Indexing", "Check replacement indexing");
-            await Check(second, "Indexing", "Check replacement indexing");
+            await Check(first, "Processing", "Check replacement indexing");
+            await Check(second, "Processing", "Check replacement indexing");
 
             library.State = "Failed";
             original.SyncFailure = "Synthetic ingestion failure";
             await owner.Db.SaveChangesAsync();
-            await Check(first, "Check source", "Check replacement indexing");
-            await Check(second, "Check source", "Check replacement indexing");
+            await Check(first, "Needs attention", "Check replacement indexing");
+            await Check(second, "Needs attention", "Check replacement indexing");
 
             original.SyncFailure = null;
             original.LastSuccessfulSyncUtc = DateTime.UtcNow;
@@ -152,16 +152,16 @@ public sealed partial class KnowledgePreviewTests
             library.ReplacementSourceId = null;
             library.State = "Ready";
             await owner.Db.SaveChangesAsync();
-            await Check(first, "Needs approval", $"#knowledge-source-approval-{original.Id}");
-            await Check(second, "Needs approval");
+            await Check(first, "Review required", $"#knowledge-source-approval-{original.Id}");
+            await Check(second, "Review required");
             await Assign(editor, first.Id, [library.Id], [library.Id]);
-            await Check(first, "Ready to publish", "Review and publish the draft");
-            await Check(second, "Needs approval");
+            await Check(first, "Approved", "Review and publish the draft");
+            await Check(second, "Review required");
             Assert.IsFalse((await Ask(firstVisitor, await ConversationAsync(firstVisitor), "shipping")).Contains("event: citation"));
 
             await WebHelpers.PublishAgentDraftAsync(editor, first.Id);
             await Check(first, "Live");
-            await Check(second, "Needs approval", $"#knowledge-source-approval-{original.Id}");
+            await Check(second, "Review required", $"#knowledge-source-approval-{original.Id}");
             var updated = await Ask(firstVisitor, await ConversationAsync(firstVisitor), "shipping");
             StringAssert.Contains(updated, "updated-shipping.md");
             Assert.IsFalse(updated.Contains("old-shipping.md"), updated);

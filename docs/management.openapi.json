@@ -1831,7 +1831,7 @@
     },
     "/libraries/{libraryId}/sources/{sourceId}/visibility": {
       "put": {
-        "summary": "Set eligibility for approval",
+        "summary": "Legacy visibility. False withdraws this source across agents. True never approves.",
         "parameters": [
           {
             "$ref": "#/components/parameters/libraryId"
@@ -1848,7 +1848,7 @@
         ],
         "responses": {
           "202": {
-            "description": "Set eligibility for approval",
+            "description": "Legacy visibility. False withdraws this source across agents. True never approves.",
             "content": {
               "application/json": {
                 "schema": {

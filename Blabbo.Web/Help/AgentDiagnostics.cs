@@ -114,7 +114,7 @@ internal sealed class AgentDiagnostics
             var libraries = await db.KnowledgeLibraries.AsNoTracking().Include(l => l.Sources)
                 .Where(l => l.AccountId == owner && ids.Contains(l.Id)).ToListAsync(ct);
             var eligible = libraries.Where(KnowledgeVisitorAccess.CanSearch)
-                .SelectMany(l => l.Sources.Where(s => KnowledgeVisitorAccess.IsSearchableSource(l, s))).ToList();
+                .SelectMany(l => l.Sources.Where(s => KnowledgeVisitorAccess.CanApprove(l, s))).ToList();
             var available = eligible.Count(s => selection.VisitorSources!.Contains(new(s.Id, s.ApprovalVersion)));
             if (libraries.Any(l => l.State != "Ready" || l.Sources.Any(s => !KnowledgeVisitorAccess.IsIndexed(s))))
                 Add("Knowledge", $"{label}: indexing is incomplete. Check source status in Knowledge, retry failures and wait for Ready. Unchanged sources may still be available.", ForWorking("index"));
@@ -122,7 +122,7 @@ internal sealed class AgentDiagnostics
                 Add("Knowledge", $"{label}: visitor approvals need review. Review changed versions before approving them again.", ForWorking("visitors"));
             if (available == 0)
                 Add("Knowledge", $"{label}: no searchable visitor sources. " +
-                    (eligible.Count == 0 ? "Check indexing and visitor visibility first. " : "") +
+                    (eligible.Count == 0 ? "Check processing status first. " : "") +
                     "For visitor answers, approve only intended sources in the agent’s Knowledge tab and publish. Private preview is separate.", ForWorking("visitors"));
             else Add("Knowledge", $"{label}: {available} searchable source(s) approved for visitors.");
         }

@@ -36,7 +36,7 @@ internal sealed record KnowledgeProposal(string Action, string Name, string? Pag
             sources = l.Sources.Select(s => new
             {
                 source = ModelLabel(s), s.Kind, indexed = KnowledgeVisitorAccess.IsIndexed(s),
-                s.VisitorEligible, approvedInDraft = Selection.VisitorSources!.Any(v => v.SourceId == s.Id)
+                approvedInDraft = Selection.VisitorSources!.Any(v => v.SourceId == s.Id)
             })
         });
 
@@ -92,7 +92,7 @@ internal sealed record KnowledgeProposal(string Action, string Name, string? Pag
         {
             case "add_page":
                 if (library == null && (catalog.Libraries.Length >= 3 || !question.Contains(name, StringComparison.OrdinalIgnoreCase)))
-                    throw new KnowledgeInputException("Name a new library in your question or choose an existing one. The pilot supports three libraries.");
+                    throw new KnowledgeInputException("Name a new library in your question or choose an existing one. Early access supports three libraries.");
                 if (library != null && (library.State == "Syncing" || library.Sources.Count >= 5
                     || library.Sources.Any(s => s.SyncQueued || s.DocumentState is "Uploading" or "Removing"))) throw Invalid();
                 var uri = KnowledgeWebsite.Parse(value, options.AllowedHosts, options.AllowPublicWebsites);
@@ -127,8 +127,6 @@ internal sealed record KnowledgeProposal(string Action, string Name, string? Pag
                 if (source.Kind == KnowledgeSource.Website)
                     rows.Add(new("Website scope", "Private", source.CrawlDepth == 0 ? "Single page" :
                         $"{(source.CrawlHost ? "Whole host" : "Path")} to depth {source.CrawlDepth}"));
-                if (!source.VisitorEligible) rows.Add(new("Library eligibility", "Preview only",
-                    "Eligible for selection across this workspace. Other agents receive no approval."));
                 rows.Add(new("Visitor access", "None", "Approved for this agent’s draft only. Publish separately to go live."));
                 break;
             default: throw Invalid();
@@ -169,13 +167,6 @@ internal sealed record KnowledgeProposal(string Action, string Name, string? Pag
         else if (Action == "approve")
         {
             var source = library.Sources.Single(s => s.Id == SourceId);
-            if (!source.VisitorEligible)
-            {
-                await GuardGrants();
-                await libraries.SetSourceVisibilityAsync(owner, library.Id, source.Id, true, ct);
-                source = await db.KnowledgeSources.AsNoTracking().SingleAsync(s =>
-                    s.AccountId == owner && s.LibraryId == library.Id && s.Id == SourceId, ct);
-            }
             approvals.Add(new(source.Id, source.ApprovalVersion));
         }
         else throw Invalid();

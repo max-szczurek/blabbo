@@ -41,7 +41,7 @@ internal sealed class ManagementCatalog(EndpointDataSource endpoints)
         add_source POST /libraries/{libraryId}/sources Add authorized text, website or public document link. For files use the console.
         replace_source PUT /libraries/{libraryId}/sources/{sourceId} Replace text or refresh a link. Review visitor approvals again.
         remove_source DELETE /libraries/{libraryId}/sources/{sourceId} Remove a knowledge source.
-        set_source_visibility PUT /libraries/{libraryId}/sources/{sourceId}/visibility Change eligibility. This can withdraw existing visitor approvals.
+        set_source_visibility PUT /libraries/{libraryId}/sources/{sourceId}/visibility Legacy compatibility. Skip for approval. False withdraws this source across agents. True never approves.
         sync_library POST /libraries/{libraryId}/sync Start library indexing. May incur costs.
         sync_source POST /libraries/{libraryId}/sources/{sourceId}/sync Refresh one source. May incur costs.
         check_library_progress POST /libraries/{libraryId}/progress Advance a pending sync or deletion.

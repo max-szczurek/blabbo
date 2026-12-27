@@ -186,8 +186,6 @@ public sealed partial class LiveUploadTests
             {
                 using var secondUpload = await Upload(ownerClient, ownerToken, libraryId, "internal-shipping.txt", Replacement);
                 Assert.AreEqual(HttpStatusCode.Redirect, secondUpload.StatusCode, await secondUpload.Content.ReadAsStringAsync());
-                var internalSource = (await ReadLibrary()).Sources.Single(x => x.Id != initial.Id);
-                await SetVisibility(internalSource.Id, true);
             }
 
             if (testReplacement)
@@ -409,8 +407,6 @@ public sealed partial class LiveUploadTests
 
             async Task SaveApprovals(params Guid[] sourceIds)
             {
-                foreach (var source in (await ReadLibrary()).Sources.Where(s => sourceIds.Contains(s.Id) && !s.VisitorEligible))
-                    await SetVisibility(source.Id, true);
                 var current = await ReadLibrary();
                 var edit = $"/Agents/Edit/{agent.Id}";
                 var page = await ownerClient.GetStringAsync(edit);

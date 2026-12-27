@@ -40,6 +40,25 @@ public static class KnowledgeVisitorAccess
     public static bool IsIndexed(KnowledgeSource source) => source.DataSourceId != null
         && source.LastSuccessfulSyncUtc != null && source.SyncFailure == null && (source.DocumentState is null or "Stored");
 
+    // Readiness to approve is independent of visitor access. Keep the legacy read
+    // barrier for old deployments and withdrawn approvals. Never backfill it.
+    public static bool CanApprove(KnowledgeLibrary library, KnowledgeSource source) =>
+        CanSearch(library) && IsIndexed(source) && !source.SyncQueued && library.ReplacementSourceId != source.Id;
+
+    internal static void ChangeBarrier(KnowledgeLibrary library, KnowledgeSource source, bool open)
+    {
+        if (source.VisitorEligible == open) return;
+        // Rotate even on opening so a formerly blocked snapshot can never start
+        // working for another agent. Sibling source versions and grants stay intact.
+        source.ApprovalVersion = checked(source.ApprovalVersion + 1);
+        source.VisitorEligible = open;
+        library.SourceSetVersion = checked(library.SourceSetVersion + 1);
+    }
+
+    public static bool HasApproval(AgentKnowledgeLibrary link, KnowledgeSource source) =>
+        link.AccountId == source.AccountId && link.LibraryId == source.LibraryId && source.VisitorEligible
+        && KnowledgeSourceGrant.Read(link.VisitorSourceGrantsJson).Any(g => g.Covers(source));
+
     public static bool IsSearchableSource(KnowledgeLibrary library, KnowledgeSource source) => source.VisitorEligible
         && IsIndexed(source) && (library.State == "Ready" || source.Id != library.ReplacementSourceId);
 

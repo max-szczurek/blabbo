@@ -67,21 +67,21 @@ public sealed class KnowledgeAssignments(BlabboDbContext db, AgentDraftService d
         if (approvals.Length > 15)
             return Task.FromResult<IReadOnlyList<string>>(["Choose up to fifteen visitor sources."]);
         return drafts.SaveAssignmentsAsync(accountId, rootId, revision,
-            workingId => ReplaceAsync(accountId, workingId, ids, required, approvals, ct), ct);
+            workingId => ReplaceAsync(accountId, workingId, ids, required, approvals, ct), ct, System.Data.IsolationLevel.Serializable);
     }
 
     internal async Task<IReadOnlyList<string>> ReplaceAsync(Guid accountId, Guid workingId, Guid[] ids, bool required,
         KnowledgeSourceApproval[] approvals, CancellationToken ct)
     {
-        var libraries = await db.KnowledgeLibraries.AsNoTracking().Include(l => l.Sources)
+        var libraries = await db.KnowledgeLibraries.AsTracking().Include(l => l.Sources)
             .Where(l => l.AccountId == accountId && l.State != "Deleting" && ids.Contains(l.Id)).ToListAsync(ct);
         if (libraries.Count != ids.Length) return ["A selected library is unavailable."];
 
         var available = libraries.SelectMany(l => l.Sources
-            .Where(s => s.VisitorEligible && KnowledgeVisitorAccess.IsIndexed(s))
+            .Where(s => KnowledgeVisitorAccess.CanApprove(l, s))
             .Select(s => new KnowledgeSourceApproval(s.Id, s.ApprovalVersion))).ToHashSet();
         if (!available.IsSupersetOf(approvals))
-            return ["Choose eligible sources from assigned libraries. If a source changed, reload the page and review it again."];
+            return ["Choose ready sources from assigned libraries. If a source changed, reload the page and review it again."];
 
         var working = await db.Agents.SingleAsync(a => a.AccountId == accountId && a.Id == workingId, ct);
         var current = await db.AgentKnowledgeLibraries.Where(l => l.AccountId == accountId && l.AgentId == workingId).ToListAsync(ct);
@@ -95,6 +95,10 @@ public sealed class KnowledgeAssignments(BlabboDbContext db, AgentDraftService d
                 link = new() { AccountId = accountId, AgentId = workingId, LibraryId = library.Id };
                 db.AgentKnowledgeLibraries.Add(link);
             }
+            // The draft transaction commits the compatibility bit and exact
+            // versioned approval together. A failed save cannot open access.
+            foreach (var source in library.Sources.Where(s => approved.Contains(s.Id)))
+                KnowledgeVisitorAccess.ChangeBarrier(library, source, true);
             var existing = KnowledgeSourceGrant.Read(link.VisitorSourceGrantsJson).ToDictionary(grant => grant.SourceId);
             var grants = library.Sources.Where(s => approved.Contains(s.Id)).OrderBy(s => s.Id)
                 .Select(s => existing.TryGetValue(s.Id, out var grant) && grant.Covers(s)

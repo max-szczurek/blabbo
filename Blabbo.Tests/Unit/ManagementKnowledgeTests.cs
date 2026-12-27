@@ -70,12 +70,6 @@ public sealed partial class ManagementWriteTests
             await Call("GET", path, 200);
             await Call("POST", path + "/sources", 202, new { kind = "text", title, text = "Example documentation", permission = true }, tag);
         }
-        var sources = (await Call("GET", path, 200)).GetProperty("sources");
-        foreach (var source in sources.EnumerateArray())
-        {
-            await Call("GET", path, 200);
-            await Call("PUT", path + "/sources/" + source.GetProperty("id").GetGuid() + "/visibility", 202, new { visitorEligible = true }, tag);
-        }
         foreach (var op in new[] { "sync", "progress", "progress" })
         {
             await Call("GET", path, 200);
@@ -100,6 +94,29 @@ public sealed partial class ManagementWriteTests
         await Call("POST", agent + "/publish", 200, revision: tag);
         var reads = await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default);
         Assert.AreEqual(sourceId, reads.Single().SourceId);
+        // No visibility call. One approved document, one private, same library.
+        var sibling = ready.GetProperty("sources")[1];
+        var siblingId = sibling.GetProperty("id").GetGuid();
+        var siblingVersion = sibling.GetProperty("approvalVersion").GetInt32();
+        var savedVersion = draft.GetProperty("effective").GetProperty("visitorSources")[0].GetProperty("sourceVersion").GetInt32();
+        var both = new { libraries = new[] { lid }, required = true, visitorSources = new[] {
+            new { sourceId, sourceVersion = savedVersion }, new { sourceId = siblingId, sourceVersion = siblingVersion } } };
+        await Call("GET", selection, 200);
+        await Call("PUT", selection, 200, both, tag);
+        Assert.AreEqual(reads.Single(), (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default)).Single());
+        await Call("GET", selection, 200);
+        await Call("POST", agent + "/publish", 200, revision: tag);
+        Assert.AreEqual(2, (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default)).Count);
+        var visibility = path + "/sources/" + siblingId + "/visibility";
+        foreach (var visitorEligible in new[] { false, true })
+        {
+            await Call("GET", path, 200);
+            await Call("PUT", visibility, 202, new { visitorEligible }, tag);
+            Assert.AreEqual(reads.Single(), (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default)).Single());
+        }
+        await Call("GET", selection, 200);
+        await Call("PUT", selection, 422, both, tag);
+        Assert.AreEqual(0, (await KnowledgeVisitorAccess.CurrentReadsAsync(db, b.Id, root.Id, [lid], default)).Count);
         await Call("GET", path, 200);
         await Call("PUT", path + "/sources/" + sourceId, 202, new { kind = "text", title = "Changed", text = "Revised document", permission = true }, tag);
         Assert.AreEqual(0, (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default)).Count);

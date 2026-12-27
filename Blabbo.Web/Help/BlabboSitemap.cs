@@ -72,7 +72,7 @@ public static class BlabboSitemap
             var library = Path("/Knowledge/Index");
             Add("libraries", "Knowledge libraries", "libraries|library|knowledge base|knowledge sources|add a source|new source|knowledge source|add a knowledge source|sources|indexing|sync|retry|replace", library);
             Add("website", "Website source", "crawl|website source|add a website|public website|website url|website documentation", library + "#help-website");
-            Add("visibility", "Source visibility", "visibility|eligible|allow selection|preview only", library + "#help-visibility");
+            Add("visibility", "Visitor access", "visibility|eligible|allow selection|preview only", library + "#help-visibility");
             if (!signedIn || documents)
             {
                 Add("upload", "Upload a document", "upload|upload a document|upload a file|upload documents|add a document|pdf|word document", library + "#help-upload");
