@@ -10,11 +10,26 @@ public sealed partial class KnowledgeLibraries
     public async Task UploadDocumentAsync(Guid accountId, Guid libraryId, Guid? replaces, string fileName,
         Stream content, bool permission, CancellationToken ct, bool fromEditor = false)
     {
-        var (library, source) = await DocumentTargetAsync(accountId, libraryId, replaces, permission, ct, allowAppend: replaces is null);
-        if (source.PublicDocumentUrl is not null || source.IsPastedText)
-            throw new KeyNotFoundException();
-        var upload = await KnowledgeDocuments.ReadAsync(fileName, content, options.DocumentScannerPath, ct);
-        await StoreDocumentAsync(library, source, upload, replaces is null, ct, fromEditor);
+        // The worker may claim the previous file while this one is being scanned.
+        // Retry only a rejected reservation, never a potentially committed storage write.
+        ValidatedKnowledgeDocument? upload = null;
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var (library, source) = await DocumentTargetAsync(accountId, libraryId, replaces, permission, ct, allowAppend: replaces is null);
+                if (source.PublicDocumentUrl is not null || source.IsPastedText)
+                    throw new KeyNotFoundException();
+                upload ??= await KnowledgeDocuments.ReadAsync(fileName, content, options.DocumentScannerPath, ct);
+                await StoreDocumentAsync(library, source, upload, replaces is null, ct, fromEditor);
+                return;
+            }
+            catch (KnowledgeInputException ex) when (fromEditor && replaces is null && ex.ReservationConflict && attempt < 6)
+            {
+                db.ChangeTracker.Clear();
+                await Task.Delay(Math.Min(250 << attempt, 4000), ct);
+            }
+        }
     }
 
     public async Task ImportPublicDocumentAsync(Guid accountId, Guid libraryId, Guid? sourceId, string? url,
@@ -182,7 +197,7 @@ public sealed partial class KnowledgeLibraries
         catch (DbUpdateConcurrencyException)
         {
             db.ChangeTracker.Clear();
-            throw new KnowledgeInputException("The library changed. Reload it before continuing.");
+            throw new KnowledgeInputException("The library changed. Reload it before continuing.") { ReservationConflict = true };
         }
     }
 
@@ -236,7 +251,8 @@ public sealed partial class KnowledgeLibraries
             ?? throw new KeyNotFoundException();
         if (library.State == "Deleting" || library.LeaseUntilUtc > Now
             || library.State == "Syncing" && !(allowAppend && library.SyncSourceId.HasValue))
-            throw new KnowledgeInputException("Wait for the current library operation to finish.");
+            throw new KnowledgeInputException("Wait for the current library operation to finish.")
+                { ReservationConflict = library.State != "Deleting" && library.LeaseUntilUtc > Now };
         return library;
     }
 

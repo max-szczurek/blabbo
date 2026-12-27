@@ -166,8 +166,19 @@ public sealed class KnowledgeAutoSyncTests
             StringAssert.Contains(WebUtility.HtmlDecode(await client.GetStringAsync("/Knowledge", timeout.Token)), "Indexing…");
             Assert.IsFalse((await other.GetStringAsync("/Knowledge", timeout.Token)).Contains("first-guide.md"));
 
-            await Upload(client, "second-guide.md");
+            // Simulate the worker changing the row version after the editor loaded the library.
+            await using (var editor = restarted.Services.CreateAsyncScope())
+            {
+                var db = editor.ServiceProvider.GetRequiredService<BlabboDbContext>();
+                await db.KnowledgeLibraries.Include(l => l.Sources).SingleAsync(l => l.Id == library.Id);
+                await owner.Db.KnowledgeLibraries.Where(l => l.Id == library.Id)
+                    .ExecuteUpdateAsync(u => u.SetProperty(l => l.NextSyncCheckUtc, DateTime.UtcNow.AddSeconds(1)));
+                using var bytes = new MemoryStream("Second guide"u8.ToArray());
+                await editor.ServiceProvider.GetRequiredService<KnowledgeLibraries>().UploadDocumentAsync(
+                    owner.AccountId, library.Id, null, "second-guide.md", bytes, true, timeout.Token, fromEditor: true);
+            }
             var appended = await CurrentLibrary();
+            Assert.AreEqual(2, appended.Sources.Count);
             Assert.AreEqual(syncing.SyncRequestId, appended.SyncRequestId);
             Assert.IsTrue(appended.Sources.Single(s => s.DocumentName == "second-guide.md").SyncQueued);
             provider.CanComplete = true;

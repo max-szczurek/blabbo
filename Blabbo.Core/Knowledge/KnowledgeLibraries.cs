@@ -7,7 +7,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Blabbo.Core.Knowledge;
 
-public sealed class KnowledgeInputException(string message) : Exception(message);
+public sealed class KnowledgeInputException(string message) : Exception(message)
+{
+    internal bool ReservationConflict { get; init; }
+}
 
 public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOptions options,
     IKnowledgeProvider provider, KnowledgeAssignments assignments, TimeProvider time, ILogger<KnowledgeLibraries> log,
