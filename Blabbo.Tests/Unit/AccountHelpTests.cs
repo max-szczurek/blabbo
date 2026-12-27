@@ -73,7 +73,8 @@ public sealed partial class ManagementWriteTests
     [DataRow(false, false, false, false, false, true)]
     [DataRow(false, false, false, false, false, false, true)]
     [DataRow(false, false, false, false, false, false, false, true)]
-    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false, bool lifecycle = false, bool planning = false, bool revisions = false)
+    [DataRow(true, false, false, false, false, false, false, false, true)]
+    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false, bool lifecycle = false, bool planning = false, bool revisions = false, bool diagnostics = false)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
         await connection.OpenAsync();
@@ -207,6 +208,51 @@ public sealed partial class ManagementWriteTests
                 }
                 yield return ev;
             }
+        }
+        if (diagnostics)
+        {
+            own.Status = "Disabled";
+            var library = new KnowledgeLibrary { AccountId = a.Id, State = "Ready", KnowledgeBaseId = "private-store" };
+            var source = new KnowledgeSource { AccountId = a.Id, LibraryId = library.Id, VisitorEligible = true,
+                DataSourceId = "private-source", LastSuccessfulSyncUtc = DateTime.UtcNow, ApprovalVersion = 1 };
+            var assignment = new AgentKnowledgeLibrary { AgentId = draft.Id, AccountId = a.Id, LibraryId = library.Id };
+            var integration = new HostedIntegration { AgentId = own.Id, AccountId = a.Id };
+            var mcp = new Connection { AccountId = a.Id, Status = "Error", LastError = "private-error" };
+            db.AddRange(library, source, assignment, integration, mcp,
+                new AgentConnection { AccountId = a.Id, AgentId = draft.Id, ConnectionId = mcp.Id },
+                new AgentHttpTool { AccountId = a.Id, AgentId = draft.Id, HttpToolId = Guid.NewGuid() },
+                new HostedIntegrationKey { IntegrationId = integration.Id, RevokedUtc = DateTime.UtcNow },
+                new UsageDaily { AccountId = a.Id, AgentId = own.Id, DateUtc = DateOnly.FromDateTime(DateTime.UtcNow), Turns = 500 });
+            await db.SaveChangesAsync();
+            const string symptom = "Why isn't my agent answering questions from my documents?";
+            await Request(404, auth, cookie, other.Id, question: symptom);
+            gateway.Script = (_, _) => Propose("""{"appearance.title":"Unexpected"}""");
+            var report = await Request(200, auth, cookie, own.Id, includeText: true, question: symptom);
+            foreach (var finding in new[] { "Disabled", "Unpublished changes", "no allowed sites", "no active key",
+                "Draft: no searchable visitor sources", "Daily limit reached", "MCP connection", "HTTP tools" })
+                StringAssert.Contains(report, finding);
+            var focus = gateway.Requests.Last();
+            Assert.IsNull(focus.Tools);
+            Assert.AreEqual(1, focus.Messages.Count);
+            foreach (var secret in new[] { "private-", "draft instructions", "Unexpected", "draft.review", "Foreign", "Owned" })
+                Assert.IsFalse((report + JsonSerializer.Serialize(focus)).Contains(secret), secret);
+            Assert.IsTrue(JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal").ValueKind == JsonValueKind.Null);
+            Assert.AreEqual("Disabled", (await db.Agents.AsNoTracking().SingleAsync(x => x.Id == own.Id)).Status);
+            Assert.AreEqual(0, await db.HelpWorkflows.CountAsync());
+            assignment.VisitorSourceGrantsJson = JsonSerializer.Serialize(new[] { new { SourceId = source.Id,
+                SourceVersion = 1, GrantId = Guid.NewGuid() } });
+            db.Add(new HostedIntegrationKey { IntegrationId = integration.Id });
+            await db.SaveChangesAsync();
+            gateway.Script = (_, _) => FakeClaudeGateway.Text("Knowledge");
+            var ready = await Request(200, auth, cookie, own.Id, question: "Diagnose my agent");
+            Assert.IsTrue(ready.IndexOf("**Knowledge**", StringComparison.Ordinal) < ready.IndexOf("**Availability**", StringComparison.Ordinal));
+            StringAssert.Contains(ready, "Draft: 1 searchable");
+            Assert.IsFalse(ready.Contains("no active key"));
+            source.ApprovalVersion++;
+            await db.SaveChangesAsync();
+            StringAssert.Contains(await Request(200, auth, cookie, own.Id, question: "What is wrong with my agent?"),
+                "visitor approvals need review");
+            return;
         }
         gateway.Script = (_, _) => Propose("""{"systemPrompt":"disallowed"}""");
         StringAssert.Contains(await Request(200, auth, cookie, own.Id), "No changes saved");

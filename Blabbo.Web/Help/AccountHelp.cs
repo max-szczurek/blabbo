@@ -158,6 +158,36 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             finally { await usage.AddTokensAsync(site.Id, stream.InputTokens, stream.OutputTokens, 0, 0, CancellationToken.None); }
         }
 
+        if (!creating && !shared && !hosted && AgentDiagnostics.Requested(text))
+        {
+            var report = await AgentDiagnostics.ReadAsync(db, target, draft, assignments, knowledge.Allows(owner.Value),
+                clock.GetUtcNow().UtcDateTime, ct);
+            var focus = "";
+            if (!await usage.TryReserveTurnAsync(site.AccountId, site.Id, limits.TurnsPerDay, ct))
+                return Results.StatusCode(429);
+            try
+            {
+                await foreach (var ev in gateway.StreamAsync(report.Focus(model.ModelId, text), access.Key, ct))
+                {
+                    stream.Apply(ev);
+                    if (stream.ErrorType != null) break;
+                }
+                if (stream.ErrorType == null && stream.StopReason == "end_turn") focus = stream.DisplayText();
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                // Prioritization is optional. Always render the server findings.
+            }
+            finally { await usage.AddTokensAsync(site.Id, stream.InputTokens, stream.OutputTokens, 0, 0, CancellationToken.None); }
+            var answer = report.Explain(focus);
+            entry.PrivateChat = new(target.Id, (previous?.AgentId == id ? previous.Turns : [])
+                .Append(new Exchange(text, answer)).TakeLast(4).ToArray());
+            ctx.Response.ContentType = "text/event-stream";
+            await Emit("text.delta", new { text = answer, diagnostic = true });
+            await Emit("message.completed", new { stopReason = "end_turn" });
+            return Results.Empty;
+        }
+
         var catalog = !shared && !hosted && knowledge.Allows(owner.Value) && target.Id != site.Id
             ? await KnowledgeProposal.LoadAsync(db, assignments, draft ?? target,
                 ctx.RequestServices.GetRequiredService<IConfiguration>(), ct) : null;

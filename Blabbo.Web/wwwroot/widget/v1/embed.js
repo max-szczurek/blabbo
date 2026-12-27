@@ -1148,7 +1148,16 @@
     shareText = el('input');
     shareText.type = 'checkbox';
     label.append(shareText, 'Share instructions and description with Haiku once');
-    settingsBar.append(compareSettings, label);
+    var diagnose = el('button', null, 'Diagnose');
+    diagnose.type = 'button';
+    diagnose.addEventListener('click', function () {
+      if (state.busy || !privateMode || !picker.value) return;
+      if (els.input.value.trim() || pendingDraft || guiding) return note('Finish your message, review or guided step before diagnosing.');
+      planBox.open = false;
+      els.input.value = 'Diagnose my agent and recommend fixes without making changes.';
+      send();
+    });
+    settingsBar.append(compareSettings, diagnose, label);
     planBox = el('details','help-plan');
     planBox.hidden = true;
     header.after(modeBar, settingsBar, planBox);
@@ -1530,7 +1539,7 @@
     els.msgs.appendChild(progress);
     scroll();
     var review = null;
-    var botEl = null, raw = '', raf = 0, stopped = false, chip = null, toolChip = null, sources = {}, nSources = 0;
+    var diagnostic = false, botEl = null, raw = '', raf = 0, stopped = false, chip = null, toolChip = null, sources = {}, nSources = 0;
 
     function paint() { raf = 0; if (botEl) { renderMarkdown(botEl, raw, sources, true); scroll(); } }
     function finish(opts) {
@@ -1538,7 +1547,8 @@
       if (raf) cancelAnimationFrame(raf);
       if (botEl) {
         renderMarkdown(botEl, raw, sources, !!(opts && opts.incomplete));
-        scroll();
+        if (diagnostic && following) botEl.scrollIntoView({ block: 'start' });
+        else scroll();
       }
       if (nSources) {
         var block = sourcesBlock(Object.keys(sources).map(function (k) { return sources[k]; }).sort(function (a, b) { return a.index - b.index; }));
@@ -1572,6 +1582,7 @@
           if (!data.text) return;
           progress.remove();
           if (!botEl) { botEl = addMsg('assistant', ''); botEl.classList.add('streaming'); }
+          if (privateMode && data.diagnostic) diagnostic = true;
           raw += data.text;
           if (!raf) raf = requestAnimationFrame(paint);
         } else if (name === 'citation') {
