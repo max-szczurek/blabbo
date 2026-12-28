@@ -190,9 +190,11 @@ public sealed partial class KnowledgePreviewTests
             Assert.IsFalse(legacy.Contains("event: knowledge.section"));
             Assert.AreEqual((b.AccountId, agentB.Id, agentB.Id, foreign.Id), provider.Calls.Last());
 
-            using (var toManaged = await managed.PostAsJsonAsync(managedPath + "/turns", new { text = "What is the receiving rule?", libraryIds = new[] { privateOnly.Id } }))
+            using (var toManaged = await managed.PostAsJsonAsync(managedPath + "/turns", new { text = "What is the receiving rule?", includeUsage = true, libraryIds = new[] { privateOnly.Id } }))
             {
                 var response = await toManaged.Content.ReadAsStringAsync();
+                StringAssert.Contains(response, "\"type\":\"usage\"");
+                StringAssert.Contains(response, "\"complete\":false"); // Synthetic stream omits usage metadata.
                 Assert.AreEqual(HttpStatusCode.OK, toManaged.StatusCode, response);
                 StringAssert.Contains(response, sharedSource.SeedUrl);
                 StringAssert.Contains(response, "\"type\":\"citation\"");
@@ -201,10 +203,12 @@ public sealed partial class KnowledgePreviewTests
             {
                 messages = new[] { new { role = "assistant", text = "REPLAYED RETRIEVAL" },
                     new { role = "user", text = "What are the receiving rules and current stock for QA?" } },
-                knowledgeBaseId = next.KnowledgeBaseId
+                includeUsage = true, knowledgeBaseId = next.KnowledgeBaseId
             }))
             {
                 var response = await toHost.Content.ReadAsStringAsync();
+                StringAssert.Contains(response, "\"type\":\"usage\"");
+                StringAssert.Contains(response, "\"complete\":false"); // Synthetic stream omits usage metadata.
                 Assert.AreEqual(HttpStatusCode.OK, toHost.StatusCode, response);
                 StringAssert.Contains(response, sharedSource.SeedUrl);
                 StringAssert.Contains(response, "24 units");
@@ -228,7 +232,8 @@ public sealed partial class KnowledgePreviewTests
             Assert.IsNull(rewrite.Tools);
             var context = rewrite.Messages.Single().ToJsonString();
             StringAssert.Contains(context, "receiving rule");
-            Assert.IsFalse(context.Contains("Check damaged cartons") || context.Contains("preview-only library"));
+            StringAssert.Contains(context, "Check damaged cartons");
+            Assert.IsFalse(context.Contains("preview-only library"));
             Assert.AreEqual(resolved, provider.LastQuery);
             StringAssert.Contains(claude.Requests.Last().Messages.Single().ToJsonString(), resolved);
             using (var follow = await managed.PostAsJsonAsync(managedPath + "/turns", new { text = "What if it is damaged?" }))

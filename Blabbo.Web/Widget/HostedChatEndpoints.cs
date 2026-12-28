@@ -163,7 +163,7 @@ public static class HostedChatEndpoints
     }
 
     private sealed record HostedTurnBody(string? Text, JsonElement? PageContext, Guid[]? AttachmentIds = null,
-        AttachmentOverride? AttachmentPolicy = null, string[]? AllowedMcpTools = null);
+        AttachmentOverride? AttachmentPolicy = null, string[]? AllowedMcpTools = null, bool IncludeUsage = false);
 
     private static async Task<IResult> TurnAsync(Guid id, HostedTurnBody body, HttpContext context,
         IConversationService conversations, IChatTurnService turns, CancellationToken ct)
@@ -180,7 +180,8 @@ public static class HostedChatEndpoints
         if (error is not null) return error;
         var prepared = await turns.PrepareAsync(new TurnRequest(hosted.Agent, session, conversation, body.Text ?? "",
             null, session.ExternalUserId, toolContext, pageContext, body.AttachmentIds, body.AttachmentPolicy,
-            HostedKnowledge: hosted.KnowledgeAccess(HostedIntegration.ManagedHistory)), ct);
+            HostedKnowledge: hosted.KnowledgeAccess(HostedIntegration.ManagedHistory),
+            IncludeUsage: body.IncludeUsage && hosted.Integration != null), ct);
         if (prepared.Rejection is { } rejected)
             return Results.Json(new { error = rejected.Message }, statusCode: rejected.Status);
 
@@ -198,6 +199,8 @@ public static class HostedChatEndpoints
                     {
                         var item = message.Name switch
                         {
+                            "usage" when body.IncludeUsage && message.HostedUsage != null =>
+                                new ExecutionEvent("usage", Usage: message.HostedUsage),
                             "turn.started" => new ExecutionEvent("status", "Preparing the assistant…"),
                             "tool.started" => new ExecutionEvent("status", "Looking up information…"),
                             "text.delta" => new ExecutionEvent("delta",

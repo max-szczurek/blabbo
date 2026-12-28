@@ -54,9 +54,13 @@ Omit the MCP token header for stored credentials or an integration without tools
 
 ### Follow up on a list in a knowledge answer
 
-To support questions like “Explain the second option”, send a stable, nonempty UUID in `threadId` from the first turn. Generate a different UUID for each conversation. Save the optional `continuation` string from the final `done` event alongside that thread. Send it unchanged as `continuation` beside `threadId` and `messages` on the next turn. For multipart requests these fields go inside `turn`. Keep sending relevant prior user messages for context. Replace the token after each completed turn and clear it if absent or when resetting the thread.
+For continuity across tool calls, ordinary replies and documentation answers, send a stable, nonempty UUID in `threadId` from the first turn. Generate a different UUID for each conversation. Save the optional `continuation` string from the final `done` event alongside that thread. Send it unchanged as `continuation` beside `threadId` and `messages` on the next turn. For multipart requests these fields go inside `turn`. Keep sending relevant prior user messages for context. Replace the token after each completed turn and clear it if absent or when resetting the thread.
 
-The encrypted reference expires after 30 minutes. Keep it on the host backend and out of logs. It is bound to the agent revision, integration, user, workspace and thread. It cannot authorize a request. Blabbo checks access again and searches current sources for the answer. If a list reference is missing, expired or no longer valid, ask the question again with the item's name. Widgets and Blabbo-managed conversations handle references automatically.
+Treat the encrypted continuation as sensitive conversation data. It may now appear after ordinary replies too. Store it only on the host backend, exclude it from logs and discard it with the conversation. Use the latest successful turn for each thread and serialize concurrent sends. A token can be replayed within its scope until it expires. Blabbo does not store a host transcript or enforce ordering across requests.
+
+The rolling window expires after 30 minutes of inactivity. It binds the account, agent, integration version, integration key, user, workspace and thread. A new agent revision drops document-derived answers from the window. List references have a separate 30-minute lifetime from issuance. Blabbo rechecks source grants and searches current documentation. If an item reference expires, include the item name. Widgets and Blabbo-managed conversations handle this automatically.
+
+Existing requests without a thread still work. For agents that have published knowledge, Blabbo ignores arbitrary historical assistant messages. Without a valid continuation, prior user questions can help with tool-free responses, but cannot establish a verified list or supply context for privileged actions. If the host stores the transcript, it remains responsible for deciding whether earlier messages can still be displayed. See [conversation continuity](conversation-continuity.md).
 
 ## Blabbo stores history
 
@@ -81,13 +85,13 @@ Check the HTTP status, then read `text/event-stream`. Ignore lines starting with
 | `done` | Finalize the reply. |
 | `error` | Treat the reply as incomplete and show the error from `text`. |
 
-For a hosted integration whose agent has never published knowledge, set `includeUsage` to `true` in the turn request to receive a `usage` object after each provider round, including tool calls. The default stream is unchanged. Keep these events on your server.
+In either hosted integration history mode, set `includeUsage` to `true` in the turn request to receive a `usage` object for each provider attempt. This includes search rewrites, live lookup planning, grounded answers and ordinary tool rounds. Knowledge receipts may arrive together before the final reply. The default stream is unchanged. Keep these events on your server.
 
 ```json
 {"type":"usage","usage":{"round":1,"model":"provider-model-id","input":500,"output":60,"read":120,"write5m":40,"write1h":0,"complete":true,"retried":false}}
 ```
 
-Rounds start at one. Each receipt reports the returned model, uncached input, final output, cache reads and writes by lifetime, all in tokens. A model lookup retry sets `retried` on that round. Price each round separately. Treat missing rounds, an interrupted stream, an unknown model or any `complete: false` as incomplete accounting. Usage is independent of reply success and does not include infrastructure charges.
+Rounds start at one. Each receipt reports the returned model, uncached input, final output, cache reads and writes by lifetime, all in tokens. A failed model lookup has its own round and may have incomplete counts. The replacement attempt sets `retried` to true. Do not add a separate charge for a tool result already included in a model input. Price each round separately. Treat missing rounds, an interrupted stream, an unknown model or any `complete: false` as incomplete accounting. Usage is independent of reply success and does not include infrastructure charges.
 
 Closing the request cancels the turn. A connection that ends before `done` or `error` is an interrupted turn.
 

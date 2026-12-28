@@ -20,7 +20,44 @@ internal static partial class KnowledgeExcerpt
     private const int CandidateCount = 10;
     internal const int EvidenceBudget = 18_000;
 
-    // Preserve provider rank and rotate through libraries. Never combine two source identities.
+    // Keep the strongest semantic hits. Use two slots to recover specific instructions
+    // outside the cutoff, including abbreviated labels such as "Create PR".
+    private static IEnumerable<KnowledgeHit> RankTail(List<KnowledgeHit> hits, string question)
+    {
+        const int keep = CandidateCount - 2;
+        if (hits.Count <= CandidateCount) return hits;
+        var words = Tokens().Matches(question).Select(m => m.Value)
+            .Where(word => !CommonTerms.Contains(word)).ToArray();
+        var terms = words.Select(Normalize).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var labels = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i + 2 < words.Length; i++)
+            labels.Add(words[i].ToLowerInvariant() + " " + char.ToUpperInvariant(words[i + 1][0]) + char.ToUpperInvariant(words[i + 2][0]));
+
+        int Score(KnowledgeHit hit)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var label = false;
+            string? previous = null;
+            foreach (Match token in EvidenceWords().Matches(hit.Text))
+            {
+                var word = token.Value;
+                if (word.Length == 2 && previous != null && labels.Contains(previous + " " + word)) label = true;
+                previous = word.ToLowerInvariant();
+                var term = Normalize(word);
+                if (terms.Contains(term)) seen.Add(term);
+            }
+            // A matching action plus an uppercase initialism is stronger than
+            // scattered mentions. Repetition gives no bonus. Ties retain rank.
+            return seen.Count + (label ? terms.Count : 0);
+        }
+
+        return hits.Take(keep).Concat(hits.Skip(keep).OrderByDescending(Score).Take(CandidateCount - keep));
+    }
+
+    [GeneratedRegex(@"[\p{L}\p{N}]+", RegexOptions.CultureInvariant)]
+    private static partial Regex EvidenceWords();
+
+    // Rotate through libraries. Never combine two source identities.
     internal static List<KnowledgeHit> SelectEvidence(List<IReadOnlyList<KnowledgeHit>> libraries, string query)
     {
         var candidates = new List<KnowledgeHit>();
@@ -35,10 +72,9 @@ internal static partial class KnowledgeExcerpt
                     x.DocumentId == hit.DocumentId && x.Read == hit.Read &&
                     x.Text.Contains(hit.Text, StringComparison.Ordinal))) continue;
                 candidates.Add(hit);
-                if (candidates.Count == CandidateCount) break;
             }
-            if (candidates.Count == CandidateCount) break;
         }
+        candidates = RankTail(candidates, query).ToList();
 
         // Redistribute unused space from short hits before trimming. Never chop the last
         // passage down to the handful of characters left by a greedy prefix selection.

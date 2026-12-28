@@ -38,12 +38,12 @@ public sealed class KnowledgeFollowupTests
         Add(pending, "assistant", "partial answer", true);
         Add(Guid.NewGuid(), "user", "current question");
         await db.SaveChangesAsync();
-        var prior = await KnowledgeFollowups.PriorAsync(db, new(agent, "current question", Conversation: thread), default);
-        CollectionAssert.AreEqual(new[] { "original topic" }, prior);
+        var prior = await ConversationWindow.ManagedAsync(db, new(agent, "current question", Conversation: thread), default);
+        CollectionAssert.AreEqual(new[] { "original topic" }, prior.Select(x => x.Question).ToArray());
     }
 
     [TestMethod]
-    public async Task HostHistoryIsBoundedAndExcludesAssistantAndCurrentInput()
+    public void HostHistoryIsBoundedAndExcludesAssistantAndCurrentInput()
     {
         var host = new KnowledgeTurn(new Agent(), "Now?", HostMessages:
         [
@@ -51,9 +51,10 @@ public sealed class KnowledgeFollowupTests
             new("user", "two"), new("user", "three"), new("user", new string('x', 5000)),
             new("assistant", "private answer"), new("user", "Now?")
         ]);
-        await using var db = Database();
-        var prior = await KnowledgeFollowups.PriorAsync(db, host, default);
-        CollectionAssert.AreEqual(new[] { "one", "two", "three", new string('x', 1000) }, prior);
+        var prior = ConversationWindow.Questions(host);
+        CollectionAssert.AreEqual(new[] { "too old", "one", "two", "three", new string('x', 799) + "…" + new string('x', 800) },
+            prior.Select(x => x.Question).ToArray());
+        Assert.IsTrue(prior.All(x => x.Answer == ""));
         Assert.IsFalse(KnowledgeFollowups.Candidate("How do I create an API key?"));
         Assert.IsTrue(KnowledgeFollowups.Candidate("Does it expire?"));
         Assert.IsTrue(KnowledgeFollowups.Candidate("What about the port?"));
@@ -65,8 +66,8 @@ public sealed class KnowledgeFollowupTests
         var gateway = new FakeClaudeGateway { Script = (_, _) => FakeClaudeGateway.Text("How do I enable a widget?") };
         var usage = (0, 0);
         var query = await KnowledgeFollowups.ResolveAsync(gateway, "haiku", "test",
-            new string('a', 9000) + "How do I enable it?", ["Where do I create a widget?"],
-            (i, o) => usage = (i, o), default);
+            new string('a', 9000) + "How do I enable it?", [new("Where do I create a widget?", "")],
+            r => usage = (r.Input, r.Output), default);
         Assert.AreEqual("How do I enable a widget?", query);
         Assert.AreEqual((10, 5), usage);
         var call = gateway.Requests.Single();
@@ -79,7 +80,7 @@ public sealed class KnowledgeFollowupTests
     {
         var gateway = new FakeClaudeGateway();
         Task<string?> Run() => KnowledgeFollowups.ResolveAsync(gateway, "haiku", "test", "Which one?",
-            ["Alpha or beta?"], (_, _) => { }, default);
+            [new("Alpha or beta?", "")], null, default);
         foreach (var invalid in new[] { "CLARIFY", "", "line1\nline2", new string('x', 501) })
         {
             gateway.Script = (_, _) => FakeClaudeGateway.Text(invalid);

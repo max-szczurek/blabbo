@@ -13,7 +13,7 @@ public sealed partial class LiveUploadTests
     // Rotate the first mode by topic to distribute cache warming. Run sequentially for per-turn metering.
     private static async Task RunConversations(AppFactory app, AccountHarness owner, Agent agent,
         HttpClient widget, Func<Task<Guid>> openWidget, Func<Task<Guid>> newWidget,
-        string questions, string outputPath, KnowledgePreviewTests.MeasuredClaude meter)
+        string questions, string outputPath, KnowledgePreviewTests.MeasuredClaude meter, Shop? shop)
     {
         using var host = app.NewClient();
         using var managed = app.NewClient();
@@ -29,7 +29,8 @@ public sealed partial class LiveUploadTests
             async Task<string> MakeHost(HttpClient client, string mode)
             {
                 var result = await integrations.SaveAsync(owner.AccountId, null, new HostedIntegrationInput
-                { Name = "Live knowledge " + mode, AgentId = agent.Id, HistoryMode = mode, Enabled = true }, CancellationToken.None);
+                { Name = "Live knowledge " + mode, AgentId = agent.Id, HistoryMode = mode, Enabled = true,
+                    ConnectionId = shop?.Connection, AllowedTools = shop == null ? "" : "find_dresses\navailability" }, CancellationToken.None);
                 Assert.IsNotNull(result.Integration);
                 var id = result.Integration!.Id;
                 client.DefaultRequestHeaders.Authorization = new("Bearer",
@@ -40,10 +41,13 @@ public sealed partial class LiveUploadTests
             }
         }
 
-
+        var misses = new List<string>();
         int seq = 0;
-        foreach (var line in File.ReadLines(questions))
+        var cases = shop == null ? File.ReadLines(questions) :
+            new[] { "catalog-a\t" + Shop.Case, "catalog-b\t" + Shop.Case };
+        foreach (var line in cases)
         {
+            if (shop != null) shop.Alternate = seq == 1;
             var qs = line.Split('\t');
             Assert.IsTrue(qs.Length >= 2 && qs.All(q => !string.IsNullOrWhiteSpace(q)), "Expected a topic and one or more nonempty questions.");
             Guid thread = seq == 0 ? await openWidget() : await newWidget();
@@ -59,6 +63,9 @@ public sealed partial class LiveUploadTests
                 for (int z = 0; z < 3; z++)
                 {
                     int mode = (seq + z) % 3;
+                    if (qs[0].StartsWith("host-", StringComparison.Ordinal) && mode != 2) continue;
+                    shop?.Calls.Clear();
+                    meter.Trace.Clear();
                     var before = (meter.Input, meter.Output, meter.CacheRead, meter.CacheWrite, meter.Calls);
                     var sw = System.Diagnostics.Stopwatch.StartNew();
                     using var res = mode switch
@@ -87,6 +94,8 @@ public sealed partial class LiveUploadTests
                         if (type is "done" or "message.completed") done = true;
                     }
                     if (mode == 2) history.Add(new { role = "assistant", text = answer });
+                    var correct = shop?.Correct(k, answer, cited);
+                    if (correct == false) misses.Add($"{qs[0]} mode {mode} turn {k}");
                     File.AppendAllText(outputPath, System.Text.Json.JsonSerializer.Serialize(new
                     {
                         topic = qs[0],
@@ -105,6 +114,9 @@ public sealed partial class LiveUploadTests
                         hasContinuation = mode == 2 && continuation != null,
                         evidenceChars = meter.Calls > before.Calls ? meter.Documents.Length : 0,
                         stopReason = meter.Calls > before.Calls ? meter.LastStopReason : null,
+                        toolCalls = shop?.Calls.ToArray(),
+                        correct,
+                        trace = meter.Trace,
                         meter.Model
                     }) + "\n");
                     Assert.IsTrue(done && answer.Length > 0);
@@ -115,5 +127,6 @@ public sealed partial class LiveUploadTests
             }
             seq++;
         }
+        Assert.IsEmpty(misses, string.Join(", ", misses));
     }
 }
