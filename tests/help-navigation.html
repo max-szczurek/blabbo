@@ -252,6 +252,13 @@ async function run() {
     await until(() => !card() && decisions.length === baseline + 1 &&
       picker.selectedOptions[0].text === 'Only mine · ' + status, 'status after ' + action);
   }
+  const beforeGuide = decisions.length;
+  await ask(root, 'Approve guide');
+  const scope = card().parentElement.querySelector('.draft-info').textContent;
+  check(scope.includes('source version in this agent’s draft') && scope.includes('Publish the draft') &&
+    !/eligib|workspace/i.test(scope) && decisions.length === beforeGuide, 'incorrect source approval scope');
+  card().querySelector('button:not(.approve)').click();
+  await until(() => !card() && decisions[beforeGuide] === false, 'decline source approval');
   await ask(root, 'delete');
   const confirmation = card().parentElement.querySelector('input');
   const remove = card().querySelector('.approve');

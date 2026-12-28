@@ -710,7 +710,7 @@
       review.action === 'binding' ? 'Draft only. Preview can use assigned skills and tools. No tool runs now. Shared definitions and published access stay unchanged.' :
       creating ? 'One approval creates this private draft with standard defaults elsewhere. Preview includes future library updates. No visitor access or publication.' :
       page ? 'Approve only if you have permission to index this page in Bedrock. Indexing may incur charges.' :
-      review.action === 'approve' ? 'Eligibility is shared across the workspace. Only this draft gets approval. Publish separately.' :
+      review.action === 'approve' ? 'This approval applies only to this source version in this agent’s draft. Publish the draft to update visitor access.' :
       'Only the private draft will change. Visitors keep the published version.';
     var info = el('div', 'draft-info', scope + ' Review expires at ' +
       until.toLocaleTimeString() + '. A new question replaces this review.');
