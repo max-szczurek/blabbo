@@ -108,10 +108,13 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 // Budget for citations as well as prose. Never replace a long answer with a short summary.
                 var target = Math.Min(priorWords * 2, answerBudget / 4);
                 if (target <= priorWords) return Plain(ExpansionLimit);
-                var sections = Math.Clamp((target + 32) / 65, 1, 16);
+                var sections = Math.Clamp((target + 27) / 55, 1, 18);
                 length = $" Expand the preceding {priorWords}-word answer to about {target} words." +
                     $" Write exactly {sections} distinct paragraphs of approximately {target / sections} words each, unless a different format was requested." +
-                    " Cover the main points first. Use one native citation per paragraph where supported." +
+                    " Put every essential point and qualification in the first two thirds of the paragraphs." +
+                    " Where useful, use the remaining paragraphs for optional, independent details. Begin each optional" +
+                    " paragraph with '+ ' on a new line so it can be omitted. Never mark required steps or caveats optional." +
+                    " Use native citations throughout, including the first paragraph. Group related facts under shared citations." +
                     " Write directly without counting or discussing the word count. Skip introductory and closing remarks.";
             }
             instructions["text"] = instructions["text"]!.ToString() +
@@ -194,6 +197,8 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         Task<bool> Current(CancellationToken token) => retrieval.IsCurrentAsync(request, evidence.Reads, token);
         var reply = await ReadAnswerAsync(Stream(question), evidence.Passages, facts, expanded, Current, onSection, ct, record);
 
+        if (priorWords > 0) reply = FitExpansion(reply, priorWords);
+
         // The model may repeat a previous answer without citing the current document.
         // Retry once with just the revalidated evidence and resolved question. Never
         // replay an uncited answer, repeat tools, or retry a withdrawal or stream error.
@@ -212,6 +217,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 receipt => record?.Invoke(receipt with { Retried = true }));
             // Both attempts checked all sources. Only keep a complete, cited expansion.
             // Never fall back after a withdrawal, stream failure or cancellation.
+            if (priorWords > 0) revised = FitExpansion(revised, priorWords);
             var revisedWords = Exchange.WordCount(revised.Text);
             var useFirst = offTarget && actual > priorWords &&
                 (revised.Sources.Count == 0 ? revised.Text is NoAnswer or ResponseLimit :
@@ -235,6 +241,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             retry.Add(new JsonObject { ["type"] = "text", ["text"] = request.Text.Trim() });
             var second = await ReadAnswerAsync(Stream(retry), focused, facts, expanded, Current, null, ct,
                 receipt => record?.Invoke(receipt with { Retried = true }));
+            if (priorWords > 0) second = FitExpansion(second, priorWords);
             reply = second with { InputTokens = reply.InputTokens + second.InputTokens,
                 OutputTokens = reply.OutputTokens + second.OutputTokens, Defer = false };
         }
@@ -247,6 +254,34 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         if (expanded && facts.ToolCalls == 0 && facts.Facts.Count == 0)
             continuation = evidence.Reference ?? retrieval.References.Issue(request, reply.Text, evidence.Reads);
         return reply with { Reads = request.IsPreview ? null : evidence.Reads, Continuation = continuation };
+    }
+
+    // Only omit optional trailing paragraphs of a completed, cited answer.
+    // Format numbers sources in first-use order, so a prefix retains contiguous indexes.
+    internal static KnowledgeReply FitExpansion(KnowledgeReply reply, int original)
+    {
+        if (reply.Sources.Count == 0) return reply;
+        var display = reply.DisplayText;
+        var words = Exchange.WordCount(reply.Text);
+        if (words * 5 <= original * 12) return reply;
+        var end = display.Length;
+        while (end > 0)
+        {
+            var split = display.LastIndexOf("\n+ ", end - 1, StringComparison.Ordinal);
+            if (split < 0 || display.AsSpan(split + 3, end - split - 3).Trim().ContainsAny('\r', '\n'))
+                break;
+            end = split;
+            var prefix = display[..end].TrimEnd();
+            var plain = TypedCitation().Replace(prefix, "").TrimEnd();
+            var count = Exchange.WordCount(plain);
+            if (count * 5 < original * 8) break;
+            if (count * 5 > original * 12) continue;
+            var sources = reply.Sources.TakeWhile(s => prefix.Contains(CitationRegistry.Marker(s.Index), StringComparison.Ordinal)).ToArray();
+            if (sources.Length > 0)
+                return reply with { Text = plain, DisplayText = prefix, Sources = sources };
+            break;
+        }
+        return reply;
     }
 
     internal static async Task<KnowledgeReply> ReadAnswerAsync(IAsyncEnumerable<JsonObject> stream,

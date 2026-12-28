@@ -663,6 +663,22 @@ public sealed class ContinuityTests
     }
 
     [TestMethod]
+    public void ExpansionCanDropOnlyOptionalTrailingDetailWithItsCitations()
+    {
+        const string core = "One two three four five six seven eight nine ten.";
+        const string extra = "\n\n+ More supporting detail here.";
+        var input = new KnowledgeReply(core + extra, core + "⟦1⟧" + extra + "⟦2⟧",
+            [new(1, "https://example.org/1", "First", ""), new(2, "https://example.org/2", "Second", "")]);
+        var result = KnowledgeResponseService.FitExpansion(input, 5);
+        Assert.AreEqual(core, result.Text);
+        Assert.AreEqual(core + "⟦1⟧", result.DisplayText);
+        Assert.HasCount(1, result.Sources);
+        var required = input with { DisplayText = input.DisplayText + "\nRequired caveat." };
+        Assert.AreSame(required, KnowledgeResponseService.FitExpansion(required, 5));
+        Assert.AreSame(input, KnowledgeResponseService.FitExpansion(input, 7));
+    }
+
+    [TestMethod]
     public void RepeatedClippingKeepsOriginalLengthButRedactionDropsIt()
     {
         var item = new Exchange("question", string.Concat(Enumerable.Repeat("word ", 500)), []);
