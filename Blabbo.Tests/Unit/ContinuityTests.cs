@@ -610,6 +610,32 @@ public sealed class ContinuityTests
     }
 
     [TestMethod]
+    public async Task TruncatedEditRetriesOnceWithoutReplayingThePartialAnswer()
+    {
+        static async IAsyncEnumerable<JsonObject> Truncated()
+        {
+            await foreach (var e in Cited("Partial only."))
+            {
+                if (e["type"]!.ToString() == "message_delta") e["delta"]!["stop_reason"] = "max_tokens";
+                yield return e;
+            }
+        }
+
+        using var s = new Scenario();
+        s.Model.Script = (_, _) => Cited("A documented answer.");
+        await s.Ask("Summarize the policy");
+        var attempts = 0;
+        s.Model.Script = (request, _) => request.MaxTokens == KnowledgeFollowups.RewriteTokens
+            ? FakeClaudeGateway.Text("EDIT policy") : ++attempts == 1 ? Truncated() : Cited("Complete answer.");
+        var events = await s.Ask("Double the length", tools: true);
+        Assert.AreEqual(2, attempts);
+        Assert.IsFalse(Prompt(s.Model.Requests.Last()).Contains("Partial only"));
+        Assert.IsTrue(events.Any(e => e.Type == "citation"));
+        Assert.AreEqual(3, events.Count(e => e.Type == "usage"));
+        Assert.AreEqual(0, s.Mcp.Calls);
+    }
+
+    [TestMethod]
     public void RepeatedClippingKeepsOriginalLengthButRedactionDropsIt()
     {
         var item = new Exchange("question", string.Concat(Enumerable.Repeat("word ", 500)), []);

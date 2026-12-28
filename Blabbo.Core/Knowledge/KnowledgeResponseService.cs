@@ -21,6 +21,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
     internal HostedWindow HostHistory => retrieval.HostHistory;
 
     private const string NoAnswer = "I couldn’t find an answer in the assigned documentation.";
+    private const string ResponseLimit = "The answer reached the response limit. Please ask about one step at a time.";
     internal const string Unavailable = "The assigned documentation is unavailable right now. Please try again after the library is ready.";
 
     public async Task<KnowledgeReply?> TryAnswerAsync(KnowledgeTurn request, string model, string apiKey, int maxTokens,
@@ -86,7 +87,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         };
         // Only the public widget understands provisional sections. Hosted and owner
         // preview responses keep their existing whole-answer contract.
-        if (request.Session?.Mode != "Public" || request.Hosted != null || evidence.Reads.Count == 0)
+        if (transform || request.Session?.Mode != "Public" || request.Hosted != null || evidence.Reads.Count == 0)
             onSection = null;
         if (onSection != null)
             instructions["text"] = instructions["text"]!.ToString() +
@@ -98,9 +99,15 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         if (transform)
         {
             var words = evidence.History.Last().Words;
+            // Reserve space for native citation blocks. Give the model a concrete
+            // paragraph budget rather than relying on its estimate of total length.
+            var target = Math.Min(words * 2, Math.Max(1, Math.Min(maxTokens, 4096) / 7));
+            var paragraphs = Math.Clamp(target / 50, 1, 8);
             instructions["text"] = instructions["text"]!.ToString() +
                 $" The user is editing the preceding answer ({words} words). Apply their requested length, format and language." +
-                " Only if asked for twice as many words, target " + (2 * words) + " words (within 10%). Plan section lengths accordingly." +
+                $" If asked to double the length, write {paragraphs} paragraphs of about {target / paragraphs} words each," +
+                $" {target} words total. No introduction, headings or closing remarks. Cite each paragraph." +
+                " For language changes, write the entire answer in the requested language, including labels." +
                 " Preserve the meaning and qualifications. Use the previous answer only as the text to revise." +
                 " Recheck every fact against the current excerpts. Cite with fresh native citations even when translating." +
                 " Never invent facts to fill space. Do not mention the editing process.";
@@ -180,7 +187,18 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         // The model may repeat a previous answer without citing the current document.
         // Retry once with just the revalidated evidence and resolved question. Never
         // replay an uncited answer, repeat tools, or retry a withdrawal or stream error.
-        if (reply.Text == NoAnswer && reply.Sources.Count == 0 && !reply.Defer && facts.ToolCalls == 0 &&
+        if (transform && reply.Text == ResponseLimit && reply.Sources.Count == 0)
+        {
+            if (!await Current(ct)) return Plain(Unavailable, reply.InputTokens, reply.OutputTokens);
+            instructions = (JsonObject)instructions.DeepClone();
+            instructions["text"] = instructions["text"]!.ToString() +
+                " The response budget is tight. Override length targets and finish in at most 200 words, with citations.";
+            var shorter = await ReadAnswerAsync(Stream((JsonArray)question.DeepClone()), evidence.Passages, facts, expanded, Current, null, ct,
+                receipt => record?.Invoke(receipt with { Retried = true }));
+            reply = shorter with { InputTokens = reply.InputTokens + shorter.InputTokens,
+                OutputTokens = reply.OutputTokens + shorter.OutputTokens };
+        }
+        else if (reply.Text == NoAnswer && reply.Sources.Count == 0 && !reply.Defer && facts.ToolCalls == 0 &&
             evidence.Reference == null && interpretation != null && evidence.History.Any(x => x.Reads is { Length: > 0 }))
         {
             ct.ThrowIfCancellationRequested();
@@ -237,7 +255,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         if (!await current(ct))
             return Plain(Unavailable, input, output, facts.ToolCalls);
         if (expanded && acc.StopReason == "max_tokens" && acc.ErrorType == null)
-            return Plain("The answer reached the response limit. Please ask about one step at a time.",
+            return Plain(ResponseLimit,
                 input, output, facts.ToolCalls);
         if (acc.ErrorType != null || acc.StopReason != "end_turn" ||
             acc.Blocks.Any(b => b["type"]?.GetValue<string>() is "tool_use" or "server_tool_use"))
