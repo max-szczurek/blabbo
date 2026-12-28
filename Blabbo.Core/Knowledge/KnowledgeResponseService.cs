@@ -100,9 +100,9 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         var expanded = !request.IsPreview && options.ConversationMemory;
         var priorWords = doubleLength ? evidence.History.Last().Words : 0;
         var answerBudget = Math.Min(maxTokens, expanded ? 4096 : 1536);
+        var length = "";
         if (transform)
         {
-            var length = "";
             if (priorWords > 0)
             {
                 // Budget for citations as well as prose. Never replace a long answer with a short summary.
@@ -208,11 +208,19 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         {
             if (!await Current(ct)) return Plain(Unavailable, reply.InputTokens, reply.OutputTokens);
             instructions = (JsonObject)instructions.DeepClone();
-            instructions["text"] = instructions["text"]!.ToString() +
-                (priorWords == 0 ? " Finish concisely within the response budget, with citations." :
-                    $" The last attempt {(offTarget ? $"had {actual} words" : "ran out of tokens")}." +
-                    $" Return a complete answer between {(priorWords * 8 + 4) / 5} and {priorWords * 12 / 5} words." +
-                    " Group related facts under shared citations. Avoid repetition.");
+            var retryPrompt = instructions["text"]!.ToString();
+            if (priorWords == 0)
+                retryPrompt += " Finish concisely within the response budget, with citations.";
+            else
+            {
+                // Replace the initial plan instead of layering conflicting length instructions.
+                var goal = Math.Min(answerBudget / 4, priorWords * (actual > 0 && actual < priorWords * 2 ? 21 : 18) / 10);
+                retryPrompt = retryPrompt.Replace(length,
+                    $" Return a complete expansion of about {goal} words in {Math.Clamp((goal + 37) / 75, 1, 14)} concise paragraphs." +
+                    " Use one native citation per paragraph if possible. Group related facts and omit repetition.",
+                    StringComparison.Ordinal);
+            }
+            instructions["text"] = retryPrompt;
             var revised = await ReadAnswerAsync(Stream((JsonArray)question.DeepClone()), evidence.Passages, facts, expanded, Current, null, ct,
                 receipt => record?.Invoke(receipt with { Retried = true }));
             // Both attempts checked all sources. Only keep a complete, cited expansion.

@@ -658,7 +658,13 @@ public sealed class ContinuityTests
         Assert.AreEqual("privacy policy", s.Queries.Last());
         Assert.IsFalse(s.Model.Requests[0].LowEffort || s.Model.Requests[1].LowEffort);
         Assert.IsTrue(s.Model.Requests.Skip(2).All(r => r.LowEffort && r.Tools == null));
-        StringAssert.Contains(s.Model.Requests.Last().System.Last()["text"]!.ToString(), "20 words");
+        StringAssert.Contains(s.Model.Requests[2].System.Last()["text"]!.ToString(), "20 words");
+        if (attempts == 2)
+        {
+            var retry = s.Model.Requests.Last().System.Last()["text"]!.ToString();
+            StringAssert.Contains(retry, first > 20 ? "18 words" : "21 words");
+            Assert.IsFalse(retry.Contains("20 words"));
+        }
         Assert.AreEqual(0, s.Mcp.Calls);
     }
 
