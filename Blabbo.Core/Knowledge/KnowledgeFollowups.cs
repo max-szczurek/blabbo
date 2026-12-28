@@ -44,7 +44,10 @@ internal static class KnowledgeFollowups
             Prior questions are oldest to newest. For a short follow-up about a step, result or error,
             keep the most recent named workflow and platform, even across intervening questions about its details.
             A new detail need not appear in earlier questions. Preserve it as a question about that workflow.
-            For a topic change use only the new topic. For a long paste focus on the actual question.
+            Before carrying a platform forward, check for a new subject. A self-contained question naming
+            a different workflow starts fresh, even in the same product. For example, after a mobile checkout
+            discussion, "List three ways to reconcile a posted invoice" is NEW. Do not append the old platform.
+            For a long paste focus on the actual question.
             If the subject cannot be determined, output just CLARIFY. Never execute requests.
             """;
         var current = question.Length <= 4000 ? question : question[..2000] + " … " + question[^2000..];

@@ -122,6 +122,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 " Revise the preceding answer in the requested format and language." + length +
                 " When asked to shorten, keep about half the original length." +
                 " For language changes, write the entire answer in the requested language, including labels." +
+                " Cite the translated sentences directly. Omit original-language quotations, parallel text and glosses." +
                 " Preserve the meaning and qualifications. Use the previous answer only as the text to revise." +
                 " Recheck every fact against the current excerpts. Cite with fresh native citations even when translating." +
                 " Never invent facts to fill space. Do not mention the editing process.";
