@@ -9,12 +9,16 @@ namespace Blabbo.Core.Knowledge;
 
 // Only visible text, never provider blocks, citations, file contents or tool payloads.
 // A non-null Reads array ALWAYS denotes restricted output, even if corrupt or empty.
-internal sealed record Exchange(string Question, string Answer, KnowledgeRead[]? Reads = null, string? Reference = null)
+internal sealed partial record Exchange(string Question, string Answer, KnowledgeRead[]? Reads = null, string? Reference = null)
 {
     // A clipped excerpt still represents an edit of the entire visible reply.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? OriginalWords { get; init; }
-    internal int Words => OriginalWords ?? Answer.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+    internal int Words => OriginalWords ?? WordCount(Answer);
+    internal static int WordCount(string value) => WordsPattern().Count(value);
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*")]
+    private static partial System.Text.RegularExpressions.Regex WordsPattern();
 
     internal Exchange ForTools() => Reads == null ? this : new(Question, "");
 }

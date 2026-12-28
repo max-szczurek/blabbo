@@ -24,6 +24,8 @@ public sealed class ClaudeGateway(HttpClient http) : IClaudeGateway
             ["system"] = new JsonArray(request.System.Select(s => (JsonNode?)s.DeepClone()).ToArray()),
             ["messages"] = new JsonArray(request.Messages.Select(m => (JsonNode?)m.DeepClone()).ToArray()),
         };
+        if (request.LowEffort && request.ModelId == "claude-haiku-5-5")
+            body["output_config"] = new JsonObject { ["effort"] = "low" };
         if (request.Tools is { Count: > 0 })
             body["tools"] = new JsonArray(request.Tools.Select(t => (JsonNode?)t.DeepClone()).ToArray());
 

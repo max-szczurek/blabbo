@@ -626,12 +626,39 @@ public sealed class ContinuityTests
         await s.Ask("Summarize the policy");
         var attempts = 0;
         s.Model.Script = (request, _) => request.MaxTokens == KnowledgeFollowups.RewriteTokens
-            ? FakeClaudeGateway.Text("EDIT policy") : ++attempts == 1 ? Truncated() : Cited("Complete answer.");
+            ? FakeClaudeGateway.Text("DOUBLE policy") : ++attempts == 1 ? Truncated() : Cited("Complete answer with additional supported detail.");
         var events = await s.Ask("Double the length", tools: true);
         Assert.AreEqual(2, attempts);
         Assert.IsFalse(Prompt(s.Model.Requests.Last()).Contains("Partial only"));
         Assert.IsTrue(events.Any(e => e.Type == "citation"));
         Assert.AreEqual(3, events.Count(e => e.Type == "usage"));
+        Assert.AreEqual(0, s.Mcp.Calls);
+    }
+
+    [TestMethod]
+    [DataRow(25, 0, 2, true)]
+    [DataRow(20, 0, 1, true)]
+    [DataRow(10, 20, 2, true)]
+    [DataRow(30, 20, 2, true)]
+    [DataRow(5, 8, 2, false)]
+    public async Task DoubleLengthUsesVisibleWordsAndAtMostOneRetry(int first, int next, int calls, bool cited)
+    {
+        using var s = new Scenario();
+        s.Model.Script = (_, _) => Cited("- **One** two three four five six seven eight nine ten.");
+        await s.Ask("Summarize the privacy policy");
+        var attempts = 0;
+        s.Model.Script = (request, _) => request.MaxTokens == KnowledgeFollowups.RewriteTokens
+            ? FakeClaudeGateway.Text("DOUBLE privacy policy")
+            : ++attempts == 2 && next == 0 ? FakeClaudeGateway.Text("UNCITED")
+            : Cited(string.Join(" ", Enumerable.Repeat("detail", attempts == 1 ? first : next)) + ".");
+        var events = await s.Ask("In twice as many words", tools: true);
+        Assert.AreEqual(calls, attempts);
+        Assert.AreEqual(cited, events.Any(e => e.Type == "citation"));
+        Assert.AreEqual(calls + 1, events.Count(e => e.Type == "usage"));
+        Assert.AreEqual("privacy policy", s.Queries.Last());
+        Assert.IsFalse(s.Model.Requests[0].LowEffort || s.Model.Requests[1].LowEffort);
+        Assert.IsTrue(s.Model.Requests.Skip(2).All(r => r.LowEffort && r.Tools == null));
+        StringAssert.Contains(s.Model.Requests.Last().System.Last()["text"]!.ToString(), "20 words");
         Assert.AreEqual(0, s.Mcp.Calls);
     }
 

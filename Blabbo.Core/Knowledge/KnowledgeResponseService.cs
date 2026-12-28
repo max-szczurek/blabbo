@@ -21,6 +21,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
     internal HostedWindow HostHistory => retrieval.HostHistory;
 
     private const string NoAnswer = "I couldn’t find an answer in the assigned documentation.";
+    private const string ExpansionLimit = "I couldn’t expand that answer within the available evidence and response limit. Which part should I explain in more detail?";
     private const string ResponseLimit = "The answer reached the response limit. Please ask about one step at a time.";
     internal const string Unavailable = "The assigned documentation is unavailable right now. Please try again after the library is ready.";
 
@@ -29,13 +30,14 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         Action<ModelUsageReceipt>? record = null, Action<string, int>? onSection = null)
     {
         string? interpretation = null;
-        bool clarify = false, transform = false;
+        bool clarify = false, transform = false, doubleLength = false;
         var evidence = await retrieval.RetrieveWithHistoryAsync(request, ct, async (prior, selected) =>
         {
             var search = await KnowledgeFollowups.ResolveAsync(claude, model, apiKey, request.Text, prior,
                 record, ct, selected);
             interpretation = selected ?? (search?.Standalone == true ? null : search?.Query);
             transform = search?.Transform == true;
+            doubleLength = search?.DoubleLength == true;
             clarify = search == null;
             return search;
         });
@@ -96,17 +98,25 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 " Give each factual sentence its own native citation, including the first one." +
                 " For unsupported questions, give the uncited refusal as usual.";
         var expanded = !request.IsPreview && options.ConversationMemory;
+        var priorWords = doubleLength ? evidence.History.Last().Words : 0;
+        var answerBudget = Math.Min(maxTokens, expanded ? 4096 : 1536);
         if (transform)
         {
-            var words = evidence.History.Last().Words;
-            // Reserve space for native citation blocks. Give the model a concrete
-            // paragraph budget rather than relying on its estimate of total length.
-            var target = Math.Min(words * 2, Math.Max(1, Math.Min(maxTokens, 4096) / 7));
-            var paragraphs = Math.Clamp(target / 50, 1, 8);
+            var length = "";
+            if (priorWords > 0)
+            {
+                // Budget for citations as well as prose. Never replace a long answer with a short summary.
+                var target = Math.Min(priorWords * 2, answerBudget / 4);
+                if (target <= priorWords) return Plain(ExpansionLimit);
+                var sections = Math.Clamp((target + 32) / 65, 1, 16);
+                length = $" Expand the preceding {priorWords}-word answer to about {target} words." +
+                    $" Write exactly {sections} distinct paragraphs of approximately {target / sections} words each, unless a different format was requested." +
+                    " Cover the main points first. Use one native citation per paragraph where supported." +
+                    " Write directly without counting or discussing the word count. Skip introductory and closing remarks.";
+            }
             instructions["text"] = instructions["text"]!.ToString() +
-                $" The user is editing the preceding answer ({words} words). Apply their requested length, format and language." +
-                $" If asked to double the length, write {paragraphs} paragraphs of about {target / paragraphs} words each," +
-                $" {target} words total. No introduction, headings or closing remarks. Cite each paragraph." +
+                " Revise the preceding answer in the requested format and language." + length +
+                " When asked to shorten, keep about half the original length." +
                 " For language changes, write the entire answer in the requested language, including labels." +
                 " Preserve the meaning and qualifications. Use the previous answer only as the text to revise." +
                 " Recheck every fact against the current excerpts. Cite with fresh native citations even when translating." +
@@ -177,8 +187,8 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         // Enter the accounting boundary before opening the provider stream.
         async IAsyncEnumerable<JsonObject> Stream(JsonArray blocks)
         {
-            var call = new ClaudeRequest(model, Math.Min(maxTokens, expanded ? 4096 : 1536),
-                [.. system, instructions], [new JsonObject { ["role"] = "user", ["content"] = blocks }], null);
+            var call = new ClaudeRequest(model, answerBudget,
+                [.. system, instructions], [new JsonObject { ["role"] = "user", ["content"] = blocks }], null) { LowEffort = doubleLength };
             await foreach (var chunk in claude.StreamAsync(call, apiKey, ct)) yield return chunk;
         }
         Task<bool> Current(CancellationToken token) => retrieval.IsCurrentAsync(request, evidence.Reads, token);
@@ -187,16 +197,27 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         // The model may repeat a previous answer without citing the current document.
         // Retry once with just the revalidated evidence and resolved question. Never
         // replay an uncited answer, repeat tools, or retry a withdrawal or stream error.
-        if (transform && reply.Text == ResponseLimit && reply.Sources.Count == 0)
+        var actual = priorWords > 0 && reply.Sources.Count > 0 ? Exchange.WordCount(reply.Text) : 0;
+        var offTarget = actual > 0 && (actual * 5 < priorWords * 8 || actual * 5 > priorWords * 12);
+        if (transform && (offTarget || (reply.Text == ResponseLimit && reply.Sources.Count == 0)))
         {
             if (!await Current(ct)) return Plain(Unavailable, reply.InputTokens, reply.OutputTokens);
             instructions = (JsonObject)instructions.DeepClone();
             instructions["text"] = instructions["text"]!.ToString() +
-                " The response budget is tight. Override length targets and finish in at most 200 words, with citations.";
-            var shorter = await ReadAnswerAsync(Stream((JsonArray)question.DeepClone()), evidence.Passages, facts, expanded, Current, null, ct,
+                (priorWords == 0 ? " Finish concisely within the response budget, with citations." :
+                    $" The last attempt {(offTarget ? $"had {actual} words" : "ran out of tokens")}." +
+                    $" Return a complete answer between {(priorWords * 8 + 4) / 5} and {priorWords * 12 / 5} words." +
+                    " Group related facts under shared citations. Avoid repetition.");
+            var revised = await ReadAnswerAsync(Stream((JsonArray)question.DeepClone()), evidence.Passages, facts, expanded, Current, null, ct,
                 receipt => record?.Invoke(receipt with { Retried = true }));
-            reply = shorter with { InputTokens = reply.InputTokens + shorter.InputTokens,
-                OutputTokens = reply.OutputTokens + shorter.OutputTokens };
+            // Both attempts checked all sources. Only keep a complete, cited expansion.
+            // Never fall back after a withdrawal, stream failure or cancellation.
+            var revisedWords = Exchange.WordCount(revised.Text);
+            var useFirst = offTarget && actual > priorWords &&
+                (revised.Sources.Count == 0 ? revised.Text is NoAnswer or ResponseLimit :
+                    revisedWords <= priorWords || Math.Abs(actual - priorWords * 2) < Math.Abs(revisedWords - priorWords * 2));
+            reply = (useFirst ? reply : revised) with { InputTokens = reply.InputTokens + revised.InputTokens,
+                OutputTokens = reply.OutputTokens + revised.OutputTokens };
         }
         else if (reply.Text == NoAnswer && reply.Sources.Count == 0 && !reply.Defer && facts.ToolCalls == 0 &&
             evidence.Reference == null && interpretation != null && evidence.History.Any(x => x.Reads is { Length: > 0 }))
@@ -217,6 +238,8 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             reply = second with { InputTokens = reply.InputTokens + second.InputTokens,
                 OutputTokens = reply.OutputTokens + second.OutputTokens, Defer = false };
         }
+        if (priorWords > 0 && reply.Sources.Count > 0 && Exchange.WordCount(reply.Text) <= priorWords)
+            return Plain(ExpansionLimit, reply.InputTokens, reply.OutputTokens);
         if (reply.Sources.Count == 0)
             return canDefer && reply.Defer ? null : reply;
 
