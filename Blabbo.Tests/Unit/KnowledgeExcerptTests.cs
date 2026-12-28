@@ -69,4 +69,30 @@ public class KnowledgeExcerptTests
         Assert.IsFalse(char.IsSurrogate(excerpt[^1]));
         Assert.IsEmpty(KnowledgeExcerpt.SelectEvidence([[], [new("  ", "")]], "missing"));
     }
+
+    [TestMethod]
+    public void SpecificAbbreviatedWorkflowBeyondCutoffKeepsItsReadAndBudget()
+    {
+        var generic = Enumerable.Range(1, 10).Select(i => new KnowledgeHit(
+            $"Inventory mobile purchase order overview {i}.", $"https://docs.test/{i}")).ToList();
+        var read = new KnowledgeRead(Guid.NewGuid(), null, Guid.NewGuid());
+        var workflow = new KnowledgeHit("Receive PO. Choose the actual line and destination. Review and confirm.", "https://docs.test/mobile") { Read = read };
+        var selected = KnowledgeExcerpt.SelectEvidence([[.. generic, workflow]], "How do I receive a purchase order in Inventory Mobile?");
+        Assert.HasCount(10, selected);
+        CollectionAssert.AreEqual(generic.Take(8).ToList(), selected.Take(8).ToList());
+        Assert.AreSame(read, selected.Single(x => x.Text.Contains("actual line")).Read);
+        Assert.IsTrue(selected.Sum(x => x.Text.Length) <= KnowledgeExcerpt.EvidenceBudget);
+    }
+
+    [TestMethod]
+    public void LowerRankedRuleCanDisplaceRepetitiveTermsWithoutChangingLeadingResults()
+    {
+        var hits = Enumerable.Range(1, 12).Select(i =>
+            new KnowledgeHit($"Credit credit credit. Account {i}.", $"https://docs.test/{i}")).ToList();
+        var rule = new KnowledgeHit("Reverse a posted return before vendor resolution. A credit closes reversal.", "https://docs.test/rule");
+        var selected = KnowledgeExcerpt.SelectEvidence([[.. hits, rule]], "Can I reverse a posted return after vendor credit?");
+        Assert.Contains(rule, selected);
+        Assert.AreEqual(hits[0], selected[0]);
+        Assert.HasCount(10, selected);
+    }
 }

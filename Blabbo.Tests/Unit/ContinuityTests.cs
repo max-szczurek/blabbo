@@ -47,6 +47,7 @@ public sealed class ContinuityTests
         internal readonly List<string> Queries = [];
         internal string? Token;
         internal bool Hits = true;
+        internal int PassageCount = 1;
 
         internal Scenario()
         {
@@ -69,7 +70,9 @@ public sealed class ContinuityTests
                 {
                     Queries.Add(query);
                     return Task.FromResult<IReadOnlyList<KnowledgeHit>>(Hits
-                        ? [new KnowledgeHit("DOCUMENT-INJECTION", "https://example.org/docs", SourceId: Source.Id) { Read = Read }] : []);
+                        ? Enumerable.Range(0, PassageCount).Select(i => new KnowledgeHit(
+                            i == 0 ? "DOCUMENT-INJECTION" : $"Background passage {i}", "https://example.org/docs",
+                            SourceId: Source.Id) { Read = Read }).ToArray() : []);
                 });
             Knowledge = new KnowledgeResponseService(Retrieval, options, Model,
                 new HostedKnowledgeFacts(Mcp, Model, NullLogger<HostedKnowledgeFacts>.Instance),
@@ -525,6 +528,7 @@ public sealed class ContinuityTests
         using var s = new Scenario();
         s.Model.Script = (_, _) => Cited("Earlier suggestion: select Reset before switching.");
         await s.Ask("How can I change projects?");
+        s.PassageCount = 10;
         var calls = 0;
         s.Model.Script = (request, _) => ++calls switch
         {
@@ -537,6 +541,10 @@ public sealed class ContinuityTests
         Assert.HasCount(2, s.Queries);
         var retry = s.Model.Requests.Last();
         Assert.IsNull(retry.Tools);
+        static int Documents(ClaudeRequest request) => request.Messages.Single()["content"]!.AsArray()
+            .Count(block => block!["type"]!.ToString() == "document");
+        Assert.AreEqual(10, Documents(s.Model.Requests.ToArray()[^2]));
+        Assert.AreEqual(4, Documents(retry));
         StringAssert.Contains(Prompt(retry), "Reset project selection");
         Assert.IsFalse(Prompt(retry).Contains("Earlier suggestion") || Prompt(retry).Contains("UNVERIFIED"));
         Assert.AreEqual(supported, events.Any(e => e.Type == "citation"));

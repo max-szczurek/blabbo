@@ -173,12 +173,15 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         {
             ct.ThrowIfCancellationRequested();
             if (!await Current(ct)) return Plain(Unavailable, reply.InputTokens, reply.OutputTokens);
-            var retry = new JsonArray(evidence.Passages.Select(p => (JsonNode?)Document(p)).ToArray())
+            // Recheck a smaller set without competing background material. Use the
+            // same ordered subset for citation indexes and retain all access checks.
+            var focused = evidence.Passages.Take(4).ToArray();
+            var retry = new JsonArray(focused.Select(p => (JsonNode?)Document(p)).ToArray())
             {
-                new JsonObject { ["type"] = "text", ["text"] = "Search interpretation: " + interpretation },
+                new JsonObject { ["type"] = "text", ["text"] = "Cite the decisive rule before applying it. Search interpretation: " + interpretation },
                 new JsonObject { ["type"] = "text", ["text"] = request.Text.Trim() }
             };
-            var second = await ReadAnswerAsync(Stream(retry), evidence.Passages, facts, expanded, Current, null, ct,
+            var second = await ReadAnswerAsync(Stream(retry), focused, facts, expanded, Current, null, ct,
                 receipt => record?.Invoke(receipt with { Retried = true }));
             reply = second with { InputTokens = reply.InputTokens + second.InputTokens,
                 OutputTokens = reply.OutputTokens + second.OutputTokens, Defer = false };
