@@ -610,11 +610,22 @@ public sealed class ContinuityTests
     }
 
     [TestMethod]
+    public void RepeatedClippingKeepsOriginalLengthButRedactionDropsIt()
+    {
+        var item = new Exchange("question", string.Concat(Enumerable.Repeat("word ", 500)), []);
+        var bound = ConversationWindow.Bound(ConversationWindow.Bound([item])).Single();
+        Assert.AreEqual(1600, bound.Answer.Length);
+        Assert.AreEqual(500, bound.Words);
+        Assert.AreEqual(0, bound.ForTools().Words);
+    }
+
+    [TestMethod]
     public void HelpIndexesPublicArticlesWithTheManual()
     {
         using var reader = new StreamReader(Blabbo.Web.Services.HelpManualWorker.OpenManual());
         var text = reader.ReadToEnd();
         StringAssert.Contains(text, "# Privacy policy");
+        StringAssert.Contains(text, "## Privacy policy — Operator access and retention");
         StringAssert.Contains(text, "Authorized Blabbo operators may access");
         StringAssert.Contains(text, "# Terms of service");
         StringAssert.Contains(text, "may incur charges on your accounts");

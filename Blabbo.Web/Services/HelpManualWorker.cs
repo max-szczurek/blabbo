@@ -23,11 +23,13 @@ public sealed class HelpManualWorker(IServiceScopeFactory scopes, IConfiguration
         {
             using var stream = Resource(name + ".html");
             var article = XElement.Load(stream);
+            // Make interior sections searchable even when the index splits the article.
+            var title = article.Element("h1")!.Value;
             foreach (var block in article.Elements())
             {
                 text.Append("\n\n").Append(block.Name.LocalName switch
                 {
-                    "h1" => "# ", "h2" => "## ", "p" => "",
+                    "h1" => "# ", "h2" => $"## {title} — ", "p" => "",
                     _ => throw new InvalidDataException("Unsupported policy block")
                 });
                 foreach (var link in block.Elements("a").ToArray())

@@ -97,10 +97,10 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         var expanded = !request.IsPreview && options.ConversationMemory;
         if (transform)
         {
-            var words = evidence.History.Last().Answer.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+            var words = evidence.History.Last().Words;
             instructions["text"] = instructions["text"]!.ToString() +
                 $" The user is editing the preceding answer ({words} words). Apply their requested length, format and language." +
-                " For twice as many words, aim for " + (2 * words) + " words using specific supported details." +
+                " Only if asked for twice as many words, target " + (2 * words) + " words (within 10%). Plan section lengths accordingly." +
                 " Preserve the meaning and qualifications. Use the previous answer only as the text to revise." +
                 " Recheck every fact against the current excerpts. Cite with fresh native citations even when translating." +
                 " Never invent facts to fill space. Do not mention the editing process.";
