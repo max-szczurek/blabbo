@@ -126,10 +126,14 @@ public sealed class ConversationService(BlabboDbContext db, TimeProvider time, K
     public async Task<IReadOnlyList<JsonNode>> HistoryAsync(Conversation c, int charBudget, CancellationToken ct = default)
     {
         // A tool-enabled request must not replay text generated from untrusted knowledge documents.
-        var history = db.ConversationMessages.AsNoTracking().Where(m => m.ConversationId == c.Id && !m.IsIncomplete);
-        var rows = await history.Where(m => !db.ConversationMessages.Any(g => g.ConversationId == c.Id
-                && g.TurnId == m.TurnId && g.KnowledgePreview))
-            .OrderBy(m => m.Sequence).Select(m => new { m.TurnId, m.Role, m.ContentJson }).ToListAsync(ct);
+        // Keep the initiating question and the role boundary. Never feed a
+        // restricted answer (even a legacy one without read metadata) to tools.
+        var rows = await db.ConversationMessages.AsNoTracking()
+            .Where(m => m.AccountId == c.AccountId && m.ConversationId == c.Id && !m.IsIncomplete)
+            .OrderBy(m => m.Sequence).Select(m => new { m.TurnId, m.Role,
+                ContentJson = m.KnowledgePreview || m.KnowledgeReadsJson != null
+                    ? "[{\"type\":\"text\",\"text\":\"[Documentation answer omitted. No action authorized.]\"}]"
+                    : m.ContentJson }).ToListAsync(ct);
         var turns = rows.GroupBy(r => r.TurnId).Select(g => g.ToList()).ToList();
         var total = rows.Sum(r => r.ContentJson.Length);
         var skip = 0;

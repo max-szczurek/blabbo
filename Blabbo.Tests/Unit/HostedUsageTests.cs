@@ -13,7 +13,7 @@ namespace Blabbo.Tests.Unit;
 [TestClass]
 public class HostedUsageTests
 {
-    private sealed class Access : IAnthropicCredentialService, IUsageService
+    internal sealed class Access : IAnthropicCredentialService, IUsageService
     {
         public long Input, Output;
         public Task<bool> TryReserveTurnAsync(Guid account, Guid agent, int cap, CancellationToken ct) => Task.FromResult(true);
@@ -33,7 +33,8 @@ public class HostedUsageTests
         public Task<CredentialView?> GetActiveAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
         public Task<SaveKeyResult> SaveKeyAsync(Guid id, string key, CancellationToken ct) => throw new NotSupportedException();
         public Task RemoveAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<CatalogView> GetCatalogAsync(Guid id, bool refresh, CancellationToken ct) => throw new NotSupportedException();
+        public async Task<CatalogView> GetCatalogAsync(Guid id, bool refresh, CancellationToken ct) =>
+            (await GetChatModelAccessAsync(id, ct))!.Catalog;
         public Task<string?> RevealActiveKeyAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> HasActiveKeyAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
         public Task MarkInvalidAsync(Guid id, string code, CancellationToken ct) => throw new NotSupportedException();
