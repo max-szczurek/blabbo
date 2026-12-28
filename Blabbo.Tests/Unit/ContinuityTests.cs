@@ -141,6 +141,9 @@ public sealed class ContinuityTests
         s.Model.Script = (_, _) => FakeClaudeGateway.Text("Cherry medium");
         await s.Ask("Can I get the second one in medium?", tools: true);
         Assert.HasCount(2, s.Queries);
+        var selection = Prompt(s.Model.Requests.Last());
+        Assert.IsFalse(selection.Contains("Return policy?") || selection.Contains("handled separately"));
+        StringAssert.Contains(selection, "second one in medium");
         s.Agent.ConcurrencyStamp = [1, 2, 3];
         s.Db.AgentKnowledgeLibraries.RemoveRange(s.Db.AgentKnowledgeLibraries);
         await s.Db.SaveChangesAsync();
@@ -209,6 +212,33 @@ public sealed class ContinuityTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task SignedCrawlSelectionRetriesAnUncitedAnswerOnce(bool supported)
+    {
+        using var s = new Scenario();
+        s.Model.Script = (_, _) => Cited("1. This page only: seed\n2. This page and its section: section\n3. Whole site: host");
+        await s.Ask("List website crawl scopes");
+        s.Model.Script = (_, _) => Cited("Includes pages in the same section.");
+        await s.Ask("Explain the second option.");
+        s.PassageCount = 10;
+        var calls = 0;
+        s.Model.Script = (_, _) => ++calls == 1 || !supported
+            ? FakeClaudeGateway.Text("UNVERIFIED") : Cited("This page only indexes the seed.");
+        var events = await s.Ask("What about the first one?");
+        Assert.AreEqual(2, calls);
+        Assert.HasCount(3, s.Queries);
+        StringAssert.StartsWith(s.Queries.Last(), "This page only ");
+        var retry = s.Model.Requests.Last();
+        Assert.IsNull(retry.Tools);
+        StringAssert.Contains(Prompt(retry), "Selected label: This page only");
+        Assert.IsFalse(Prompt(retry).Contains("UNVERIFIED"));
+        Assert.AreEqual(supported, events.Any(e => e.Type == "citation"));
+        Assert.IsFalse(events.Any(e => e.Text?.Contains("UNVERIFIED") == true));
+        Assert.IsTrue(events.Last(e => e.Type == "usage").Usage!.Retried);
+    }
+
+    [TestMethod]
     public async Task ExtendedSupportHistoryPreservesAttemptsAndCorrectionsWithNoExtraSummaryCalls()
     {
         using var s = new Scenario();
@@ -271,6 +301,12 @@ public sealed class ContinuityTests
         StringAssert.Contains(tools, "Windows 11");
         StringAssert.Contains(tools, "Reinstalled twice");
         Assert.IsFalse(tools.Contains("Restricted reply") || tools.Contains("Corrupt reply"));
+        var selection = string.Join(" ", await service.HistoryAsync(c, 8000, selectingOrdinaryItem: true));
+        StringAssert.Contains(selection, "budget $100");
+        StringAssert.Contains(selection, "Ruby is $50");
+        StringAssert.Contains(selection, "raw record");
+        Assert.IsFalse(selection.Contains("Windows 11") || selection.Contains("Reinstalled twice") ||
+            selection.Contains("Restricted reply") || selection.Contains("handled separately"));
         var safe = ConversationWindow.Data(await s.Retrieval.HistoryAsync(turn, default));
         StringAssert.Contains(safe, "Restricted reply");
         StringAssert.Contains(safe, "Ruby is $50");

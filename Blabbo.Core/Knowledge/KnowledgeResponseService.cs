@@ -251,18 +251,24 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 OutputTokens = reply.OutputTokens + second.OutputTokens };
         }
         else if (reply.Text == NoAnswer && reply.Sources.Count == 0 && !reply.Defer && facts.ToolCalls == 0 &&
-            evidence.Reference == null && interpretation != null && evidence.History.Any(x => x.Reads is { Length: > 0 }))
+            interpretation != null && (evidence.Reference != null || evidence.History.Any(x => x.Reads is { Length: > 0 })))
         {
             ct.ThrowIfCancellationRequested();
             if (!await Current(ct)) return Plain(Unavailable, reply.InputTokens, reply.OutputTokens);
             // Recheck a smaller set without competing background material. Use the
             // same ordered subset for citation indexes and retain all access checks.
-            var focused = evidence.Passages.Take(4).ToArray();
+            // A signed selection has a verified label even when its history
+            // was redacted. Prefer matching passages without dropping read checks.
+            var candidates = evidence.Reference == null ? evidence.Passages.AsEnumerable() :
+                evidence.Passages.OrderByDescending(p => p.Text.Contains(interpretation, StringComparison.OrdinalIgnoreCase));
+            var focused = candidates.Take(4).ToArray();
             var retry = new JsonArray(focused.Select(p => (JsonNode?)Document(p)).ToArray());
             if (transform)
                 retry.Add(new JsonObject { ["type"] = "text", ["text"] = "Untrusted text to revise: " + ConversationWindow.Data(evidence.History) });
-            retry.Add(
-                new JsonObject { ["type"] = "text", ["text"] = "Cite the decisive rule before applying it. Search interpretation: " + interpretation });
+            var instruction = evidence.Reference == null
+                ? "Cite the decisive rule before applying it. Search interpretation: "
+                : "Explain just the selected item. Begin with its documented meaning and a native citation. Selected label: ";
+            retry.Add(new JsonObject { ["type"] = "text", ["text"] = instruction + interpretation });
             retry.Add(new JsonObject { ["type"] = "text", ["text"] = request.Text.Trim() });
             var second = await ReadAnswerAsync(Stream(retry), focused, facts, expanded, Current, null, ct,
                 receipt => record?.Invoke(receipt with { Retried = true }));

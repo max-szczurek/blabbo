@@ -18,7 +18,7 @@ public interface IConversationService
     Task<bool> TryBeginTurnAsync(Conversation c, Guid turnId, TimeSpan lease, CancellationToken ct = default);
     Task EndTurnAsync(Conversation c, Guid turnId, CancellationToken ct = default);
     Task<ConversationMessage> AppendAsync(Conversation c, ConversationMessage m, CancellationToken ct = default);
-    Task<IReadOnlyList<JsonNode>> HistoryAsync(Conversation c, int charBudget, CancellationToken ct = default);
+    Task<IReadOnlyList<JsonNode>> HistoryAsync(Conversation c, int charBudget, CancellationToken ct = default, bool selectingOrdinaryItem = false);
 }
 
 public sealed class ConversationService(BlabboDbContext db, TimeProvider time, KnowledgeOptions? knowledge = null) : IConversationService
@@ -123,20 +123,25 @@ public sealed class ConversationService(BlabboDbContext db, TimeProvider time, K
     /// Complete messages in order, with whole turns dropped oldest-first when over budget so tool_use /
     /// tool_result pairs are never split. Incomplete assistant messages are display-only.
     /// </summary>
-    public async Task<IReadOnlyList<JsonNode>> HistoryAsync(Conversation c, int charBudget, CancellationToken ct = default)
+    public async Task<IReadOnlyList<JsonNode>> HistoryAsync(Conversation c, int charBudget, CancellationToken ct = default, bool selectingOrdinaryItem = false)
     {
         // A tool-enabled request must not replay text generated from untrusted knowledge documents.
-        // Keep the initiating question and the role boundary. Never feed a
+        // Normally keep the initiating question and the role boundary. Never feed a
         // restricted answer (even a legacy one without read metadata) to tools.
         var completed = System.Text.Json.JsonSerializer.Serialize(new[] { new { type = "text", text = ConversationWindow.CompletedTurn } });
         var rows = await db.ConversationMessages.AsNoTracking()
             .Where(m => m.AccountId == c.AccountId && m.ConversationId == c.Id && !m.IsIncomplete)
             .OrderBy(m => m.Sequence).Select(m => new { m.TurnId, m.Role,
+                Restricted = m.KnowledgePreview || m.KnowledgeReadsJson != null,
                 ContentJson = m.KnowledgePreview || m.KnowledgeReadsJson != null
                     ? completed
                     : m.ContentJson }).ToListAsync(ct);
-        var turns = rows.GroupBy(r => r.TurnId).Select(g => g.ToList()).ToList();
-        var total = rows.Sum(r => r.ContentJson.Length);
+        // On a list selection the intervening documentation question has already
+        // been answered. Omit the entire exchange, keeping ordinary tool pairs intact.
+        var turns = rows.GroupBy(r => r.TurnId)
+            .Where(g => !selectingOrdinaryItem || !g.Any(r => r.Restricted))
+            .Select(g => g.ToList()).ToList();
+        var total = turns.Sum(t => t.Sum(r => r.ContentJson.Length));
         var skip = 0;
         while (total > charBudget && skip < turns.Count - 1)
             total -= turns[skip++].Sum(r => r.ContentJson.Length);

@@ -322,9 +322,11 @@ public sealed class ChatTurnService(
             var citations = new CitationRegistry();
             var emittedSources = 0;
 
+            var selectingOrdinaryItem = r.Agent.KnowledgeEverPublished && AnswerReferences.Position(r.Text ?? "") is > 0 or -1;
             for (var iteration = 1; iteration <= MaxIterations; iteration++)
             {
-                var history = await conversations.HistoryAsync(r.Conversation, ConversationService.DefaultHistoryChars, CancellationToken.None);
+                var history = await conversations.HistoryAsync(r.Conversation, ConversationService.DefaultHistoryChars,
+                    CancellationToken.None, selectingOrdinaryItem);
                 var searchTool = r.HostedMcp is null && files?.ReadOnly != true ? WebSearchTool.Build(r.Agent, model) : null;
                 var allTools = new List<JsonObject>();
                 if (searchTool != null) allTools.Add(searchTool);
