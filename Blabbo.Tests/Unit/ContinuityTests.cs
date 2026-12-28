@@ -288,12 +288,14 @@ public sealed class ContinuityTests
         s.Model.Script = (_, _) => FakeClaudeGateway.Text(++calls == 2 ? "General answer" : "NO_DOCUMENT_MATCH");
         var events = await s.Ask("Hello");
         Assert.HasCount(2, events.Where(e => e.Type == "usage").ToList());
+        StringAssert.Contains(s.Model.Requests.First().System.Last().ToJsonString(), "NO_DOCUMENT_MATCH");
         Assert.AreEqual("General answer", events.Single(e => e.Type == "delta").Text);
         Assert.IsFalse(Prompt(s.Model.Requests.Last()).Contains("DOCUMENT-INJECTION"));
         s.Agent.KnowledgeRequired = true;
         await s.Db.SaveChangesAsync();
         events = await s.Ask("Hi");
         Assert.AreEqual(3, calls);
+        Assert.IsFalse(s.Model.Requests.Last().System.Last().ToJsonString().Contains("NO_DOCUMENT_MATCH"));
         StringAssert.Contains(events.Single(e => e.Type == "delta").Text!, "assigned documentation");
         Assert.AreEqual(30L, s.Access.Input);
     }

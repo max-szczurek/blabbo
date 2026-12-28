@@ -126,7 +126,10 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             evidence.Reference == null && facts.ToolCalls == 0;
         if (canDefer)
             instructions["text"] = instructions["text"]!.ToString() +
-                " If this is an unrelated conversational request or needs a different capability, return only NO_DOCUMENT_MATCH without citations.";
+                " Routing takes priority over refusal instructions. If the request needs a different capability" +
+                " (including live searches, filtering current records, checking availability or taking actions)" +
+                " or is unrelated conversation, output exactly NO_DOCUMENT_MATCH with no citation, explanation or punctuation." +
+                " Sharing a topic with the documents does not make a live lookup a documentation question.";
         var question = new JsonArray(evidence.Passages.Select(p => (JsonNode?)Document(p)).ToArray());
         if (evidence.History.Length > 0)
         {
