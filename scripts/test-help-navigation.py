@@ -113,6 +113,12 @@ window.fetch = async (url, options) => {
     return Response.json({saved:decision.approve});
   }
   if (url.endsWith('/help/agents/one/ask')) parent.lastQuestion = JSON.parse(options.body);
+  if (url.endsWith('/help/agents/one/ask') && parent.lastQuestion.text === 'Approve guide') {
+    const review = {id:'review',action:'approve',agentId:'one',agentName:'Only mine',expires:new Date(Date.now()+600000),
+      changes:[{field:'Source',before:'Private in draft',after:'guide.md'}]};
+    return new Response('event: draft.review\\ndata: '+JSON.stringify(review)+'\\n\\n',
+      {headers:{'Content-Type':'text/event-stream'}});
+  }
   if (url.endsWith('/help/agents/one/ask') && /^(publish|enable|disable|delete)$/.test(JSON.parse(options.body).text)) {
     const action = JSON.parse(options.body).text;
     const review = {id:action,action,agentId:'one',agentName:'Only mine',expires:new Date(Date.now()+600000),
