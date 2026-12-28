@@ -53,15 +53,23 @@ internal static class KnowledgeFollowups
             [new JsonObject { ["role"] = "user", ["content"] = payload }]);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(6));
-        var acc = new StreamingContentAccumulator();
         try
         {
-            await foreach (var chunk in gateway.StreamAsync(req, key, timeout.Token))
-                acc.Apply(chunk);
-            var query = acc.DisplayText().Trim();
-            if (acc.ErrorType != null || acc.StopReason != "end_turn" || query.Length is 0 or > 500 ||
-                query.StartsWith("CLARIFY", StringComparison.OrdinalIgnoreCase) || query.Any(char.IsControl) ||
-                acc.Blocks.Any(b => b["type"]?.ToString() is "tool_use" or "server_tool_use")) return null;
+            var query = await ReadAsync(req, false);
+            if (query != null && query.Contains('\n'))
+            {
+                // Only retry a malformed, otherwise completed response. Share the
+                // original deadline and never include the rejected text in the prompt.
+                timeout.Token.ThrowIfCancellationRequested();
+                var strict = req with { System = [new JsonObject
+                {
+                    ["type"] = "text",
+                    ["text"] = prompt + "\nReturn one line only. No alternatives or explanations. " +
+                        "For follow-ups about a prior subject, output just the standalone search question."
+                }] };
+                query = await ReadAsync(strict, true);
+            }
+            if (query == null || query.Length is 0 or > 500 || query.Any(char.IsControl)) return null;
             if (query == "NEW") return new(ConversationWindow.Clip(question.Trim(), 500), Standalone: true);
             if (query is "EDIT" or "DOUBLE") return null;
             if (query.StartsWith("DOUBLE ", StringComparison.Ordinal))
@@ -73,9 +81,21 @@ internal static class KnowledgeFollowups
         {
             return null;
         }
-        finally
+
+        async Task<string?> ReadAsync(ClaudeRequest call, bool retry)
         {
-            record?.Invoke(acc.Receipt(0, false));
+            var acc = new StreamingContentAccumulator();
+            try
+            {
+                await foreach (var chunk in gateway.StreamAsync(call, key, timeout.Token))
+                    acc.Apply(chunk);
+                var text = acc.DisplayText().Trim();
+                if (acc.ErrorType != null || acc.StopReason != "end_turn" ||
+                    text.StartsWith("CLARIFY", StringComparison.OrdinalIgnoreCase) ||
+                    acc.Blocks.Any(b => b["type"]?.ToString() is "tool_use" or "server_tool_use")) return null;
+                return text;
+            }
+            finally { record?.Invoke(acc.Receipt(0, retry)); }
         }
     }
 }

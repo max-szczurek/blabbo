@@ -73,6 +73,22 @@ public sealed class KnowledgeFollowupTests
     }
 
     [TestMethod]
+    public async Task MultilineResolutionRetriesOnceWithOriginalInputAndNoRejectedText()
+    {
+        var attempts = 0;
+        var gateway = new FakeClaudeGateway { Script = (_, _) => FakeClaudeGateway.Text(
+            ++attempts == 1 ? "NEW\nREJECTED EXPLANATION" : "Does Scan next part keep the job?") };
+        var receipts = new List<ModelUsageReceipt>();
+        var result = await KnowledgeFollowups.ResolveAsync(gateway, "haiku", "test", "Does it keep the job?",
+            [new("How do I scan parts?", "Choose Scan next part.")], receipts.Add, default);
+        Assert.AreEqual("Does Scan next part keep the job?", result?.Query);
+        Assert.HasCount(2, receipts);
+        Assert.IsTrue(receipts.Last().Retried);
+        Assert.IsNull(gateway.Requests.Last().Tools);
+        Assert.IsFalse(gateway.Requests.Last().Messages.Single().ToJsonString().Contains("REJECTED"));
+    }
+
+    [TestMethod]
     public async Task AmbiguityInvalidRewritesAndProviderFailureDoNotBecomeQueries()
     {
         var gateway = new FakeClaudeGateway();
