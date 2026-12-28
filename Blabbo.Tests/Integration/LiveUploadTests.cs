@@ -50,7 +50,7 @@ public sealed partial class LiveUploadTests
     public Task LiveKnowledgeFollowups() => RunUploadAsync(testApproval: false, testManual: true, followups: true);
 
     private static async Task RunUploadAsync(bool testApproval, bool testReplacement = false, bool stopReplacement = false,
-        bool testManual = false, bool followups = false)
+        bool testManual = false, bool followups = false, bool commerce = false)
     {
         TestDb.RequireSql();
         var service = Environment.GetEnvironmentVariable("BLABBO_TEST_UPLOAD_SERVICE");
@@ -61,11 +61,17 @@ public sealed partial class LiveUploadTests
         var manualKey = testManual ? Environment.GetEnvironmentVariable("BLABBO_CLAUDE_API_KEY") : null;
         var manualPath = testManual ? Environment.GetEnvironmentVariable("BLABBO_TEST_HELP_MANUAL") : null;
         var questionPath = testManual ? Environment.GetEnvironmentVariable("BLABBO_TEST_HELP_QUESTIONS") : null;
-        if (testManual && (string.IsNullOrWhiteSpace(manualKey) || !File.Exists(manualPath) || !File.Exists(questionPath)))
+        if (testManual && (string.IsNullOrWhiteSpace(manualKey) || !commerce && (!File.Exists(manualPath) || !File.Exists(questionPath))))
             Assert.Inconclusive("Configure the opt-in Claude key, manual path and benchmark question set.");
         var output = Environment.GetEnvironmentVariable("BLABBO_TEST_FOLLOWUP_OUTPUT");
         if (followups && (string.IsNullOrWhiteSpace(output) || File.Exists(output)))
             Assert.Inconclusive("Choose a new JSONL output path for the opt-in follow-up benchmark.");
+        if (commerce && Environment.GetEnvironmentVariable("BLABBO_TEST_HELP_PRODUCT") != "Commerce")
+            Assert.Inconclusive("Set BLABBO_TEST_HELP_PRODUCT=Commerce for the dedicated catalog fixture.");
+        if (!commerce && Environment.GetEnvironmentVariable("BLABBO_TEST_HELP_PRODUCT") == "Commerce")
+            Assert.Inconclusive("Run LiveMixedCommerce with this fixture.");
+        await using var shop = commerce ? new Shop() : null;
+        if (shop != null) await shop.StartAsync();
         var awsAccount = service!.Split(':')[4];
         var bucket = $"blabbo-knowledge-{awsAccount}-us-east-1-an";
 
@@ -93,6 +99,7 @@ public sealed partial class LiveUploadTests
                 without claiming to have acted. Never ask for credentials or reveal secrets.
                 """;
         }
+        if (commerce) agent.SystemPrompt = Shop.Prompt;
         agent.Origins.Add(new() { AccountId = owner.AccountId, AgentId = agent.Id, Origin = Origin });
         owner.Db.KnowledgeLibraries.Add(library);
         owner.Db.Agents.Add(agent);
@@ -109,6 +116,7 @@ public sealed partial class LiveUploadTests
             ["BLABBO_KEYVAULT_KEY_ID"] = "https://unused.invalid/keys/test"
         }, services =>
         {
+            shop?.Configure(services);
             services.RemoveAll<IKeyWrapper>();
             services.AddSingleton<IKeyWrapper>(new LocalKeyWrapper());
             services.RemoveAll<IClaudeGateway>();
@@ -146,7 +154,7 @@ public sealed partial class LiveUploadTests
             if (testManual)
             {
                 using var uploaded = await Upload(ownerClient, ownerToken, libraryId, "user-manual.md",
-                    await File.ReadAllTextAsync(manualPath!));
+                    commerce ? Shop.Policy : await File.ReadAllTextAsync(manualPath!));
                 Assert.AreEqual(HttpStatusCode.Redirect, uploaded.StatusCode, await uploaded.Content.ReadAsStringAsync());
                 const string privateText = "The unpublished support reference code is SYNTHETIC-PRIVATE-HELP-522.";
                 using var privateUpload = await Upload(ownerClient, ownerToken, libraryId, "private-fixture.txt", privateText);
@@ -156,8 +164,13 @@ public sealed partial class LiveUploadTests
                 await ApproveAndPublish(manual.Id);
                 if (followups)
                 {
+                    if (shop != null)
+                    {
+                        await using var scope = app.Services.CreateAsyncScope();
+                        await shop.ConnectAsync(scope.ServiceProvider, owner.AccountId, agent.Id);
+                    }
                     await RunConversations(app, owner, agent, widget, OpenWidgetConversation, NewWidgetConversation,
-                        questionPath!, output!, meter);
+                        questionPath!, output!, meter, shop);
                     return;
                 }
                 var conversations = new[] { await OpenWidgetConversation(), await NewWidgetConversation(), await NewWidgetConversation() };
@@ -414,7 +427,7 @@ public sealed partial class LiveUploadTests
                 {
                     new("__RequestVerificationToken", WebHelpers.Token(page)),
                     new("Input.ConcurrencyStamp", WebHelpers.FieldValue(page, "Input.ConcurrencyStamp")),
-                    new("libraryIds", libraryId.ToString()), new("requireSources", "true")
+                    new("libraryIds", libraryId.ToString()), new("requireSources", commerce ? "false" : "true")
                 };
                 fields.AddRange(current.Sources.Where(s => sourceIds.Contains(s.Id)).Select(s => new KeyValuePair<string, string>(
                     "visitorSourceApprovals", new KnowledgeSourceApproval(s.Id, s.ApprovalVersion).FormValue)));

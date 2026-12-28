@@ -10,11 +10,18 @@ internal static partial class KnowledgeFollowups
     internal const int RewriteTokens = 768;
 
     // This is a cost gate only. The model decides whether the subject actually changed.
-    [GeneratedRegex(@"\b(it|its|those|that|this|these|them|they|there|same|one|ones|again|instead|also|still|another|previous|next|tried|either|else|latter|former|above)\b|^(and|but|what about|how about|what if|then|why\??$|how\??$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(it|its|those|that|this|these|them|they|there|same|one|ones|again|also|still|another|previous|next|tried|either|else|latter|former|above)\b|^(and|but|what about|how about|what if|then|why\??$|how\??$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Reference();
 
+    // "Instead" alone is a weak cue. Keep short alternatives contextual, but let
+    // a fully specified new workflow reach retrieval without a rewrite veto.
+    [GeneratedRegex(@"\binstead\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Alternative();
+
     internal static bool Candidate(string text) => text.Length > 500 || Reference().IsMatch(text)
-        || (text.Length < 65 && text.Contains(" the ", StringComparison.OrdinalIgnoreCase));
+        || (text.Length < 65 && text.Contains(" the ", StringComparison.OrdinalIgnoreCase))
+        || (Alternative().IsMatch(text)
+            && text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length < 8);
 
     internal static async Task<string?> ResolveAsync(IClaudeGateway gateway, string model, string key,
         string question, Exchange[] history, Action<ModelUsageReceipt>? record, CancellationToken ct,

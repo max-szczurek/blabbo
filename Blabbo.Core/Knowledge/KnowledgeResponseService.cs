@@ -109,6 +109,11 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             instructions["text"] = instructions["text"]!.ToString() +
                 " For a walkthrough, write short standalone steps. Cite each entire step including its final period," +
                 " even when consecutive steps use the same source. Leave only whitespace between cited steps.";
+        if (expanded && !request.Agent.KnowledgeRequired &&
+            evidence.History.Any(x => x.Reads == null && AnswerReferences.Labels(x.Answer).Length > 0))
+            instructions["text"] = instructions["text"]!.ToString() +
+                " Preserve the earlier list for subsequent selection. Use prose without bullets or numbering" +
+                " for general information or policies unless the user requests a new list or steps.";
         if (evidence.Reference != null)
             instructions["text"] = instructions["text"]!.ToString() +
                 " The search interpretation is the selected list label. It may be an abbreviated name." +
@@ -146,17 +151,35 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             question.Add(new JsonObject { ["type"] = "text", ["text"] = "Search interpretation: " + interpretation });
         }
         question.Add(new JsonObject { ["type"] = "text", ["text"] = request.Text.Trim() });
-        var messages = new List<JsonNode> { new JsonObject { ["role"] = "user", ["content"] = question } };
         onWriting?.Invoke();
         // Enter the accounting boundary before opening the provider stream.
-        async IAsyncEnumerable<JsonObject> Stream()
+        async IAsyncEnumerable<JsonObject> Stream(JsonArray blocks)
         {
             var call = new ClaudeRequest(model, Math.Min(maxTokens, expanded ? 4096 : 1536),
-                [.. system, instructions], messages, null);
+                [.. system, instructions], [new JsonObject { ["role"] = "user", ["content"] = blocks }], null);
             await foreach (var chunk in claude.StreamAsync(call, apiKey, ct)) yield return chunk;
         }
-        var reply = await ReadAnswerAsync(Stream(), evidence.Passages, facts, expanded,
-            token => retrieval.IsCurrentAsync(request, evidence.Reads, token), onSection, ct, record);
+        Task<bool> Current(CancellationToken token) => retrieval.IsCurrentAsync(request, evidence.Reads, token);
+        var reply = await ReadAnswerAsync(Stream(question), evidence.Passages, facts, expanded, Current, onSection, ct, record);
+
+        // The model may repeat a previous answer without citing the current document.
+        // Retry once with just the revalidated evidence and resolved question. Never
+        // replay an uncited answer, repeat tools, or retry a withdrawal or stream error.
+        if (reply.Text == NoAnswer && reply.Sources.Count == 0 && !reply.Defer && facts.ToolCalls == 0 &&
+            evidence.Reference == null && interpretation != null && evidence.History.Any(x => x.Reads is { Length: > 0 }))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!await Current(ct)) return Plain(Unavailable, reply.InputTokens, reply.OutputTokens);
+            var retry = new JsonArray(evidence.Passages.Select(p => (JsonNode?)Document(p)).ToArray())
+            {
+                new JsonObject { ["type"] = "text", ["text"] = "Search interpretation: " + interpretation },
+                new JsonObject { ["type"] = "text", ["text"] = request.Text.Trim() }
+            };
+            var second = await ReadAnswerAsync(Stream(retry), evidence.Passages, facts, expanded, Current, null, ct,
+                receipt => record?.Invoke(receipt with { Retried = true }));
+            reply = second with { InputTokens = reply.InputTokens + second.InputTokens,
+                OutputTokens = reply.OutputTokens + second.OutputTokens, Defer = false };
+        }
         if (reply.Sources.Count == 0)
             return canDefer && reply.Defer ? null : reply;
 

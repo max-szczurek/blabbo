@@ -128,11 +128,12 @@ public sealed class ConversationService(BlabboDbContext db, TimeProvider time, K
         // A tool-enabled request must not replay text generated from untrusted knowledge documents.
         // Keep the initiating question and the role boundary. Never feed a
         // restricted answer (even a legacy one without read metadata) to tools.
+        var completed = System.Text.Json.JsonSerializer.Serialize(new[] { new { type = "text", text = ConversationWindow.CompletedTurn } });
         var rows = await db.ConversationMessages.AsNoTracking()
             .Where(m => m.AccountId == c.AccountId && m.ConversationId == c.Id && !m.IsIncomplete)
             .OrderBy(m => m.Sequence).Select(m => new { m.TurnId, m.Role,
                 ContentJson = m.KnowledgePreview || m.KnowledgeReadsJson != null
-                    ? "[{\"type\":\"text\",\"text\":\"[Documentation answer omitted. No action authorized.]\"}]"
+                    ? completed
                     : m.ContentJson }).ToListAsync(ct);
         var turns = rows.GroupBy(r => r.TurnId).Select(g => g.ToList()).ToList();
         var total = rows.Sum(r => r.ContentJson.Length);

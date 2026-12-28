@@ -25,6 +25,12 @@ The resolver's dependencies travel with the answer along with every supplied pas
 
 Optional knowledge lets a newly attached file or explicit page snapshot use the existing read-only path. For a pure live-data request the read-only planner can select ordinary execution before seeing any passages. For irrelevant evidence an exact uncited abstention can return control to ordinary execution if there was no live tool call or protected list selection. The runtime discards the document model's text. It never copies generated tool names, arguments or rewritten queries into the ordinary loop. Required grounding retains the citation and refusal policy. A single request does not combine native attachment blocks with cited document generation. For tool actions that need a name known only from a protected source, ask the user to supply it.
 
+## Follow-up and tool routing
+
+A long, self-contained workflow change ending in “instead” can go directly to search. Short alternatives and explicit references such as “it” can still use the resolver. When a resolved follow-up includes prior grounded history but the response has no valid citation, the answer service can try once more with the same current excerpts, search interpretation and original question. It omits the prior conversation and failed response. It checks access again and meters the additional generation separately. There is no second retrieval. Protected ordinal selections, executed tool calls, explicit deferrals, errors and incomplete streams skip this retry.
+
+With optional knowledge, the hosted read-only planner must explicitly mark a lookup as mixed when it needs both documents and live data. An ordinary tool request goes back to the normal agent loop before execution. That loop plans its own call using its existing permissions and approval checks. Where an ordinary list is in context, the document model is asked to answer incidental policy questions in prose. This reduces competing lists. A new list can still change what a later ordinal refers to.
+
 ## Cost and limits
 
 - Store at most 16 recent exchanges in the compact view. Keep at most 1,600 UTF-16 characters per question or answer and 8,000 total before JSON encoding. Clipping keeps both ends. For host storage, evict oldest exchanges until the encrypted token fits 16,384 characters. Heavy escaping or many source grants can reduce the usable window.

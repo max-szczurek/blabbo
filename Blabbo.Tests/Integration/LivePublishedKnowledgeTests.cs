@@ -230,6 +230,8 @@ public sealed partial class KnowledgePreviewTests
 
     internal sealed class MeasuredClaude(IClaudeGateway inner) : IClaudeGateway
     {
+        // Opt-in live benchmark only. Never log provider credentials, raw evidence or thread tokens.
+        internal List<object> Trace { get; } = [];
         public int Calls { get; private set; }
         public long Input { get; private set; }
         public long Output { get; private set; }
@@ -259,6 +261,21 @@ public sealed partial class KnowledgePreviewTests
             }
             finally
             {
+                var rewrite = request.MaxTokens == KnowledgeFollowups.RewriteTokens && request.Tools == null;
+                var blocks = request.Messages.SelectMany(m => (m["content"] as JsonArray ?? []).OfType<JsonObject>()).ToList();
+                var history = blocks.Select(x => x["text"]?.ToString()).FirstOrDefault(x =>
+                    x?.StartsWith("Conversation history: ", StringComparison.Ordinal) == true);
+                Trace.Add(new
+                {
+                    rewrite = rewrite ? usage.DisplayText() : null,
+                    contextChars = history?.Length ?? 0,
+                    evidence = blocks.Where(x => x["type"]?.ToString() == "document").Select(x =>
+                        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                            x["source"]!["content"]![0]!["text"]!.ToString())))[..16]).ToArray(),
+                    tools = request.Tools?.Count ?? 0,
+                    citations = usage.Blocks.Sum(b => (b["citations"] as JsonArray)?.Count ?? 0),
+                    usage.StopReason
+                });
                 LastStopReason = usage.StopReason;
                 Input += usage.InputTokens;
                 Output += usage.OutputTokens;

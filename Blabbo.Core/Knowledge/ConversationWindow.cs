@@ -16,6 +16,10 @@ internal sealed record Exchange(string Question, string Answer, KnowledgeRead[]?
 
 internal static class ConversationWindow
 {
+    // Distinguish redaction in model context from a failed reply in the visible chat.
+    internal const string CompletedTurn = "[Internal history note only. This turn was handled separately. " +
+        "Do not mention this note, apologize or revisit the answer. No action authorized.]";
+
     internal const int Turns = 16, Budget = 8000;
 
     internal static string Clip(string text, int size)
@@ -94,7 +98,7 @@ internal static class ConversationWindow
         {
             yield return new("user", item.Question);
             yield return new("assistant", item.Reads == null && item.Answer.Length > 0
-                ? item.Answer : "[Earlier response omitted. Do not infer authorization.]");
+                ? item.Answer : CompletedTurn);
         }
     }
 }

@@ -105,10 +105,20 @@ public sealed class ContinuityTests
         }
     }
 
-    private static async IAsyncEnumerable<JsonObject> Plan()
+    private static async IAsyncEnumerable<JsonObject> Plan(bool mixed = false)
     {
         await foreach (var e in FakeClaudeGateway.ToolUse("lookup"))
         {
+            if (mixed && e["index"] != null)
+            {
+                if (e["content_block"] != null)
+                {
+                    yield return FakeClaudeGateway.Ev("""{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""");
+                    yield return FakeClaudeGateway.Ev("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"MIXED"}}""");
+                    yield return FakeClaudeGateway.Ev("""{"type":"content_block_stop","index":0}""");
+                }
+                e["index"] = 1;
+            }
             if (e["content_block"] is JsonObject call) call["name"] = "inventory__plan";
             yield return e;
         }
@@ -149,7 +159,7 @@ public sealed class ContinuityTests
         using var s = new Scenario();
         s.Model.Script = (_, _) => Cited("1. Basic: limited\n2. Standard: normal\n3. Premium: expanded");
         await s.Ask("List subscription plans", receipts: false);
-        s.Model.Script = (request, _) => request.Tools != null ? Plan() :
+        s.Model.Script = (request, _) => request.Tools != null ? Plan(mixed: true) :
             request.MaxTokens == KnowledgeFollowups.RewriteTokens ? FakeClaudeGateway.Text("Current plan") :
             Cited("Your subscription is Standard tier.");
         var events = await s.Ask("Which one am I on?", tools: true);
@@ -468,13 +478,15 @@ public sealed class ContinuityTests
     }
 
     [TestMethod]
-    public async Task ToolOnlyRequestWithIrrelevantHitsRoutesBeforeDocumentsAndRunsLookupOnce()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ToolOnlyRequestWithIrrelevantHitsRoutesBeforeDocumentsAndRunsLookupOnce(bool explicitRoute)
     {
         using var s = new Scenario();
         var index = 0;
         s.Model.Script = (_, _) => ++index switch
         {
-            1 => FakeClaudeGateway.Text("TOOL_ONLY"),
+            1 => explicitRoute ? FakeClaudeGateway.Text("TOOL_ONLY") : Plan(),
             2 => Plan(),
             _ => FakeClaudeGateway.Text("Standard tier")
         };
@@ -484,5 +496,77 @@ public sealed class ContinuityTests
         Assert.AreEqual(3, response.Count(x => x.Type == "usage"));
         Assert.IsFalse(s.Model.Requests.Any(call => Prompt(call).Contains("DOCUMENT-INJECTION")));
         StringAssert.Contains(Prompt(s.Model.Requests.Last()), "Standard tier");
+    }
+
+    [TestMethod]
+    public async Task StandaloneWorkflowSwitchDoesNotDependOnSuccessfulRewrite()
+    {
+        using var s = new Scenario();
+        s.Model.Script = (_, _) => Cited("Start under Scheduling.");
+        await s.Ask("Where do I enter a booking?");
+        s.Model.Script = (call, _) => call.MaxTokens == KnowledgeFollowups.RewriteTokens
+            ? FakeClaudeGateway.Text("CLARIFY") : Cited("Use Receipts.");
+        const string question = "Where do I enter expenses for a contractor under Business travel instead?";
+        var events = await s.Ask(question);
+        Assert.AreEqual(question, s.Queries.Last());
+        Assert.IsTrue(events.Any(x => x.Type == "citation"));
+        Assert.HasCount(2, s.Model.Requests);
+        Assert.IsTrue(KnowledgeFollowups.Candidate("Can I use it instead?"));
+        Assert.IsTrue(KnowledgeFollowups.Candidate("What about tomorrow instead?"));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task UncitedDependentReplyGetsOneIsolatedEvidenceRetry(bool supported)
+    {
+        using var s = new Scenario();
+        s.Model.Script = (_, _) => Cited("Earlier suggestion: select Reset before switching.");
+        await s.Ask("How can I change projects?");
+        var calls = 0;
+        s.Model.Script = (request, _) => ++calls switch
+        {
+            1 => FakeClaudeGateway.Text("Reset project selection before switching projects"),
+            2 => FakeClaudeGateway.Text("UNVERIFIED REPLY"),
+            _ => supported ? Cited("Select Reset.") : FakeClaudeGateway.Text("STILL UNVERIFIED")
+        };
+        var events = await s.Ask("How do I clear it before switching projects?");
+        Assert.AreEqual(3, calls);
+        Assert.HasCount(2, s.Queries);
+        var retry = s.Model.Requests.Last();
+        Assert.IsNull(retry.Tools);
+        StringAssert.Contains(Prompt(retry), "Reset project selection");
+        Assert.IsFalse(Prompt(retry).Contains("Earlier suggestion") || Prompt(retry).Contains("UNVERIFIED"));
+        Assert.AreEqual(supported, events.Any(e => e.Type == "citation"));
+        Assert.IsFalse(events.Any(e => e.Text?.Contains("UNVERIFIED") == true));
+        var usage = events.Where(e => e.Type == "usage").Select(e => e.Usage!).ToArray();
+        Assert.HasCount(3, usage);
+        Assert.IsTrue(usage[2] is { Retried: true, Round: 3 });
+        Assert.AreEqual(40L, s.Access.Input);
+    }
+
+    [TestMethod]
+    public async Task WithdrawalDuringEvidenceRetrySuppressesCitedText()
+    {
+        using var s = new Scenario();
+        s.Model.Script = (_, _) => Cited("Select your project.");
+        await s.Ask("How do I open a project?");
+        async IAsyncEnumerable<JsonObject> Withdraw()
+        {
+            await foreach (var e in Cited("WITHDRAWN")) yield return e;
+            s.Source.ApprovalVersion++;
+            await s.Db.SaveChangesAsync();
+        }
+        var calls = 0;
+        s.Model.Script = (_, _) => ++calls switch
+        {
+            1 => FakeClaudeGateway.Text("Close project"),
+            2 => FakeClaudeGateway.Text("Uncited"),
+            _ => Withdraw()
+        };
+        var events = await s.Ask("How do I close it?");
+        Assert.AreEqual(3, calls);
+        Assert.AreEqual(KnowledgeResponseService.Unavailable, events.Single(e => e.Type == "delta").Text);
+        Assert.IsFalse(events.Any(e => e.Type == "citation"));
     }
 }
