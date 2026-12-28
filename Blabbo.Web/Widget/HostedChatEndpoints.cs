@@ -186,6 +186,7 @@ public static class HostedChatEndpoints
             return Results.Json(new { error = rejected.Message }, statusCode: rejected.Status);
 
         var handle = prepared.Handle!;
+        context.Response.Headers["X-Blabbo-Trace-Id"] = handle.TraceId.ToString();
         using var cancellation = ct.Register(handle.Cancel);
         if (hosted.Integration is not null)
         {

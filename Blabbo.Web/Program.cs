@@ -141,6 +141,9 @@ builder.Services.AddSingleton(sp => new AttachmentBlobs(
         : null));
 builder.Services.AddScoped<ManagedAttachments>();
 builder.Services.AddHostedService<Blabbo.Web.Services.AttachmentCleanup>();
+builder.Services.AddSingleton<DiagnosticWriter>();
+builder.Services.AddSingleton<ITraceSink>(sp => sp.GetRequiredService<DiagnosticWriter>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DiagnosticWriter>());
 if (!builder.Environment.IsDevelopment() &&
     !string.IsNullOrWhiteSpace(config["WEBSITE_HOSTNAME"]) &&
     !string.IsNullOrWhiteSpace(config.BlabboValue("BLABBO_KEYVAULT_KEY_ID")) &&

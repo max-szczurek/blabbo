@@ -15,6 +15,7 @@ public sealed record KnowledgeTurn(Agent Agent, string Text, VisitorSession? Ses
     string? PreviewOwner = null, HostedKnowledgeAccess? Hosted = null, IReadOnlyList<ExecutionMessage>? HostMessages = null,
     Guid? ThreadId = null, string? Continuation = null)
 {
+    internal ResponseTrace? Trace { get; init; }
     public bool IsPreview => Session?.Mode == "Preview";
 }
 
@@ -137,6 +138,8 @@ public sealed class KnowledgeRetrieval
         if (query.Length > 500) query = query[..500].TrimEnd();
         if (dependencies.Length > 0 && !await IsCurrentAsync(request, dependencies, ct))
             return new(true, true, [], []);
+        var trace = request.Trace;
+        trace?.Stage("Search knowledge");
         var passages = new List<IReadOnlyList<KnowledgeHit>>();
         var previewReads = new List<KnowledgeRead>();
         var unavailable = false;
@@ -155,21 +158,26 @@ public sealed class KnowledgeRetrieval
             {
                 if (request.IsPreview && !await IsCurrentAsync(request, [read], timeout.Token))
                     return new(true, true, [], []);
+                if (trace != null) trace.Data.Searches++;
                 var hits = await search(request.Agent.AccountId, library.Id,
                     request.Agent.DraftOfId ?? request.Agent.Id, request.Agent.Id, query, timeout.Token, forVisitors: !request.IsPreview);
                 if (request.IsPreview) previewReads.Add(read);
+                if (trace != null) trace.Data.Hits += hits.Count;
                 passages.Add(hits.Take(expanded ? KnowledgeExcerpt.FetchCount : PassageLimit).ToList());
             }
             catch (Exception ex) when (ex is KeyNotFoundException or KnowledgeInputException)
             {
+                if (trace != null) trace.Data.SearchIssue = (ex as KnowledgeInputException)?.SearchIssue ?? "retrieval_failed";
                 unavailable = true;
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
+                if (trace != null) trace.Data.SearchIssue = "search_timeout";
                 unavailable = true;
                 break;
             }
         }
+        trace?.Stage("Select and verify evidence");
         var merged = expanded ? KnowledgeExcerpt.SelectEvidence(passages, query) : Merge(passages);
         // Verify every passage that will enter the answer request, even if the model never cites it.
         if (!request.IsPreview && merged.Any(hit => hit.Read is null)) return new(true, true, [], []);

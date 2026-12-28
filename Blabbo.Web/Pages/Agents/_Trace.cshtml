@@ -1,0 +1,59 @@
+@model TracePanel
+@if (Model.Report is { } d)
+{
+    var (title, advice) = Model.Explain();
+    var elapsed = Math.Max(1, d.TotalMs);
+    <details class="response-trace" id="trace-@Model.Row.Id" open="@Model.Open">
+        <summary>Response diagnostics <span class="@(advice == null ? "trace-ok" : "trace-warning")">@title</span> <small>@d.Mode · @((d.TotalMs / 1000d).ToString("0.00")) s</small></summary>
+        @if (advice != null) { <p>@advice</p> }
+        @if (d.SearchIssue != null) { <p class="trace-warning">Search issue · @d.SearchIssue</p> }
+        <dl class="trace-grid">
+            <div><dt>Request</dt><dd>@d.Intent</dd></div>
+            <div><dt>First text</dt><dd>@(d.FirstTextMs is long ms ? $"{ms:N0} ms" : "Unavailable")</dd></div>
+            <div><dt>Model calls</dt><dd>@d.Calls.Count · @d.Calls.Count(c => c.Retry != null) retries</dd></div>
+            <div><dt>Tool calls</dt><dd>@d.Tools · @d.ToolErrors errors</dd></div>
+            @if (d.Intent != "Chat")
+            {
+                <div><dt>Knowledge context</dt><dd>@d.Included prior answers · @d.Prior exchanges considered · @d.Clipped clipped</dd></div>
+                <div><dt>Knowledge searches</dt><dd>@d.Searches · @d.Hits passages returned</dd></div>
+                <div><dt>Initial evidence</dt><dd>@d.Selected passages · @d.EvidenceChars.ToString("N0") characters</dd></div>
+                <div><dt>Evidence sources</dt><dd>@d.Sources · @d.Citations cited</dd></div>
+            }
+            @if (d.SourceVersions.Length > 0)
+            {
+                <div><dt>Source versions</dt><dd>@string.Join(", ", d.SourceVersions)</dd></div>
+            }
+            @if (d.ModelHistoryMessages.HasValue)
+            {
+                <div><dt>Initial chat messages</dt><dd>@d.ModelHistoryMessages including current request</dd></div>
+            }
+            @if (d.Words.HasValue)
+            {
+                <div><dt>Answer length</dt><dd>@(d.PreviousWords is int n ? $"{n} → " : "")@d.Words words</dd></div>
+            }
+            <div><dt>Input / output tokens</dt><dd>@d.Calls.Sum(x => (long)x.Input).ToString("N0") / @d.Calls.Sum(x => (long)x.Output).ToString("N0")</dd></div>
+            <div><dt>Cache read / write</dt><dd>@d.Calls.Sum(x => (long)x.Read) / @d.Calls.Sum(x => (long)x.Write5m + x.Write1h)</dd></div>
+            <div><dt>Estimated USD</dt><dd>@(Model.Estimate?.ToString("0.00000") ?? "Unavailable")</dd></div>
+        </dl>
+        @if (Model.Estimate.HasValue) { <p class="muted">Historical Haiku benchmark rates including search attempts. Actual charges may differ.</p> }
+        @if (d.Calls.Any(c => !c.Complete)) { <p class="trace-warning">Provider usage is incomplete. Counts may be partial.</p> }
+        <h3>Response timeline</h3>
+        @foreach (var step in d.Stages)
+        {
+            <div class="trace-stage"><span>@step.Name</span><progress value="@step.Milliseconds" max="@elapsed">@step.Milliseconds ms</progress><span>@step.Milliseconds.ToString("N0") ms</span></div>
+        }
+        @if (d.Calls.Count > 0)
+        {
+            <h3>Model requests</h3>
+            @foreach (var call in d.Calls)
+            {
+                <div class="trace-call">@call.Stage · @call.Model · @call.Input in / @call.Output out · @call.Stop @if (call.Retry != null) { <strong> · Retry · @call.Retry</strong> }</div>
+            }
+        }
+        <p class="muted">Configuration revision @d.Revision · @Model.Row.CreatedUtc.ToString("u")</p>
+        <p>Trace ID <code>@Model.Row.Id</code></p>
+        <button type="button" class="secondary copy-trace">Copy diagnostic report</button>
+        <span role="status"></span>
+        <textarea hidden readonly aria-label="Diagnostic report">@System.Text.Json.JsonSerializer.Serialize(new { traceId = Model.Row.Id, Model.Row.CreatedUtc, report = d })</textarea>
+    </details>
+}

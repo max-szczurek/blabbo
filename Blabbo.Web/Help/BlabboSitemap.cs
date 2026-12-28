@@ -57,7 +57,7 @@ public static class BlabboSitemap
         Agent("general", "General", "rename|agent name|general|description");
         Agent("embed", "Embed code", "embed|snippet|install widget|embed code", "/Agents/Embed");
         Agent("preview", "Preview", "preview|test my agent|test an agent", "/Agents/Preview");
-        Agent("transcripts", "Transcripts", "transcript|transcripts|conversations|chat history", "/Agents/Transcripts");
+        Agent("transcripts", "Conversations", "diagnostics|trace|transcript|transcripts|conversations|chat history", "/Agents/Transcripts");
         if (id != null && canPublish)
             Agent("publish-box", "Review and publish", "publish|republish|discard|publish draft");
         Add("agents", "Agents", "dashboard|agents|enable|disable|duplicate|delete agent", dashboard);

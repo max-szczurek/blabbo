@@ -50,7 +50,7 @@ curl --no-buffer "$BLABBO_URL/api/hosted-integrations/v1/$INTEGRATION_UUID/turns
   --data '{"messages":[{"role":"user","text":"Which parts are in the back room?"}]}'
 ```
 
-Omit the MCP token header for stored credentials or an integration without tools. Blabbo retains aggregate usage in this history mode. Your host stores the conversation and provides the relevant messages on the next turn.
+Omit the MCP token header for stored credentials or an integration without tools. Blabbo retains aggregate usage and, by default, up to 30 days of execution metadata in this history mode. Both history modes return an X-Blabbo-Trace-Id response header on streamed turns. Log this ID in your backend to find a response under **Agents → More actions → Conversations**. The ID grants no access. The diagnostic record excludes chat content, tool arguments and results, tokens used for authentication, user IDs and workspace IDs. Recording is best effort and independent of includeUsage. Your host stores the conversation and provides the relevant messages on the next turn.
 
 ### Follow up on a list in a knowledge answer
 

@@ -1,12 +1,30 @@
 @page "/Agents/Transcripts/{id:guid}/{conversationId:guid?}"
 @model Blabbo.Web.Pages.Agents.TranscriptsModel
-@{ ViewData["Title"] = "Transcripts"; }
+@{ ViewData["Title"] = "Conversations"; }
 <div class="row-between">
-    <h1>Transcripts: @Model.AgentName</h1>
+    <h1>Conversations · @Model.AgentName</h1>
     <span><a href="/Agents/Edit/@Model.AgentId">Back to agent</a></span>
 </div>
+<form class="trace-search" method="get" action="/Agents/Transcripts/@Model.AgentId">
+    <label>Find a response by trace ID<input name="trace" maxlength="36" placeholder="Paste a trace ID" required value="@Model.Focus" /></label>
+    <button type="submit">Find response</button>
+</form>
+@if (Model.Notice != null) { <p role="status">@Model.Notice</p> }
+<p class="muted">@(Model.Recording ? $"Response diagnostics are available for {Model.Days} days." : "Diagnostic recording is off.") Copied reports exclude message text and tool data.</p>
+<script src="~/js/conversation-trace.js" asp-append-version="true" defer></script>
 @if (Model.Selected == null)
 {
+    @if (Model.Traces.Count > 0)
+    {
+        <div class="card wide">
+            <h2>Host-managed responses</h2>
+            <p class="muted">The host keeps conversation text. Only response metadata appears here.</p>
+            @foreach (var row in Model.Traces)
+            {
+                <partial name="_Trace" model="new TracePanel(row, row.Id == Model.Focus)" />
+            }
+        </div>
+    }
     @if (Model.Conversations.Count == 0) { <p class="muted" id="transcripts-empty">No conversations yet.</p> }
     else
     {
@@ -32,12 +50,34 @@ else
 {
     <p><a href="/Agents/Transcripts/@Model.AgentId">All conversations</a> @if (Model.Previews.Contains(Model.Selected.Id)) { <span class="badge">Preview</span> }</p>
     <div class="card wide" id="transcript">
+        @{ var last = Model.Messages.GroupBy(m => m.TurnId).ToDictionary(g => g.Key, g => g.Last().Id);
+           var grouped = Model.Traces.ToLookup(t => t.TurnId); }
         @foreach (var m in Model.Messages)
         {
-            <div class="msg" data-role="@m.Role" style="margin-bottom:12px">
+            <div class="msg" data-role="@m.Role" >
                 <strong>@(m.Role == "user" ? "Visitor" : "Assistant")</strong>
                 <span class="muted">@m.CreatedUtc.ToString("HH:mm:ss") UTC</span>
-                @if (!string.IsNullOrEmpty(m.DisplayText)) { <div style="white-space:pre-wrap">@m.DisplayText</div> }
+                @{ var view = Model.Visible.GetValueOrDefault(m.Id); }
+                <div style="white-space:pre-wrap">@(view?.Text ?? (m.KnowledgeReadsJson == null ? m.DisplayText : "Source unavailable."))</div>
+                @if (view?.Citations is { Count: > 0 } sources)
+                {
+                    <p class="muted">Cited · @string.Join(" · ", sources.Select(x => x.Title))</p>
+                }
+                @if (last[m.TurnId] == m.Id && grouped.Contains(m.TurnId))
+                {
+                    @foreach (var row in grouped[m.TurnId])
+                    {
+                        <partial name="_Trace" model="new TracePanel(row, row.Id == Model.Focus)" />
+                    }
+                }
+                else if (m.Role == "assistant" && !grouped.Contains(m.TurnId))
+                {
+                    <details class="response-trace">
+                        <summary>Response diagnostics <small>Saved message only</small></summary>
+                        <p>@m.ModelId · @m.InputTokens input / @m.OutputTokens output tokens · @m.StopReason</p>
+                        <p class="muted">No execution trace available. Recent traces can take a moment to appear.</p>
+                    </details>
+                }
             </div>
         }
     </div>

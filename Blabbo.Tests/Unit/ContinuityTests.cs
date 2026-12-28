@@ -29,6 +29,49 @@ public sealed class ContinuityTests
         }
     }
 
+    private sealed class Sink : ITraceSink
+    {
+        public bool Enabled { get; set; } = true;
+        public bool Fail { get; set; }
+        public List<TurnDiagnostic> Rows { get; } = [];
+        public void Submit(TurnDiagnostic row)
+        {
+            if (Fail) throw new IOException();
+            Rows.Add(row);
+        }
+    }
+
+    [TestMethod]
+    public async Task DiagnosticsAreOptionalAndNeverPersistHostTextOrDisruptAnswers()
+    {
+        var sink = new Sink();
+        using var s = new Scenario(sink);
+        var count = 0;
+        s.Model.Script = (_, _) => ++count == 1
+            ? FakeClaudeGateway.Text(string.Concat(Enumerable.Repeat("UNVERIFIED ", 50)))
+            : Cited("CONFIDENTIAL ANSWER");
+        await s.Ask("PRIVATE INPUT", receipts: false);
+        var row = sink.Rows.Single();
+        Assert.IsNull(row.ConversationId);
+        Assert.IsNull(row.TurnId);
+        foreach (var secret in new[] { "PRIVATE", "UNVERIFIED", "CONFIDENTIAL", "DOCUMENT-INJECTION", s.Thread.ToString(), s.Host.User.ToString() })
+            Assert.IsFalse(row.Payload.Contains(secret));
+        var d = TraceReport.Read(row.Payload)!;
+        Assert.AreEqual("Missing citation", d.Calls.Last().Retry);
+        Assert.AreEqual(2, d.Calls.Count);
+        Assert.AreEqual(1, d.Searches);
+        Assert.AreEqual("grounded", d.Outcome);
+        Assert.AreEqual(d.TotalMs, d.Stages.Sum(x => x.Milliseconds));
+        sink.Fail = true;
+        s.Token = null;
+        Assert.AreEqual("done", (await s.Ask("Question")).Last().Type);
+        sink.Enabled = false;
+        sink.Fail = false;
+        s.Token = null;
+        Assert.AreEqual("done", (await s.Ask("Question")).Last().Type);
+        Assert.HasCount(1, sink.Rows);
+    }
+
     private sealed class Scenario : IDisposable
     {
         internal readonly BlabboDbContext Db = new(new DbContextOptionsBuilder<BlabboDbContext>()
@@ -49,7 +92,7 @@ public sealed class ContinuityTests
         internal bool Hits = true;
         internal int PassageCount = 1;
 
-        internal Scenario()
+        internal Scenario(ITraceSink? sink = null)
         {
             var owner = new Account { OwnerUserId = "owner" };
             Agent = new Agent { AccountId = owner.Id, Status = "Enabled", KnowledgeEverPublished = true };
@@ -78,7 +121,7 @@ public sealed class ContinuityTests
                 new HostedKnowledgeFacts(Mcp, Model, NullLogger<HostedKnowledgeFacts>.Instance),
                 NullLogger<KnowledgeResponseService>.Instance);
             Service = new HostedExecutionService(Model, Mcp, Access, new SkillService(Db, clock),
-                Access, new(clock), clock, Knowledge, NullLogger<HostedExecutionService>.Instance);
+                Access, new(clock), clock, Knowledge, NullLogger<HostedExecutionService>.Instance, sink);
         }
 
         internal async Task<List<ExecutionEvent>> Ask(string text, bool tools = false, bool receipts = true,
@@ -712,7 +755,8 @@ public sealed class ContinuityTests
     [DataRow(5, 8, 2, false)]
     public async Task DoubleLengthUsesVisibleWordsAndAtMostOneRetry(int first, int next, int calls, bool cited)
     {
-        using var s = new Scenario();
+        var sink = new Sink();
+        using var s = new Scenario(sink);
         s.Model.Script = (_, _) => Cited("- **One** two three four five six seven eight nine ten.");
         await s.Ask("Summarize the privacy policy");
         var attempts = 0;
@@ -724,6 +768,13 @@ public sealed class ContinuityTests
         Assert.AreEqual(calls, attempts);
         Assert.AreEqual(cited, events.Any(e => e.Type == "citation"));
         Assert.AreEqual(calls + 1, events.Count(e => e.Type == "usage"));
+        var report = TraceReport.Read(sink.Rows.Last().Payload)!;
+        Assert.AreEqual("Expand previous answer", report.Intent);
+        Assert.AreEqual(10, report.PreviousWords);
+        Assert.AreEqual(1, report.Included);
+        Assert.AreEqual(calls + 1, report.Calls.Count);
+        Assert.AreEqual(calls - 1, report.Calls.Count(x => x.Retry == "Expansion length"));
+        Assert.IsFalse(sink.Rows.Last().Payload.Contains("privacy policy"));
         Assert.AreEqual("privacy policy", s.Queries.Last());
         Assert.IsFalse(s.Model.Requests[0].LowEffort || s.Model.Requests[1].LowEffort);
         Assert.IsTrue(s.Model.Requests.Skip(2).All(r => r.LowEffort && r.Tools == null));

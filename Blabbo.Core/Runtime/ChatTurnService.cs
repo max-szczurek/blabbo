@@ -23,6 +23,7 @@ public sealed record TurnRejection(int Status, string Code, string Message);
 public sealed class TurnHandle(Guid turnId, ChannelReader<WidgetEvent> events, CancellationTokenSource cts)
 {
     public Guid TurnId { get; } = turnId;
+    public Guid TraceId { get; } = Guid.CreateVersion7();
     public ChannelReader<WidgetEvent> Events { get; } = events;
     public Task Completion { get; internal set; } = Task.CompletedTask;
     public void Cancel() { try { cts.Cancel(); } catch (ObjectDisposedException) { } }
@@ -68,7 +69,7 @@ public sealed class ChatTurnService(
     ActiveTurnRegistry registry,
     ManagedAttachments attachments,
     TimeProvider time,
-    ILogger<ChatTurnService> logger) : IChatTurnService
+    ILogger<ChatTurnService> logger, ITraceSink? diagnostics = null) : IChatTurnService
 {
     public const int MaxIterations = 8;
     public const int MaxToolCallsPerTurn = 10;
@@ -204,10 +205,31 @@ public sealed class ChatTurnService(
         {
             lock (output) output.TryWrite(new WidgetEvent("usage", new()) { HostedUsage = receipt });
         }
-        var meter = new TurnUsage(r.IncludeUsage && r.HostedKnowledge?.IntegrationId != null ? Report : null);
+        var trace = diagnostics?.Enabled == true ? new ResponseTrace(diagnostics, r.Agent, handle.TraceId,
+            r.HostedKnowledge != null ? "Blabbo-managed" : r.Session.Mode == "Preview" ? "Preview" : "Widget",
+            r.Conversation.Id, turnId) : null;
+        var meter = new TurnUsage(receipt =>
+        {
+            trace?.Record(receipt);
+            if (r.IncludeUsage && r.HostedKnowledge?.IntegrationId != null) Report(receipt);
+        });
         int searches = 0, toolCalls = 0;
 
-        void Emit(string name, JsonObject data) { lock (output) output.TryWrite(new WidgetEvent(name, data)); }
+        void Emit(string name, JsonObject data)
+        {
+            lock (output)
+            {
+                if (name is "text.delta" or "knowledge.section") trace?.FirstText();
+                if (name == "tool.failed") trace?.ToolError();
+                if (name == "citation" && trace != null) trace.Data.Citations++;
+                output.TryWrite(new WidgetEvent(name, data));
+            }
+        }
+        void Fail(string code)
+        {
+            trace?.Outcome(code);
+            EmitError(output, code);
+        }
 
         try
         {
@@ -226,7 +248,7 @@ public sealed class ChatTurnService(
             {
                 await using var knowledgeScope = scopes.CreateAsyncScope();
                 var knowledge = knowledgeScope.ServiceProvider.GetRequiredService<KnowledgeResponseService>();
-                var access = new KnowledgeTurn(r.Agent, r.Text, r.Session, r.Conversation, r.PreviewOwnerUserId, r.HostedKnowledge);
+                var access = new KnowledgeTurn(r.Agent, r.Text, r.Session, r.Conversation, r.PreviewOwnerUserId, r.HostedKnowledge) { Trace = trace };
                 void Progress(string stage)
                 {
                     if (r.HostedKnowledge is null)
@@ -244,6 +266,7 @@ public sealed class ChatTurnService(
                     meter.Record, r.StreamKnowledgeSections ? Section : null);
                 if (answer is not null)
                 {
+                    trace?.Knowledge(answer);
                     if (answer.Sources.Count > 0) Progress("verifying");
                     toolCalls += answer.ToolCalls;
                     var content = new JsonObject { ["type"] = "text", ["text"] = answer.Text };
@@ -260,6 +283,7 @@ public sealed class ChatTurnService(
                     if (answer.Reads is { } reads &&
                         !await knowledgeScope.ServiceProvider.GetRequiredService<KnowledgeRetrieval>().IsCurrentAsync(access, reads, ct))
                     {
+                        trace?.Outcome("access_changed");
                         Emit("text.delta", new JsonObject { ["text"] = KnowledgeResponseService.Unavailable });
                         Emit("message.completed", new JsonObject { ["messageId"] = message.Id, ["stopReason"] = "end_turn" });
                         return;
@@ -327,6 +351,7 @@ public sealed class ChatTurnService(
             {
                 var history = await conversations.HistoryAsync(r.Conversation, ConversationService.DefaultHistoryChars,
                     CancellationToken.None, selectingOrdinaryItem);
+                if (trace != null) trace.Data.ModelHistoryMessages ??= history.Count;
                 var searchTool = r.HostedMcp is null && files?.ReadOnly != true ? WebSearchTool.Build(r.Agent, model) : null;
                 var allTools = new List<JsonObject>();
                 if (searchTool != null) allTools.Add(searchTool);
@@ -337,6 +362,7 @@ public sealed class ChatTurnService(
                     modelHistory = fileContext.Attach(modelHistory);
                     allTools.Add(AttachmentContext.Tool);
                 }
+                trace?.Stage("Generate answer");
                 var request = new ClaudeRequest(model.ModelId, maxTokens, system, modelHistory,
                     allTools.Count == 0 ? null : allTools);
                 var retry = iteration == retryIteration;
@@ -378,15 +404,17 @@ public sealed class ChatTurnService(
                 {
                     await PersistAssistantAsync(r, turnId, model, acc, incomplete: true);
                     persistedPartial = true;
-                    EmitError(output, acc.ErrorType is "overloaded_error" or "rate_limit_error" ? "busy" : "upstream_error");
+                    Fail(acc.ErrorType is "overloaded_error" or "rate_limit_error" ? "busy" : "upstream_error");
                     return;
                 }
 
+                trace?.Stage("Save response");
                 var msg = await PersistAssistantAsync(r, turnId, model, acc, incomplete: false);
                 if (acc.StopReason == "pause_turn") continue;
                 var toolUses = acc.ClientToolUses();
                 if (acc.StopReason == "tool_use" && toolUses.Count > 0)
                 {
+                    trace?.Stage("Run tools");
                     var outcomes = new ToolOutcome?[toolUses.Count];
                     using var gate = new SemaphoreSlim(MaxParallelTools);
                     await Task.WhenAll(toolUses.Select(async (t, i) =>
@@ -424,6 +452,7 @@ public sealed class ChatTurnService(
                     if (outcomes.Any(o => o!.IsPending))
                     {
                         await approvals.ParkAsync(toolCtx, toolUses.Select((t, i) => new ParkedResult(t["id"]?.GetValue<string>() ?? "", t["name"]?.GetValue<string>() ?? "", outcomes[i]!)).ToList(), CancellationToken.None);
+                        trace?.Outcome("awaiting_approval");
                         foreach (var o in outcomes.Where(o => o!.IsPending))
                             Emit("approval.required", new JsonObject
                             {
@@ -445,18 +474,19 @@ public sealed class ChatTurnService(
                     continue;
                 }
 
+                trace?.Outcome(acc.StopReason == "max_tokens" ? "output_limit" : acc.StopReason == null ? "interrupted" : "answered");
                 Emit("message.completed", new JsonObject { ["messageId"] = msg.Id, ["stopReason"] = acc.StopReason });
                 return;
             }
 
-            EmitError(output, "iteration_limit");
+            Fail("iteration_limit");
         }
         catch (OperationCanceledException)
         {
             if (acc != null && !persistedPartial && acc.DisplayText().Length > 0)
                 await PersistAssistantAsync(r, turnId, model, acc, incomplete: true);
             if (deadline.IsCancellationRequested && !cts.IsCancellationRequested)
-                EmitError(output, "timeout");
+                Fail("timeout");
             else
                 Emit("message.completed", new JsonObject { ["stopReason"] = "cancelled", ["incomplete"] = true });
         }
@@ -468,21 +498,21 @@ public sealed class ChatTurnService(
             if (e.IsWebSearchDisabled)
             {
                 logger.LogWarning("Web search is disabled for the Anthropic organization behind agent {Agent}", r.Agent.Id);
-                EmitError(output, "agent_unavailable");
+                Fail("agent_unavailable");
             }
             else if (e.IsAuth)
             {
                 await credentials.MarkInvalidAsync(r.Agent.AccountId, "messages_" + e.StatusCode, CancellationToken.None);
-                EmitError(output, "agent_unavailable");
+                Fail("agent_unavailable");
             }
-            else EmitError(output, e.IsBusy ? "busy" : "upstream_error");
+            else Fail(e.IsBusy ? "busy" : "upstream_error");
         }
         catch (Exception e)
         {
             logger.LogError(e, "Turn {Turn} failed", turnId);
             if (acc != null && !persistedPartial && acc.DisplayText().Length > 0)
                 try { await PersistAssistantAsync(r, turnId, model, acc, incomplete: true); } catch { }
-            EmitError(output, "internal_error");
+            Fail("internal_error");
         }
         finally
         {
@@ -492,6 +522,7 @@ public sealed class ChatTurnService(
                 await conversations.EndTurnAsync(r.Conversation, turnId, CancellationToken.None);
             }
             catch (Exception e) { logger.LogError(e, "Turn cleanup failed for {Turn}", turnId); }
+            trace?.Finish(toolCalls);
             registry.Remove(r.Conversation.Id, handle);
             output.TryWrite(new WidgetEvent("done", new JsonObject()));
             output.TryComplete();

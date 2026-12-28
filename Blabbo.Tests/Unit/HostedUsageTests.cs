@@ -84,7 +84,7 @@ public class HostedUsageTests
         content.Apply(JsonNode.Parse("""
             {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":18}}
             """)!.AsObject());
-        Assert.AreEqual(new ModelUsageReceipt(2, "resolved", 100, 18, 40, 20, 10, true, true), content.Receipt(2, true));
+        Assert.AreEqual(new ModelUsageReceipt(2, "resolved", 100, 18, 40, 20, 10, true, true) { Stop = "tool_use" }, content.Receipt(2, true));
     }
 
     [TestMethod]

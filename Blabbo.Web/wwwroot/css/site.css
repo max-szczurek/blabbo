@@ -228,3 +228,25 @@ textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 #knowledge-feedback { margin: 10px 0; }
 .knowledge-progress { margin: 12px 0; }
 .knowledge-progress summary { color: var(--link); }
+
+/* Conversation inspector */
+.trace-search {display:flex; align-items:end; flex-wrap:wrap; gap:12px; margin:18px 0}
+.trace-search label {max-width:100%; width:24rem; margin:0}
+.trace-search input {margin:4px 0 0; width:100%}
+#transcript .msg {padding:1rem 0; overflow-wrap:anywhere}
+#transcript .msg + .msg {border-top:1px solid var(--line)}
+.response-trace {background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:12px 16px; margin:12px 0; overflow-wrap:anywhere}
+.response-trace summary {cursor:pointer; font-weight:600}
+.response-trace summary span, .response-trace summary small {margin-left:10px}
+.response-trace small, .trace-grid dt {color:var(--muted); font-weight:400}
+.trace-ok {color:var(--green)}
+.trace-warning {color:var(--yellow)}
+.trace-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:8px; overflow:hidden}
+.trace-grid div {padding:12px; background:var(--surface)}
+.trace-grid dt {font-size:.86rem}
+.trace-grid dd {margin:4px 0 0; font-weight:600}
+.trace-stage {display:grid; grid-template-columns:minmax(94px,1fr) 2fr 80px; align-items:center; gap:10px; font-variant-numeric:tabular-nums; font-size:.9rem}
+.trace-stage progress {accent-color:var(--accent); width:100%; height:10px}
+.trace-stage span:last-child {text-align:right}
+.trace-call {padding:6px 0; border-bottom:1px solid var(--line)}
+.response-trace textarea[hidden] {display:none}

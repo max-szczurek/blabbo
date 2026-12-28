@@ -43,10 +43,12 @@ public static class HostedExecutionEndpoints
 
         var (tools, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(ctx, ct, body.AllowedMcpTools);
         if (error is not null) return error;
+        var traceId = Guid.CreateVersion7();
+        ctx.Response.Headers["X-Blabbo-Trace-Id"] = traceId.ToString();
         return await StreamAsync(ctx, (emit, cancellation) =>
             execution.RunAsync(hosted.Agent, hosted.User, hosted.Workspace, body.ReadOnly ? tools!.AsReadOnly() : tools!,
                 messages, emit, cancellation, pageContext, attachments, hosted.KnowledgeAccess("Host"), body.ThreadId, body.Continuation,
-                includeUsage: body.IncludeUsage && hosted.Integration is not null), ct);
+                includeUsage: body.IncludeUsage && hosted.Integration is not null, traceId: traceId), ct);
     }
 
     internal static async Task<IResult> StreamAsync(HttpContext ctx,

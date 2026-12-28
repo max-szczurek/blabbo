@@ -7,6 +7,7 @@ namespace Blabbo.Core.Knowledge;
 
 public sealed record HostedFactResult(IReadOnlyList<string> Facts, int InputTokens, int OutputTokens, int ToolCalls)
 {
+    internal int Errors { get; init; }
     internal bool ToolOnly { get; init; }
 }
 
@@ -52,6 +53,7 @@ public sealed class HostedKnowledgeFacts(IMcpGateway mcp, IClaudeGateway claude,
 
         var facts = new List<string>();
         var calls = 0;
+        var errors = 0;
         if (plan.ErrorType == null && plan.StopReason == "tool_use")
         {
             foreach (var call in plan.ClientToolUses().Take(2))
@@ -69,15 +71,17 @@ public sealed class HostedKnowledgeFacts(IMcpGateway mcp, IClaudeGateway claude,
                 {
                     calls++;
                     var result = await mcp.CallToolAsync(access, tool.UpstreamName, hosted.Bind(args), deadline.Token);
+                    if (result.IsError) errors++;
                     if (!result.IsError && !string.IsNullOrWhiteSpace(result.Text))
                         facts.Add(result.Text[..Math.Min(result.Text.Length, 2000)]);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
+                    errors++;
                     log.LogWarning("Read-only knowledge lookup failed ({ErrorType}).", ex.GetType().Name);
                 }
             }
         }
-        return new(facts, plan.InputTokens, plan.OutputTokens, calls);
+        return new(facts, plan.InputTokens, plan.OutputTokens, calls) { Errors = errors };
     }
 }

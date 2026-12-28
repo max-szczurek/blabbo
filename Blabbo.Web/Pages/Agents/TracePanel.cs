@@ -1,0 +1,38 @@
+using Blabbo.Core.Data;
+using Blabbo.Core.Runtime;
+
+namespace Blabbo.Web.Pages.Agents;
+
+public sealed record TracePanel(TurnDiagnostic Row, bool Open)
+{
+    public TraceReport? Report { get; } = TraceReport.Read(Row.Payload);
+
+    // Same historical assumptions as the three-mode benchmark. Never extrapolate
+    // unknown model prices or treat missing usage as zero.
+    public decimal? Estimate => Report is { Calls.Count: > 0 } d &&
+        d.Calls.All(c => c.Complete && c.Model == "claude-haiku-5-5" && c.Write1h == 0)
+        ? d.Calls.Sum(c => .10m*c.Input + .50m*c.Output + .01m*c.Read + .125m*c.Write5m) / 1_000_000
+            + d.Searches * .001m : null;
+
+    public (string Title, string? Advice) Explain() => Report?.Outcome switch
+    {
+        "grounded" => ("Answered with citations", null),
+        "answered" => ("Answered", null),
+        "uncited" => ("No verified citation", "An answer was withheld. Check that an approved document directly answers the question and test it in Preview."),
+        "no_evidence" => ("No supporting evidence", "Check assigned libraries, indexing status and published approvals."),
+        "clarify" => ("Clarification requested", "Restate the topic or name the item to resolve the reference."),
+        "access_changed" => ("Source access changed", "Review the latest approvals before asking again."),
+        "library_limit" => ("Library search limit reached", "The library can search again after midnight UTC."),
+        "deployment_limit" => ("Site search limit reached", "Review the daily retrieval budget or wait until midnight UTC."),
+        "daily_limit" or "rate_limited" => ("Usage limit reached", "Review the agent’s message limits."),
+        "output_limit" => ("Response limit reached", "Check maximum output tokens or request a smaller section."),
+        "iteration_limit" => ("Tool limit reached", "Check for repeated calls or narrow the request."),
+        "awaiting_approval" => ("Waiting for approval", "Review the requested action in chat."),
+        "agent_unavailable" => ("Agent unavailable", "Check the saved credential and configured model."),
+        "unavailable" or "retrieval_failed" or "search_timeout" => ("Knowledge unavailable", "Check library readiness, source access and service health."),
+        "busy" or "upstream_error" => ("Provider error", "Check provider availability and usage limits."),
+        "timeout" => ("Timed out", "Inspect the slowest stage and check external services."),
+        "internal_error" => ("Request failed", "Use the trace ID to investigate the failure."),
+        _ => ("Interrupted", "Check the connection or retry the question.")
+    };
+}

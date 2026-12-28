@@ -374,7 +374,7 @@ Open **Agents → Edit → Tools**. For a discovered MCP connection, check **Use
 
 For custom HTTP tools, find the **HTTP tools** table, select **Use** and **Enabled**, and verify the **Requires confirmation** column. For MCP, tools that change data or lack a read-only declaration require confirmation by default. For HTTP tools, methods other than GET require confirmation by default. Review the actual behavior before changing that policy. A visitor sees an approval card before a tool requiring confirmation runs. If the visitor denies the request the pending operation is skipped. Never make a public tool depend on the widget origin for authorization. Limit the upstream credential and exposed records.
 
-Choose **Save tools to draft**, test in **Preview** and publish. Check **Transcripts** when diagnosing a call. A public widget uses the configured connection identity. For personalized or sensitive data, use a hosted integration with trusted server authentication and per-request authorization. Widget tool permissions and hosted tool permissions are configured separately.
+Choose **Save tools to draft**, test in **Preview** and publish. Check **Conversations** when diagnosing a call. A public widget uses the configured connection identity. For personalized or sensitive data, use a hosted integration with trusted server authentication and per-request authorization. Widget tool permissions and hosted tool permissions are configured separately.
 
 ## Embed chat on a website
 
@@ -458,7 +458,17 @@ Consume `text/event-stream`. Ignore keep-alive comment lines. Treat `status` as 
 
 ## Inspect history and operate safely
 
-Open **Agents → More actions → Transcripts**. Pick a conversation to see stored messages and **Tool executions** with the exposed tool name, status, time, duration and available input or result details. Preview conversations have a badge. Cross-check errors against the agent's published settings and tool service logs. Host-owned histories are retained by the host application. For managed history, access depends on the conversation scope. A fresh widget chat or clearing browser storage may open a new session without deleting prior server-side data.
+Open **Agents → More actions → Conversations** (formerly Transcripts). Pick a conversation to see stored messages and **Tool executions** with the exposed tool name, status, time, duration and available input or result details. Preview conversations have a badge. Cross-check errors against the agent's published settings and tool service logs. Host-owned histories are retained by the host application. For managed history, access depends on the conversation scope. A fresh widget chat or clearing browser storage may open a new session without deleting prior server-side data.
+
+### Inspect response diagnostics
+
+Open a conversation and expand **Response diagnostics** below a reply. For example, ask “Can you summarize the privacy policy?” and follow with “In twice as many words.” Check whether the second request says **Expand previous answer**, whether a prior answer was included and whether the answer cited a source. First text measures time from execution start to the first answer text or verified section, excluding admission checks and network delivery. The timeline shows elapsed time per stage. A retry can explain extra latency or token usage. Citations show evidence was used and do not guarantee correctness.
+
+Use **Find response** with the trace ID from a report or the streaming response header `X-Blabbo-Trace-Id`. Host-managed turns show metadata only, most recent first. **Copy diagnostic report** copies execution metrics without transcript content, tool arguments, source text or user identifiers. The original conversation and tool details may contain private information. Share only the report with trusted support. Older messages, expired traces and missing reports show available message totals only. Reload if a new trace is still being saved.
+
+For missing citations, check that an approved, published source answers the question. For a search limit, check whether the library or site budget is exhausted. Those limits reset at midnight UTC. A provider failure or timeout calls for checking service health. For an output limit, try a narrower question or review model settings.
+
+Operators can disable capture with `Blabbo__Diagnostics__Enabled=false` or set `Blabbo__Diagnostics__RetentionDays` from 1 to 30 (default 30). Cleanup runs hourly. Recording is best effort. With complete Haiku 5.5 usage the estimate uses historical benchmark rates per million tokens ($0.10 input, $0.50 output, $0.01 cache read and $0.125 short cache write), plus $0.001 per search attempt. Other rates, incomplete usage and long cache writes show unavailable. Infrastructure, tools and storage are excluded.
 
 For rollout, first test the saved draft. Then publish and verify from a fresh signed-out visitor or a correctly scoped host backend. For an urgent pause, disable the agent, revoke a compromised key or choose **Withdraw visitor access everywhere** for sensitive material as appropriate. Check shared impact before editing a connection, skill or HTTP tool. Keep private data, visitor messages and credentials out of public bug reports.
 
