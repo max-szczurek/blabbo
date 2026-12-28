@@ -82,11 +82,13 @@
     var editable = library.State is not ("Syncing" or "Deleting");
     var canUpload = editable || library.State == "Syncing" && library.SyncSourceId is not null;
     var queued = library.Sources.Any(s => s.SyncQueued);
-    var tracking = library.State == "Syncing" || queued && library.State != "Deleting";
+    var tracking = library.State is "Syncing" or "Deleting" || queued;
     var state = Blabbo.Core.Knowledge.KnowledgeStatus.Library(library);
     var syncStatus = string.Join('|', library.State, state, library.SyncRequestId, library.LastSuccessfulSyncUtc, library.Failure,
         string.Join('|', library.Sources.OrderBy(x => x.Id).Select(x =>
             $"{x.Id}:{x.SyncQueued}:{x.CompletedSyncRequestId}:{x.LastSuccessfulSyncUtc:o}:{x.SyncFailure}")));
+    var affected = Model.AffectedAgents[library.Id];
+    var impact = affected.Length == 0 ? "No agents assigned." : "Affected agents (draft or published): " + string.Join(", ", affected);
     var assigned = Model.Agents.Where(x => Model.Assignments.Any(a => a.AgentId == x.Id && a.LibraryId == library.Id)).ToList();
     <section class="card" id="library-@library.Id" data-knowledge-library="@library.Id" data-sync-status="@syncStatus" data-track-sync="@(tracking ? "true" : null)">
         <div class="row-between">
@@ -95,6 +97,7 @@
         </div>
         <h3 id="visibility-@library.Id" data-help-source="visibility">Sources</h3>
         <p class="muted">Sources start private. Approve each source in the agent’s Knowledge tab, then publish the draft.</p>
+        <p class="muted">Replacing text or a file, refreshing a document link or recrawling a website requires fresh approval and publication for that source. Updating the entire library recrawls every website and temporarily pauses answers from this library.</p>
         <ul>
             @foreach (var source in library.Sources.OrderBy(x => x.DocumentName ?? x.SeedUrl))
             {
@@ -116,7 +119,7 @@
                         }
                         @if (source.DocumentState == "Removing")
                         {
-                            <span class="muted">Removal pending update</span>
+                            <span class="muted">Removing document from the index</span>
                         }
                         else if (source.DocumentState == "Uploading")
                         {
@@ -163,15 +166,6 @@
                                     </form>
                                 </details>
                             }
-                            <details>
-                                <summary>Remove document</summary>
-                                <form method="post" asp-page-handler="DeleteDocument">
-                                    <input type="hidden" name="libraryId" value="@library.Id" />
-                                    <input type="hidden" name="sourceId" value="@source.Id" />
-                                    <label><input type="checkbox" name="confirm" value="true" required /> Remove the file and its indexed content.</label>
-                                    <button type="submit" class="danger">Remove document</button>
-                                </form>
-                            </details>
                         }
                     }
                     else
@@ -190,6 +184,26 @@
                     @{ var approvedAgents = Model.ApprovedAgents[source.Id]; }
                     <span class="badge">@(approvedAgents.Length == 0 ? "Private" : $"Approved in draft or published settings for {approvedAgents.Length} agent(s)")</span>
                     <p class="error" data-sync-display="@($"error-{source.Id}")" hidden="@(source.SyncFailure is null)">@source.SyncFailure</p>
+                    @if (editable && source.DocumentState != "Removing" && (source.Kind == KnowledgeSource.Website || Model.CanUpload))
+                    {
+                        var website = source.Kind == KnowledgeSource.Website;
+                        var action = website ? "Remove website" : "Remove document";
+                        <details>
+                            <summary>@action</summary>
+                            <form method="post" asp-page-handler="@(website ? "DeleteWebsite" : "DeleteDocument")">
+                                <input type="hidden" name="libraryId" value="@library.Id" />
+                                <input type="hidden" name="sourceId" value="@source.Id" />
+                                <p>@impact</p>
+                                @if (approvedAgents.Length > 0)
+                                {
+                                    <p>Agents losing approval for this source: @string.Join(", ", approvedAgents)</p>
+                                }
+                                <p>This removes only this source from preview and visitor answers. Other sources keep their approvals. Previously delivered answers may still exist.</p>
+                                <label><input type="checkbox" name="confirm" value="true" required /> Remove <strong>@(source.DocumentName ?? source.SeedUrl)</strong> and its indexed content from Blabbo.</label>
+                                <button type="submit" class="danger">@action</button>
+                            </form>
+                        </details>
+                    }
                     @if (approvedAgents.Length > 0 && source.DocumentState != "Removing")
                     {
                         <details>
@@ -232,7 +246,7 @@
                     </select>
                     <p class="muted">For the whole site, enter its home page.</p>
                     <label><input type="checkbox" name="permission" value="true" required /> I have permission to index this public content.</label>
-                    <p class="muted">Adding a source withdraws the library’s visitor approvals. Update the library, then review the visitor sources for each published agent.</p>
+                    <p class="muted">New sources start private. Existing sources keep their approvals.</p>
                     <button type="submit" class="secondary">Add website</button>
                 </form>
             </details>
@@ -345,7 +359,9 @@
                 <summary>Delete library</summary>
                 <form method="post" asp-page-handler="Delete">
                     <input type="hidden" name="libraryId" value="@library.Id" />
-                    <label><input type="checkbox" name="confirm" value="true" required /> Delete the indexed sources and all library assignments.</label>
+                    <p>@impact</p>
+                    <p>All @library.Sources.Count sources will become unavailable to these agents. This cannot be undone.</p>
+                    <label><input type="checkbox" name="confirm" value="true" required /> Delete <strong>@library.Name</strong>, its indexed sources and all library assignments.</label>
                     <button class="danger" type="submit">Delete library</button>
                 </form>
             </details>

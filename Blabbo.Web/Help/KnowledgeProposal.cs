@@ -165,17 +165,8 @@ internal sealed record KnowledgeProposal(string Action, string Name, string? Pag
         var library = catalog.Libraries.SingleOrDefault(l => l.Id == LibraryId);
         IReadOnlyList<string> errors;
         var ids = selected.Libraries.ToList();
-        // Existing library mutations invalidate sibling approvals. Never silently disturb
-        // another draft or published agent while performing a one-source review.
-        async Task GuardGrants()
-        {
-            if (library != null && await db.AgentKnowledgeLibraries.AnyAsync(x => x.AccountId == owner &&
-                x.LibraryId == library.Id && (x.VisitorGrantId != null || x.VisitorSourceGrantsJson != null), ct))
-                throw new KnowledgeInputException("This library has existing approvals. Use Knowledge to review the impact first.");
-        }
         if (Action == "add_page")
         {
-            await GuardGrants();
             await libraries.QueueHelpPageAsync(owner, LibraryId, Name, Page!, ct);
             return;
         }
