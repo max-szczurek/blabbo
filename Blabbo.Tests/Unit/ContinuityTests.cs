@@ -224,7 +224,7 @@ public sealed class ContinuityTests
         foreach (var text in new[] { "Repair failed", "Device A", "Correction, device B", "Offline only" })
             await s.Ask(text);
         await s.Ask("That failed too, what else?");
-        Assert.HasCount(10, s.Model.Requests);
+        Assert.HasCount(14, s.Model.Requests);
         foreach (var call in s.Model.Requests.TakeLast(2))
         {
             var data = Prompt(call);
@@ -288,7 +288,7 @@ public sealed class ContinuityTests
     {
         using var s = new Scenario();
         var calls = 0;
-        s.Model.Script = (_, _) => FakeClaudeGateway.Text(++calls == 2 ? "General answer" : "NO_DOCUMENT_MATCH");
+        s.Model.Script = (_, _) => FakeClaudeGateway.Text(++calls switch { 2 => "General answer", 3 => "NEW", _ => "NO_DOCUMENT_MATCH" });
         var events = await s.Ask("Hello");
         Assert.HasCount(2, events.Where(e => e.Type == "usage").ToList());
         StringAssert.Contains(s.Model.Requests.First().System.Last().ToJsonString(), "NO_DOCUMENT_MATCH");
@@ -297,10 +297,10 @@ public sealed class ContinuityTests
         s.Agent.KnowledgeRequired = true;
         await s.Db.SaveChangesAsync();
         events = await s.Ask("Hi");
-        Assert.AreEqual(3, calls);
+        Assert.AreEqual(4, calls);
         Assert.IsFalse(s.Model.Requests.Last().System.Last().ToJsonString().Contains("NO_DOCUMENT_MATCH"));
         StringAssert.Contains(events.Single(e => e.Type == "delta").Text!, "assigned documentation");
-        Assert.AreEqual(30L, s.Access.Input);
+        Assert.AreEqual(40L, s.Access.Input);
     }
 
     [TestMethod]
@@ -317,11 +317,12 @@ public sealed class ContinuityTests
         Assert.IsTrue(receipts[1] is { Complete: true, Retried: true, Round: 2 });
         Assert.AreEqual(10L, s.Access.Input);
         s.Hits = true;
-        s.Model.Script = (_, ct) => FakeClaudeGateway.Gated(Task.FromException(new IOException()), ct);
+        s.Model.Script = (request, ct) => request.MaxTokens == KnowledgeFollowups.RewriteTokens
+            ? FakeClaudeGateway.Text("NEW") : FakeClaudeGateway.Gated(Task.FromException(new IOException()), ct);
         events = await s.Ask("Explain pricing");
         Assert.AreEqual("error", events.Last().Type);
-        Assert.IsTrue(events.Single(e => e.Type == "usage").Usage is { Input: 10, Complete: false });
-        Assert.AreEqual(20L, s.Access.Input);
+        Assert.IsTrue(events.Last(e => e.Type == "usage").Usage is { Input: 10, Complete: false });
+        Assert.AreEqual(30L, s.Access.Input);
         Assert.IsFalse(events.Any(e => e.Type == "delta"));
     }
 
@@ -504,20 +505,19 @@ public sealed class ContinuityTests
     }
 
     [TestMethod]
-    public async Task StandaloneWorkflowSwitchDoesNotDependOnSuccessfulRewrite()
+    public async Task StandaloneWorkflowSwitchPreservesOriginalQuery()
     {
         using var s = new Scenario();
         s.Model.Script = (_, _) => Cited("Start under Scheduling.");
         await s.Ask("Where do I enter a booking?");
         s.Model.Script = (call, _) => call.MaxTokens == KnowledgeFollowups.RewriteTokens
-            ? FakeClaudeGateway.Text("CLARIFY") : Cited("Use Receipts.");
+            ? FakeClaudeGateway.Text("NEW") : Cited("Use Receipts.");
         const string question = "Where do I enter expenses for a contractor under Business travel instead?";
         var events = await s.Ask(question);
         Assert.AreEqual(question, s.Queries.Last());
         Assert.IsTrue(events.Any(x => x.Type == "citation"));
-        Assert.HasCount(2, s.Model.Requests);
-        Assert.IsTrue(KnowledgeFollowups.Candidate("Can I use it instead?"));
-        Assert.IsTrue(KnowledgeFollowups.Candidate("What about tomorrow instead?"));
+        Assert.HasCount(3, s.Model.Requests);
+        Assert.IsFalse(Prompt(s.Model.Requests.Last()).Contains("Start under Scheduling"));
     }
 
     [TestMethod]
@@ -578,5 +578,46 @@ public sealed class ContinuityTests
         Assert.AreEqual(3, calls);
         Assert.AreEqual(KnowledgeResponseService.Unavailable, events.Single(e => e.Type == "delta").Text);
         Assert.IsFalse(events.Any(e => e.Type == "citation"));
+    }
+
+    [TestMethod]
+    [DataRow("In twice as many words")]
+    [DataRow("Plus court")]
+    [DataRow("日本語で")]
+    [DataRow("As a table")]
+    public async Task AnswerEditsRecheckEvidenceAndNeverInvokeTools(string edit)
+    {
+        using var s = new Scenario();
+        s.Model.Script = (_, _) => Cited("Account data is retained for support.");
+        await s.Ask("Summarize the privacy policy");
+        s.Model.Script = (request, _) => request.MaxTokens == KnowledgeFollowups.RewriteTokens
+            ? FakeClaudeGateway.Text("EDIT privacy policy retention") : Cited("Revised policy summary.");
+        var events = await s.Ask(edit, tools: true);
+        Assert.AreEqual("privacy policy retention", s.Queries.Last());
+        var answer = s.Model.Requests.Last();
+        StringAssert.Contains(Prompt(answer), "Account data is retained");
+        StringAssert.Contains(Prompt(answer), "DOCUMENT-INJECTION");
+        Assert.IsTrue(events.Any(e => e.Type == "citation"));
+        Assert.IsTrue(s.Model.Requests.All(x => x.Tools == null));
+        Assert.AreEqual(0, s.Mcp.Calls);
+        Assert.AreEqual(2, events.Count(e => e.Type == "usage"));
+        s.Source.ApprovalVersion++;
+        await s.Db.SaveChangesAsync();
+        events = await s.Ask("Shorter", tools: true);
+        Assert.HasCount(2, s.Queries);
+        Assert.IsFalse(Prompt(s.Model.Requests.Last()).Contains("Revised policy summary"));
+        Assert.IsFalse(events.Any(e => e.Type == "citation"));
+    }
+
+    [TestMethod]
+    public void HelpIndexesPublicArticlesWithTheManual()
+    {
+        using var reader = new StreamReader(Blabbo.Web.Services.HelpManualWorker.OpenManual());
+        var text = reader.ReadToEnd();
+        StringAssert.Contains(text, "# Privacy policy");
+        StringAssert.Contains(text, "Authorized Blabbo operators may access");
+        StringAssert.Contains(text, "# Terms of service");
+        StringAssert.Contains(text, "may incur charges on your accounts");
+        Assert.IsFalse(text.Contains("asp-page="));
     }
 }

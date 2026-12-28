@@ -1,3 +1,5 @@
+using System.Text;
+using System.Xml.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using Blabbo.Core.Knowledge;
@@ -7,7 +9,34 @@ namespace Blabbo.Web.Services;
 public sealed class HelpManualWorker(IServiceScopeFactory scopes, IConfiguration config, IHttpClientFactory clients,
     ILogger<HelpManualWorker> log) : BackgroundService
 {
-    public static Stream OpenManual() => typeof(Program).Assembly.GetManifestResourceStream("Blabbo.UserManual.md")!;
+    // The published download and the indexed document must have exactly the same digest.
+    // Policy articles are static HTML shared with the public pages, never a network fetch.
+    private static readonly Lazy<byte[]> Manual = new(BuildManual);
+    public static Stream OpenManual() => new MemoryStream(Manual.Value, writable: false);
+
+    private static byte[] BuildManual()
+    {
+        static Stream Resource(string name) => typeof(Program).Assembly.GetManifestResourceStream("Blabbo." + name)!;
+        using var reader = new StreamReader(Resource("UserManual.md"));
+        var text = new StringBuilder(reader.ReadToEnd().TrimEnd());
+        foreach (var name in new[] { "Privacy", "Terms" })
+        {
+            using var stream = Resource(name + ".html");
+            var article = XElement.Load(stream);
+            foreach (var block in article.Elements())
+            {
+                text.Append("\n\n").Append(block.Name.LocalName switch
+                {
+                    "h1" => "# ", "h2" => "## ", "p" => "",
+                    _ => throw new InvalidDataException("Unsupported policy block")
+                });
+                foreach (var link in block.Elements("a").ToArray())
+                    link.ReplaceWith(new XText($"[{link.Value}]({link.Attribute("href")!.Value})"));
+                text.Append(block.Value);
+            }
+        }
+        return Encoding.UTF8.GetBytes(text.Append('\n').ToString());
+    }
     public string State { get; private set; } = config["Blabbo:Help:ManualSlots"] == null ? "disabled" : "pending";
     public bool? PreviousVerified { get; private set; }
     public string? Digest { get; private set; }

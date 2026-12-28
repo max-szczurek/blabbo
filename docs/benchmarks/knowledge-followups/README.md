@@ -4,7 +4,7 @@ See the [fixed-budget evidence benchmark](selection.md) for the latest three-mod
 
 Conversational retrieval is enabled by default for published knowledge agents. Set `Blabbo__Knowledge__ConversationMemory=false` to disable it globally. The original pilot allowlist no longer applies. Existing library access, approval, identity and model restrictions still apply.
 
-Published agents use a [bounded conversation window](../../conversation-continuity.md). A likely follow-up can use revalidated prior replies as well as user questions. Short standalone requests generally skip rewriting. The English cue detector also sends questions longer than 500 characters to the resolver, which sees the first and last 2,000 characters and has a 768-token output budget. Verified list references use a label directly. Rerun all three modes before comparing this version to the historical results below.
+Published agents use a [bounded conversation window](../../conversation-continuity.md). A likely follow-up can use revalidated prior replies as well as user questions. Short first questions generally skip rewriting. Subsequent messages and opening questions longer than 500 characters go to the resolver, which sees the first and last 2,000 characters and has a 768-token output budget. Verified list references use a label directly. Rerun all three modes before comparing this version to the historical results below.
 
 ## Paired comparison
 

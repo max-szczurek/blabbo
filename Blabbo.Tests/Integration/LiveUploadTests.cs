@@ -153,8 +153,10 @@ public sealed partial class LiveUploadTests
             var ownerToken = WebHelpers.Token(await ownerClient.GetStringAsync("/Knowledge"));
             if (testManual)
             {
+                var useEmbedded = Environment.GetEnvironmentVariable("BLABBO_TEST_HELP_PRODUCT") == "BlabboEmbedded";
+                using var manualReader = useEmbedded ? new StreamReader(Blabbo.Web.Services.HelpManualWorker.OpenManual()) : null;
                 using var uploaded = await Upload(ownerClient, ownerToken, libraryId, "user-manual.md",
-                    commerce ? Shop.Policy : await File.ReadAllTextAsync(manualPath!));
+                    commerce ? Shop.Policy : manualReader != null ? await manualReader.ReadToEndAsync() : await File.ReadAllTextAsync(manualPath!));
                 Assert.AreEqual(HttpStatusCode.Redirect, uploaded.StatusCode, await uploaded.Content.ReadAsStringAsync());
                 const string privateText = "The unpublished support reference code is SYNTHETIC-PRIVATE-HELP-522.";
                 using var privateUpload = await Upload(ownerClient, ownerToken, libraryId, "private-fixture.txt", privateText);
