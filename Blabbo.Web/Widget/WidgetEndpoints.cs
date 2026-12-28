@@ -253,6 +253,7 @@ public static class WidgetEndpoints
 
     private static async Task<IResult> StreamAsync(TurnHandle handle, HttpContext ctx)
     {
+        ctx.Response.Headers["X-Blabbo-Trace-Id"] = handle.TraceId.ToString();
         ctx.RequestAborted.Register(handle.Cancel);
         var res = ctx.Response;
         res.StatusCode = 200;

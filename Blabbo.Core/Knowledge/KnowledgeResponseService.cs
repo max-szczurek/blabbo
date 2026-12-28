@@ -26,22 +26,54 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
     private const string ResponseLimit = "The answer reached the response limit. Please ask about one step at a time.";
     internal const string Unavailable = "The assigned documentation is unavailable right now. Please try again after the library is ready.";
 
+    internal static string ResultCode(KnowledgeReply reply, TraceReport data) => reply.Text switch
+    {
+        Unavailable when data.Calls.LastOrDefault()?.Stop is "error" or "unknown" => "upstream_error",
+        Unavailable => data.SearchIssue ?? "unavailable",
+        ExpansionLimit or ResponseLimit => "output_limit",
+        NoAnswer => data.Selected == 0 ? "no_evidence" : "uncited",
+        _ => reply.Sources.Count > 0 ? "grounded" : "clarify"
+    };
+
     public async Task<KnowledgeReply?> TryAnswerAsync(KnowledgeTurn request, string model, string apiKey, int maxTokens,
         IReadOnlyList<JsonObject> system, CancellationToken ct, HostedMcpTurn? hostedTools = null, Action? onWriting = null,
         Action<ModelUsageReceipt>? record = null, Action<string, int>? onSection = null)
     {
+        var trace = request.Trace;
+        trace?.Stage("Check knowledge access");
         string? interpretation = null;
         bool clarify = false, transform = false, doubleLength = false;
         var evidence = await retrieval.RetrieveWithHistoryAsync(request, ct, async (prior, selected) =>
         {
+            trace?.Stage("Resolve follow-up");
             var search = await KnowledgeFollowups.ResolveAsync(claude, model, apiKey, request.Text, prior,
                 record, ct, selected);
             interpretation = selected ?? (search?.Standalone == true ? null : search?.Query);
             transform = search?.Transform == true;
             doubleLength = search?.DoubleLength == true;
             clarify = search == null;
+            if (trace != null)
+            {
+                trace.Data.Prior = prior.Length;
+                trace.Data.Intent = clarify ? "Clarification" : selected != null ? "List selection" :
+                    doubleLength ? "Expand previous answer" : transform ? "Edit previous answer" :
+                    search!.Standalone ? "New topic" : "Follow-up";
+                if (transform) trace.Data.PreviousWords = prior.LastOrDefault()?.Words;
+            }
             return search;
         });
+        if (trace != null && evidence.Engaged)
+        {
+            var d = trace.Data;
+            if (d.Intent == "Chat") d.Intent = "Knowledge question";
+            d.Included = evidence.History.Count(x => x.Answer.Length > 0);
+            d.Clipped = evidence.History.Count(x => x.OriginalWords != null && x.Words > Exchange.WordCount(x.Answer));
+            d.Selected = evidence.Passages.Count;
+            d.EvidenceChars = evidence.Passages.Sum(p => p.Text.Length);
+            var sources = evidence.Passages.GroupBy(p => p.Read?.SourceId ?? p.SourceId ?? p.DocumentId).ToArray();
+            d.Sources = sources.Length;
+            d.SourceVersions = sources.Select(g => g.First().Read?.SourceVersion).OfType<int>().ToArray();
+        }
         if (transform && evidence.Clarify) return Plain("Which answer should I revise? Please restate the question so I can check the current sources.");
         if (evidence.Clarify) return Plain("Which item do you mean? Please include its name so I can check the current documentation.");
         if (clarify) return Plain("Which item or feature do you mean? Please include its name in your question.");
@@ -59,6 +91,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             {
                 // A host without a valid envelope cannot inject prior messages into the planner.
                 var safe = MemoryEnabled && request.Conversation == null ? HostHistory.Open(request) : evidence.History;
+                trace?.Stage("Plan and check live data");
                 facts = await liveFacts.ReadAsync(hostedTools, request.Text, model, apiKey,
                     token => retrieval.IsCurrentAsync(request, evidence.Reads, token), ct, record,
                     safe.Length == 0 ? null : ConversationWindow.Data(safe.Select(x => x.ForTools())),
@@ -70,6 +103,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             }
             if (!await retrieval.IsCurrentAsync(request, evidence.Reads, ct))
                 return Plain(Unavailable, facts.InputTokens, facts.OutputTokens, facts.ToolCalls);
+            for (int i = 0; i < facts.Errors; i++) trace?.ToolError();
             if (facts.ToolOnly) return null;
         }
 
@@ -198,6 +232,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             await foreach (var chunk in claude.StreamAsync(call, apiKey, ct)) yield return chunk;
         }
         Task<bool> Current(CancellationToken token) => retrieval.IsCurrentAsync(request, evidence.Reads, token);
+        trace?.Stage("Generate cited answer");
         var reply = await ReadAnswerAsync(Stream(question), evidence.Passages, facts, expanded, Current, onSection, ct, record);
 
         if (priorWords > 0) reply = FitExpansion(reply, priorWords);
@@ -224,6 +259,8 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                     StringComparison.Ordinal);
             }
             instructions["text"] = retryPrompt;
+            if (trace != null) trace.Retry = offTarget ? "Expansion length" : "Output limit";
+            trace?.Stage("Retry edit");
             var revised = await ReadAnswerAsync(Stream((JsonArray)question.DeepClone()), evidence.Passages, facts, expanded, Current, null, ct,
                 receipt => record?.Invoke(receipt with { Retried = true }));
             // Both attempts checked all sources. Only keep a complete, cited expansion.
@@ -252,6 +289,8 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             retry.Add(new JsonObject { ["type"] = "text",
                 ["text"] = "Start with the decisive documented fact or step and attach a native document citation to it." +
                     " Use one concise paragraph with citations for each additional claim. If unsupported, abstain." });
+            if (trace != null) trace.Retry = "Missing citation";
+            trace?.Stage("Retry with focused evidence");
             var second = await ReadAnswerAsync(Stream(retry), focused, facts, expanded, Current, null, ct,
                 receipt => record?.Invoke(receipt with { Retried = true }));
             reply = second with { InputTokens = reply.InputTokens + second.InputTokens,
@@ -277,12 +316,15 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 : "Explain just the selected item. Begin with its documented meaning and a native citation. Selected label: ";
             retry.Add(new JsonObject { ["type"] = "text", ["text"] = instruction + interpretation });
             retry.Add(new JsonObject { ["type"] = "text", ["text"] = request.Text.Trim() });
+            if (trace != null) trace.Retry = "Missing citation";
+            trace?.Stage("Retry with focused evidence");
             var second = await ReadAnswerAsync(Stream(retry), focused, facts, expanded, Current, null, ct,
                 receipt => record?.Invoke(receipt with { Retried = true }));
             if (priorWords > 0) second = FitExpansion(second, priorWords);
             reply = second with { InputTokens = reply.InputTokens + second.InputTokens,
                 OutputTokens = reply.OutputTokens + second.OutputTokens, Defer = false };
         }
+        trace?.Stage("Finalize citations");
         if (priorWords > 0 && reply.Sources.Count > 0 && Exchange.WordCount(reply.Text) <= priorWords)
             return Plain(ExpansionLimit, reply.InputTokens, reply.OutputTokens);
         if (reply.Sources.Count == 0)

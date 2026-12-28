@@ -31,7 +31,14 @@ public sealed class StreamingContentAccumulator(CitationRegistry? citations = nu
     public ModelUsageReceipt Receipt(int round, bool retried) =>
         new(round, ModelId, InputTokens, OutputTokens, CacheReadTokens, _write5m, _write1h,
             _hasInput && _hasFinalOutput && ModelId is { Length: > 0 } && ErrorType is null &&
-            StopReason is not null && CacheWriteTokens == _write5m + _write1h && WebSearchRequests == 0, retried);
+            StopReason is not null && CacheWriteTokens == _write5m + _write1h && WebSearchRequests == 0, retried)
+        {
+            Stop = ErrorType != null ? "error" : StopReason switch
+            {
+                "end_turn" or "max_tokens" or "tool_use" or "pause_turn" or "stop_sequence" or "refusal" => StopReason,
+                _ => "unknown"
+            }
+        };
 
     public JsonObject? BlockAt(int index) => _blocks.GetValueOrDefault(index);
 

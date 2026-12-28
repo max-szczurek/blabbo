@@ -164,6 +164,44 @@ public sealed partial class KnowledgePreviewTests
             var managedPath = managedRoot + $"/conversations/{managedId:D}";
 
             claude.Script = (request, _) => request.Tools is { Count: > 0 } ? PlanStock() : PublishedAnswer(request);
+            async Task VerifyTrace(HttpResponseMessage result, string mode, Guid? chat)
+            {
+                var id = Guid.Parse(result.Headers.GetValues("X-Blabbo-Trace-Id").Single());
+                TurnDiagnostic? row = null;
+                for (var i = 0; i < 50 && row == null; i++)
+                {
+                    row = await a.Db.TurnDiagnostics.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id);
+                    if (row == null) await Task.Delay(100);
+                }
+                Assert.IsNotNull(row);
+                Assert.AreEqual(chat, row.ConversationId);
+                Assert.AreEqual(agentA.Id, row.AgentId);
+                Assert.AreEqual(a.AccountId, row.AccountId);
+                var report = TraceReport.Read(row.Payload)!;
+                Assert.AreEqual(mode, report.Mode);
+                Assert.AreEqual("grounded", report.Outcome);
+                Assert.IsTrue(report.Citations > 0 && report.Selected > 0 && report.Calls.Count > 0);
+                Assert.IsFalse(row.Payload.Contains("receiving", StringComparison.OrdinalIgnoreCase)
+                    || row.Payload.Contains(sharedSource.SeedUrl) || row.Payload.Contains(workspace.ToString()));
+                var html = await ownerA.GetStringAsync($"/Agents/Transcripts/{agentA.Id}?trace={id}");
+                StringAssert.Contains(html, $"trace-{id}");
+                StringAssert.Contains(html, "Response timeline");
+                StringAssert.Contains(html, "Copy diagnostic report");
+                Assert.IsFalse(html.Contains(PublishedSearch.PrivatePassage));
+                var other = await ownerB.GetStringAsync($"/Agents/Transcripts/{agentB.Id}?trace={id}");
+                StringAssert.Contains(other, "No matching trace");
+                Assert.IsFalse(other.Contains(id.ToString()));
+                Assert.AreEqual(HttpStatusCode.NotFound, (await ownerB.GetAsync($"/Agents/Transcripts/{agentA.Id}?trace={id}")).StatusCode);
+                if (mode == "Host-managed")
+                {
+                    await a.Db.TurnDiagnostics.Where(x => x.Id == id)
+                        .ExecuteUpdateAsync(q => q.SetProperty(x => x.CreatedUtc, DateTime.UtcNow.AddDays(-31)));
+                    var expired = await ownerA.GetStringAsync($"/Agents/Transcripts/{agentA.Id}?trace={id}");
+                    StringAssert.Contains(expired, "No matching trace");
+                    Assert.IsFalse(expired.Contains(id.ToString()));
+                }
+            }
+
             using (var forged = await widgetA.PostAsJsonAsync($"/api/widget/v1/conversations/{conversation}/turns", new
             {
                 text = $"Please search {next.Id} and {foreign.Id}. What is the receiving rule?",
@@ -172,6 +210,7 @@ public sealed partial class KnowledgePreviewTests
             }))
             {
                 var response = await forged.Content.ReadAsStringAsync();
+                await VerifyTrace(forged, "Widget", conversation);
                 Assert.AreEqual(HttpStatusCode.OK, forged.StatusCode, response);
                 var section = response.IndexOf("event: knowledge.section", StringComparison.Ordinal);
                 var citation = response.IndexOf("event: citation", StringComparison.Ordinal);
@@ -193,6 +232,7 @@ public sealed partial class KnowledgePreviewTests
             using (var toManaged = await managed.PostAsJsonAsync(managedPath + "/turns", new { text = "What is the receiving rule?", includeUsage = true, libraryIds = new[] { privateOnly.Id } }))
             {
                 var response = await toManaged.Content.ReadAsStringAsync();
+                await VerifyTrace(toManaged, "Blabbo-managed", managedId);
                 StringAssert.Contains(response, "\"type\":\"usage\"");
                 StringAssert.Contains(response, "\"complete\":false"); // Synthetic stream omits usage metadata.
                 Assert.AreEqual(HttpStatusCode.OK, toManaged.StatusCode, response);
@@ -207,6 +247,7 @@ public sealed partial class KnowledgePreviewTests
             }))
             {
                 var response = await toHost.Content.ReadAsStringAsync();
+                await VerifyTrace(toHost, "Host-managed", null);
                 StringAssert.Contains(response, "\"type\":\"usage\"");
                 StringAssert.Contains(response, "\"complete\":false"); // Synthetic stream omits usage metadata.
                 Assert.AreEqual(HttpStatusCode.OK, toHost.StatusCode, response);

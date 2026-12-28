@@ -50,7 +50,7 @@ else
                     <summary aria-label="More actions for @a.Name">•••</summary>
                     <div class="action-dropdown">
                         <a data-help-agent="tools" href="/Agents/Tools/@a.Id">Tools</a>
-                        <a data-help-agent="transcripts" href="/Agents/Transcripts/@a.Id">Transcripts</a>
+                        <a data-help-agent="transcripts" href="/Agents/Transcripts/@a.Id">Conversations</a>
                         <a data-help-agent="embed" href="/Agents/Embed/@a.Id">Embed</a>
                         <form method="post" asp-page-handler="Duplicate" asp-route-id="@a.Id"><button class="link" type="submit">Duplicate</button></form>
                         @if (a.HasPublished)

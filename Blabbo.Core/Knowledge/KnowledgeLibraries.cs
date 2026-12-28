@@ -9,6 +9,7 @@ namespace Blabbo.Core.Knowledge;
 
 public sealed class KnowledgeInputException(string message) : Exception(message)
 {
+    internal string? SearchIssue { get; init; }
     internal bool ReservationConflict { get; init; }
 }
 
@@ -535,7 +536,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
                     (SELECT 1 FROM dbo.KnowledgeRetrievalDaily WITH (UPDLOCK, HOLDLOCK) WHERE DayUtc = {day})
                     INSERT dbo.KnowledgeRetrievalDaily (DayUtc, Requests) VALUES ({day}, 1);
                 """, ct);
-            if (reserved != 1) throw new KnowledgeInputException("Knowledge search has reached the deployment's daily limit.");
+            if (reserved != 1) throw new KnowledgeInputException("Knowledge search has reached the deployment's daily limit.") { SearchIssue = "deployment_limit" };
             var spent = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE dbo.KnowledgeLibraryUsage WITH (UPDLOCK, HOLDLOCK)
                     SET Requests = CASE WHEN DayUtc = {day} THEN Requests + 1 ELSE 1 END, DayUtc = {day}
@@ -546,7 +547,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
                     WHERE AccountId = {accountId} AND LibraryId = {libraryId})
                     INSERT dbo.KnowledgeLibraryUsage (AccountId, LibraryId, DayUtc, Requests) VALUES ({accountId}, {libraryId}, {day}, 1);
                 """, ct);
-            if (spent != 1) throw new KnowledgeInputException("The library reached its daily search limit.");
+            if (spent != 1) throw new KnowledgeInputException("The library reached its daily search limit.") { SearchIssue = "library_limit" };
             await transaction.CommitAsync(ct);
         }
 
