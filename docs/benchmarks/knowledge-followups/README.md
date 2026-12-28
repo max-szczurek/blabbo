@@ -1,6 +1,6 @@
 # Knowledge follow-ups
 
-See [contextual answer edits and policies](context.md) for the latest three-mode results, the [fixed-budget evidence benchmark](selection.md) for the matched baseline, the [Inventory and Commerce replay](replay.md) for the previous run and [Phase 4 long conversations](long-conversations.md) for the original baseline, questions and grading rules.
+See [longer knowledge answers](length.md) for the latest three-mode results, [contextual edits and policies](context.md) for the previous run, the [fixed-budget evidence benchmark](selection.md) for the matched baseline, the [Inventory and Commerce replay](replay.md) for the previous run and [Phase 4 long conversations](long-conversations.md) for the original baseline, questions and grading rules.
 
 Conversational retrieval is enabled by default for published knowledge agents. Set `Blabbo__Knowledge__ConversationMemory=false` to disable it globally. The original pilot allowlist no longer applies. Existing library access, approval, identity and model restrictions still apply.
 
