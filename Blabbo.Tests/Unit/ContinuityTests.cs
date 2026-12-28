@@ -71,7 +71,7 @@ public sealed class ContinuityTests
                     Queries.Add(query);
                     return Task.FromResult<IReadOnlyList<KnowledgeHit>>(Hits
                         ? Enumerable.Range(0, PassageCount).Select(i => new KnowledgeHit(
-                            i == 0 ? "DOCUMENT-INJECTION" : $"Background passage {i}", "https://example.org/docs",
+                            i == 0 ? "DOCUMENT-INJECTION" : i == 7 ? "Visitor publication" : $"Background passage {i}", "https://example.org/docs",
                             SourceId: Source.Id) { Read = Read }).ToArray() : []);
                 });
             Knowledge = new KnowledgeResponseService(Retrieval, options, Model,
@@ -659,6 +659,23 @@ public sealed class ContinuityTests
         Assert.IsTrue(events.Any(e => e.Type == "citation"));
         Assert.IsFalse(Prompt(s.Model.Requests.Last()).Contains("UNVERIFIED"));
         Assert.AreEqual(2, events.Count(e => e.Type == "usage"));
+    }
+
+    [TestMethod]
+    public async Task UncitedOpenerFocusesRetryAndWithholdsSecondUncitedAnswer()
+    {
+        using var s = new Scenario { PassageCount = 8 };
+        s.Model.Script = (_, _) => FakeClaudeGateway.Text(string.Concat(Enumerable.Repeat("UNVERIFIED ", 50)));
+        var events = await s.Ask("Explain visitor publication");
+        Assert.HasCount(2, s.Model.Requests);
+        Assert.HasCount(1, s.Queries);
+        var retry = Prompt(s.Model.Requests.Last());
+        Assert.IsTrue(retry.Contains("DOCUMENT-INJECTION"));
+        Assert.IsTrue(retry.Contains("Visitor publication"));
+        Assert.IsTrue(retry.Contains("Background passage 2"));
+        Assert.IsFalse(retry.Contains("Background passage 3"));
+        Assert.IsFalse(retry.Contains("UNVERIFIED"));
+        Assert.IsFalse(events.Any(e => e.Type == "citation" || e.Text?.Contains("UNVERIFIED") == true));
     }
 
     [TestMethod]

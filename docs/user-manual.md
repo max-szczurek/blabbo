@@ -322,6 +322,8 @@ Removal does not delete the original website or public link, or erase answers al
 
 ## Approve knowledge and publish it
 
+**How do I make an uploaded document available to visitors?** Wait for **Ready**, then open **Agents → Edit → Knowledge** and select the library. Check **Allow visitors to use** beside the document, select **Save knowledge to draft**, review the draft and choose **Publish draft**. Enable the agent separately if needed. Ready means indexing finished. The file stays private until you approve and publish that version for this agent. Replacing the document requires fresh approval and publication.
+
 1. Use **+ Add knowledge** in the agent editor and wait for **Ready**. You can approve it directly in the agent editor. There is no separate library permission to turn on.
 2. Open **Agents → Edit → Knowledge**. Select the library. Check **Allow visitors to use** for each ready source you intend this agent to cite. Use **Save knowledge to draft**. The **Assigned agents** controls in the library can also assign or detach a library in the draft.
 3. Choose **Require an assigned source for answers** for a documentation-only agent. If there is no evidence or retrieval is unavailable, it can return a fallback instead of answering from general model knowledge. Test both a known question and one the manual cannot support. In preview, include the subject in each question.

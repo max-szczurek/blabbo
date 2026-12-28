@@ -242,10 +242,16 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             // next edit. Keep the evidence, never send the uncited draft back.
             ct.ThrowIfCancellationRequested();
             if (!await Current(ct)) return Plain(Unavailable, reply.InputTokens, reply.OutputTokens);
-            var retry = (JsonArray)question.DeepClone();
+            // Keep the strongest semantic result, then focus on distinct terms from
+            // the question. Decode provider citation indexes against this exact order.
+            var focused = evidence.Passages.Take(1).Concat(
+                KnowledgeExcerpt.RankByMatch(evidence.Passages.Skip(1), request.Text).Take(3)).ToArray();
+            var retry = new JsonArray(focused.Select(p => (JsonNode?)Document(p)).ToArray());
+            foreach (var block in question.Skip(evidence.Passages.Count)) retry.Add(block?.DeepClone());
             retry.Add(new JsonObject { ["type"] = "text",
-                ["text"] = "Answer concisely with native document citations starting on the first claim. If unsupported, abstain." });
-            var second = await ReadAnswerAsync(Stream(retry), evidence.Passages, facts, expanded, Current, null, ct,
+                ["text"] = "Start with the decisive documented fact or step and attach a native document citation to it." +
+                    " Use one concise paragraph with citations for each additional claim. If unsupported, abstain." });
+            var second = await ReadAnswerAsync(Stream(retry), focused, facts, expanded, Current, null, ct,
                 receipt => record?.Invoke(receipt with { Retried = true }));
             reply = second with { InputTokens = reply.InputTokens + second.InputTokens,
                 OutputTokens = reply.OutputTokens + second.OutputTokens };
