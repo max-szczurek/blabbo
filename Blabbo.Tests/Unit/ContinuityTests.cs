@@ -610,6 +610,22 @@ public sealed class ContinuityTests
     }
 
     [TestMethod]
+    public async Task UncitedOpeningSummaryRetriesWithoutUsingUnsupportedText()
+    {
+        using var s = new Scenario();
+        var attempts = 0;
+        s.Model.Script = (_, _) => ++attempts == 1
+            ? FakeClaudeGateway.Text(string.Concat(Enumerable.Repeat("UNVERIFIED ", 50)))
+            : Cited("A supported summary.");
+        var events = await s.Ask("Summarize the policy");
+        Assert.AreEqual(2, attempts);
+        Assert.HasCount(1, s.Queries);
+        Assert.IsTrue(events.Any(e => e.Type == "citation"));
+        Assert.IsFalse(Prompt(s.Model.Requests.Last()).Contains("UNVERIFIED"));
+        Assert.AreEqual(2, events.Count(e => e.Type == "usage"));
+    }
+
+    [TestMethod]
     public async Task TruncatedEditRetriesOnceWithoutReplayingThePartialAnswer()
     {
         static async IAsyncEnumerable<JsonObject> Truncated()

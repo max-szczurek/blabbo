@@ -12,6 +12,7 @@ public sealed record KnowledgeReply(string Text, string DisplayText, IReadOnlyLi
     string? Continuation = null)
 {
     internal bool Defer { get; init; }
+    internal bool SubstantialUncitedAnswer { get; init; }
 }
 
 /// <summary>Generates a single answer from retrieved documents without granting the model tool access.</summary>
@@ -132,6 +133,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 " If the requested information is missing, say so without citations and stop. Do not answer a different question." +
                 " Omit unrelated steps and background." +
                 " Aim for under 120 words unless the user asks for detail." +
+                " For a general summary without a requested length, give one concise overview of about 100 words with native citations." +
                 " When giving options or steps, use one numbered list with each item on its own line," +
                 (onSection == null ? " beginning with a label followed by a colon." :
                     " beginning immediately with a cited sentence after each number. Do not add labels or headings.") +
@@ -233,6 +235,21 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             reply = (useFirst ? reply : revised) with { InputTokens = reply.InputTokens + revised.InputTokens,
                 OutputTokens = reply.OutputTokens + revised.OutputTokens };
         }
+        else if (expanded && evidence.History.Length == 0 && reply.SubstantialUncitedAnswer &&
+            facts.ToolCalls == 0 && !reply.Defer && evidence.Reference == null && interpretation == null)
+        {
+            // A detailed but uncited opener would leave nothing verified for the
+            // next edit. Keep the evidence, never send the uncited draft back.
+            ct.ThrowIfCancellationRequested();
+            if (!await Current(ct)) return Plain(Unavailable, reply.InputTokens, reply.OutputTokens);
+            var retry = (JsonArray)question.DeepClone();
+            retry.Add(new JsonObject { ["type"] = "text",
+                ["text"] = "Answer concisely with native document citations starting on the first claim. If unsupported, abstain." });
+            var second = await ReadAnswerAsync(Stream(retry), evidence.Passages, facts, expanded, Current, null, ct,
+                receipt => record?.Invoke(receipt with { Retried = true }));
+            reply = second with { InputTokens = reply.InputTokens + second.InputTokens,
+                OutputTokens = reply.OutputTokens + second.OutputTokens };
+        }
         else if (reply.Text == NoAnswer && reply.Sources.Count == 0 && !reply.Defer && facts.ToolCalls == 0 &&
             evidence.Reference == null && interpretation != null && evidence.History.Any(x => x.Reads is { Length: > 0 }))
         {
@@ -329,7 +346,11 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
 
         var (answer, display, sources) = Format(acc.Blocks, passages);
         return sources.Count == 0
-            ? Plain(NoAnswer, input, output, facts.ToolCalls) with { Defer = answer.Trim() == "NO_DOCUMENT_MATCH" }
+            ? Plain(NoAnswer, input, output, facts.ToolCalls) with
+            {
+                Defer = answer.Trim() == "NO_DOCUMENT_MATCH",
+                SubstantialUncitedAnswer = Exchange.WordCount(answer) >= 40
+            }
             : new(answer, display, sources, input, output, facts.ToolCalls);
     }
 
