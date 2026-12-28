@@ -84,7 +84,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         RequirePilot(accountId);
         var source = await WebsiteSourceAsync(url, depth, permission, crawlHost, ct);
         source.SyncQueued = fromEditor;
-        await AppendWebsiteAsync(accountId, libraryId, source, ct, fromEditor);
+        await AppendWebsiteAsync(accountId, libraryId, source, ct);
     }
 
     // An approved Help action queues one page in the same transaction as its audit record.
@@ -97,7 +97,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         else await CreateLibraryAsync(accountId, name, source, ct, null);
     }
 
-    private async Task AppendWebsiteAsync(Guid accountId, Guid libraryId, KnowledgeSource source, CancellationToken ct, bool privateAppend = false)
+    private async Task AppendWebsiteAsync(Guid accountId, Guid libraryId, KnowledgeSource source, CancellationToken ct)
     {
         var library = await Owned(accountId).Include(x => x.Sources).SingleOrDefaultAsync(x => x.Id == libraryId, ct)
             ?? throw new KeyNotFoundException();
@@ -111,8 +111,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             throw new KnowledgeInputException("This website is already in the library.");
 
         library.Sources.Add(source);
-        if (privateAppend) library.SourceSetVersion++;
-        else InvalidateVisitorApprovals(library);
+        RecordSourceChange(library, source);
         library.State = "New";
         library.Failure = null;
         try { await db.SaveChangesAsync(ct); }
@@ -160,15 +159,26 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         }
         // Stop retrieval before removing the website connector. Keep its ID on failure for retry.
         source.VisitorEligible = false;
-        InvalidateVisitorApprovals(library);
+        source.SyncQueued = false;
+        source.SyncFailure = "Website removal pending. Retry removal.";
+        RecordSourceChange(library, source);
         await BeginDocumentChangeAsync(library, ct);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(45));
-            if (source.DataSourceId != null) await provider.DeleteSourceAsync(library, source, timeout.Token);
-            library.Sources.Remove(source);
-            db.KnowledgeSources.Remove(source);
+            if (source.DataSourceId != null)
+            {
+                var state = await provider.SourceStateAsync(library, source, timeout.Token);
+                if (state is not ("ABSENT" or "DELETING"))
+                    await provider.DeleteSourceAsync(library, source, timeout.Token);
+                while (state != "ABSENT")
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(2), timeout.Token);
+                    state = await provider.SourceStateAsync(library, source, timeout.Token);
+                }
+            }
+            RemoveSource(library, source);
         }
         catch (Exception ex) when (IsStorageFailure(ex, ct))
         {
@@ -220,11 +230,14 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         }
     }
 
-    private static void InvalidateVisitorApprovals(KnowledgeLibrary library)
+    // Retire the legacy library snapshot, but only rotate the changed source.
+    // Never turn an unverified full-library failure into a searchable library.
+    private static void RecordSourceChange(KnowledgeLibrary library, KnowledgeSource source)
     {
-        library.SourceSetVersion++;
-        library.ReplacementSourceId = null;
-        foreach (var source in library.Sources) source.ApprovalVersion++;
+        library.SourceSetVersion = checked(library.SourceSetVersion + 1);
+        source.ApprovalVersion = checked(source.ApprovalVersion + 1);
+        if (library.State == "Ready" || library.ReplacementSourceId != null && library.State != "Syncing")
+            library.ReplacementSourceId = source.Id;
     }
 
     public Task AdvanceAsync(Guid accountId, Guid libraryId, bool synchronize, bool delete, CancellationToken ct,
@@ -242,10 +255,10 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         var now = Now;
         if (automatic)
         {
-            if (library.State == "Deleting" || library.LeaseUntilUtc > now || library.NextSyncCheckUtc > now) return;
-            if (library.State != "Syncing")
+            if (library.LeaseUntilUtc > now || library.NextSyncCheckUtc > now) return;
+            if (library.State is not ("Syncing" or "Deleting"))
             {
-                var queued = library.Sources.Where(s => s.SyncQueued && (s.Kind == KnowledgeSource.Website || s.DocumentState == "Stored"))
+                var queued = library.Sources.Where(s => s.SyncQueued && (s.Kind == KnowledgeSource.Website || s.DocumentState is "Stored" or "Removing"))
                     .OrderBy(s => s.PermissionConfirmedUtc).ThenBy(s => s.Id).FirstOrDefault();
                 if (queued is null) return;
                 BeginSync(library, queued.Id, [queued], now);
@@ -310,7 +323,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         finally
         {
             library.LeaseUntilUtc = null;
-            library.NextSyncCheckUtc = library.State == "Syncing"
+            library.NextSyncCheckUtc = library.State is "Syncing" or "Deleting"
                 ? Now.AddSeconds(library.Failure is null ? 8 : 45) : null;
             await db.SaveChangesAsync(CancellationToken.None);
         }
@@ -318,11 +331,19 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
 
     private static void BeginSync(KnowledgeLibrary library, Guid? sourceId, IEnumerable<KnowledgeSource> sources, DateTime now)
     {
-        if (sourceId != library.ReplacementSourceId) library.ReplacementSourceId = null;
+        var isolated = library.State == "Ready" || library.ReplacementSourceId != null;
+        library.ReplacementSourceId = isolated ? sourceId : null;
         library.SyncRequestId = Guid.NewGuid();
         library.SyncSourceId = sourceId;
         foreach (var source in sources)
         {
+            // A crawl can replace content at the same URL and provider ID.
+            // Invalidate before contacting Bedrock, even if ingestion later fails.
+            if (source.Kind == KnowledgeSource.Website && source.LastSuccessfulSyncUtc != null)
+            {
+                source.ApprovalVersion = checked(source.ApprovalVersion + 1);
+                library.SourceSetVersion = checked(library.SourceSetVersion + 1);
+            }
             source.SyncQueued = false;
             source.IngestionJobId = null;
             source.LastSyncAttemptUtc = now;
@@ -375,17 +396,26 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
             if (source.CompletedSyncRequestId == library.SyncRequestId) continue;
             if (!await SynchronizeSourceAsync(library, source, ct)) return;
         }
+        FinishOperation(library);
+    }
+
+    private void FinishOperation(KnowledgeLibrary library)
+    {
         var failed = library.Sources.FirstOrDefault(s => s.SyncFailure != null);
         if (failed is not null)
             Fail(library, failed.SyncFailure!);
         else if (library.Sources.Count > 0 && library.Sources.All(s => s.LastSuccessfulSyncUtc != null
-            && (s.DocumentState is null or "Stored")))
+            && !s.SyncQueued && (s.DocumentState is null or "Stored")))
         {
             library.LastSuccessfulSyncUtc = Now;
             library.State = "Ready";
             library.ReplacementSourceId = null;
         }
         else library.State = "New";
+
+        if (library.ReplacementSourceId != null && library.State != "Ready")
+            library.ReplacementSourceId = library.Sources.FirstOrDefault(s =>
+                s.SyncQueued || !KnowledgeVisitorAccess.IsIndexed(s))?.Id;
     }
 
     private async Task<bool> SynchronizeSourceAsync(KnowledgeLibrary library, KnowledgeSource source, CancellationToken ct)
@@ -429,7 +459,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         }
         // A stopped job may already have indexed the current replacement, leaving nothing new for the retry.
         if (source.LastSuccessfulSyncUtc is null && sync.Indexed == 0
-            && !(library.ReplacementSourceId == source.Id && await provider.HasIndexedDocumentAsync(library, source, ct)))
+            && !(source.Kind == KnowledgeSource.Document && library.ReplacementSourceId == source.Id && await provider.HasIndexedDocumentAsync(library, source, ct)))
         {
             FailSource(library, source, source.Kind == KnowledgeSource.Document
                 ? "Bedrock indexed no text from a document. Check the file and try again."

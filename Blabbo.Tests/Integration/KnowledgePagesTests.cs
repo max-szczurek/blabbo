@@ -171,11 +171,24 @@ public sealed class KnowledgePagesTests
                 Assert.AreEqual("Ready", await first.Db.KnowledgeLibraries.Where(x => x.Id == library.Id).Select(x => x.State).SingleAsync());
                 CollectionAssert.AreEqual(new[] { selected.Id, selected.Id }, fake.Starts);
                 var afterRetry = await sources.AsNoTracking().ToListAsync();
+                Assert.IsTrue(afterRetry.Single(x => x.Id == selected.Id).ApprovalVersion > selected.ApprovalVersion);
+                Assert.AreEqual(sibling.ApprovalVersion, afterRetry.Single(x => x.Id == sibling.Id).ApprovalVersion);
                 Assert.IsNull(afterRetry.Single(x => x.Id == selected.Id).SyncFailure);
                 Assert.AreEqual(sibling.LastSuccessfulSyncUtc, afterRetry.Single(x => x.Id == sibling.Id).LastSuccessfulSyncUtc);
 
                 Task AgeSelectedAttempt() => sources.Where(x => x.Id == selected.Id)
                     .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSyncAttemptUtc, DateTime.UtcNow.AddMinutes(-6)));
+
+                var remove = new Dictionary<string, string>(sourceFields) { ["confirm"] = "true" };
+                var impact = await a.GetStringAsync("/Knowledge");
+                StringAssert.Contains(impact, "Affected agents (draft or published): Documentation agent");
+                Assert.IsFalse(impact.Contains("Other agent"));
+                await Check(b, tokenB, "DeleteWebsite", remove, HttpStatusCode.NotFound);
+                await Check(a, tokenA, "DeleteWebsite", sourceFields, HttpStatusCode.OK);
+                Assert.AreEqual(2, await sources.CountAsync());
+                await Check(a, tokenA, "DeleteWebsite", remove, HttpStatusCode.Redirect);
+                Assert.AreEqual(sibling.Id, (await sources.AsNoTracking().SingleAsync()).Id);
+                Assert.AreEqual("Ready", await first.Db.KnowledgeLibraries.Where(x => x.Id == library.Id).Select(x => x.State).SingleAsync());
 
                 await Check(a, tokenA, "Delete", new(fields) { ["confirm"] = "true" }, HttpStatusCode.Redirect);
                 await Check(a, tokenA, "Refresh", fields, HttpStatusCode.Redirect);
@@ -259,7 +272,9 @@ public sealed class KnowledgePagesTests
         public Task<string?> FindLibraryAsync(KnowledgeLibrary l, CancellationToken ct) => Task.FromResult<string?>("TESTONLY01");
         public Task<string?> LibraryStateAsync(string id, CancellationToken ct) => Task.FromResult(deleted ? null : "ACTIVE");
         public Task<string> CreateSourceAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => Task.FromResult(source.SeedUrl == Url ? "SOURCE0001" : "SOURCE0002");
-        public Task<string> SourceStateAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => Task.FromResult("AVAILABLE");
+        private readonly HashSet<Guid> removed = [];
+        public Task<string> SourceStateAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) =>
+            Task.FromResult(removed.Contains(source.Id) ? "ABSENT" : "AVAILABLE");
         public Task<string> StartAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct)
         {
             Starts.Add(source.Id);
@@ -271,7 +286,11 @@ public sealed class KnowledgePagesTests
             FailNextSync = false;
             return Task.FromResult(result);
         }
-        public Task DeleteSourceAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteSourceAsync(KnowledgeLibrary l, KnowledgeSource source, CancellationToken ct)
+        {
+            removed.Add(source.Id);
+            return Task.CompletedTask;
+        }
         public Task DeleteAsync(string id, CancellationToken ct) { deleted = true; return Task.CompletedTask; }
         public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary l, Guid agentId, Guid revisionId, string query, CancellationToken ct, bool forVisitors = false)
         {

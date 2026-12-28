@@ -85,12 +85,12 @@ public sealed partial class KnowledgeLibraries
         if (source.DocumentState == "Uploading" && source.DocumentKey?.StartsWith(
             KnowledgeDocuments.Prefix(source) + "help-", StringComparison.Ordinal) == true)
             throw new KnowledgeInputException("This upload is reserved for automatic Help updates.");
-        await PrepareDocumentAsync(library, source, upload, isNew, ct, privateAppend: fromEditor && isNew);
+        await PrepareDocumentAsync(library, source, upload, isNew, ct);
         await WriteDocumentAsync(library, source, upload, ct, queue: fromEditor);
     }
 
     private async Task PrepareDocumentAsync(KnowledgeLibrary library, KnowledgeSource source,
-        ValidatedKnowledgeDocument upload, bool isNew, CancellationToken ct, string? manualKey = null, bool privateAppend = false)
+        ValidatedKnowledgeDocument upload, bool isNew, CancellationToken ct, string? manualKey = null)
     {
         var retry = source.DocumentState == "Uploading";
         if (retry)
@@ -112,17 +112,7 @@ public sealed partial class KnowledgeLibraries
         source.SyncFailure = null;
         if (isNew) library.Sources.Add(source);
 
-        if (!isNew && source.PublicDocumentUrl is null && !source.IsPastedText)
-        {
-            if (!retry || library.ReplacementSourceId != source.Id)
-                source.ApprovalVersion++;
-            if (library.State == "Ready" || library.ReplacementSourceId != null)
-                library.ReplacementSourceId = source.Id;
-            library.SourceSetVersion++;
-        }
-        else if (privateAppend) library.SourceSetVersion++;
-        else InvalidateVisitorApprovals(library);
-
+        if (!retry) RecordSourceChange(library, source);
         await BeginDocumentChangeAsync(library, ct);
     }
 
@@ -158,19 +148,20 @@ public sealed partial class KnowledgeLibraries
         RequireUploadAccess(accountId);
         var library = await EditableLibraryAsync(accountId, libraryId, ct);
         var source = FindDocument(library, sourceId);
+        if (source.DocumentState != "Removing") RecordSourceChange(library, source);
         source.DocumentState = "Removing";
         source.SyncQueued = false;
         source.LastSyncAttemptUtc = null;
         source.SyncFailure = null;
 
-        InvalidateVisitorApprovals(library);
         await BeginDocumentChangeAsync(library, ct);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(45));
             await RemoveObjectsAsync(source, timeout.Token);
-            if (source.DataSourceId is null) RemoveDocument(library, source);
+            if (source.DataSourceId is null) RemoveSource(library, source);
+            else source.SyncQueued = true;
         }
         catch (Exception ex) when (IsStorageFailure(ex, ct))
         {
@@ -205,12 +196,12 @@ public sealed partial class KnowledgeLibraries
     {
         await RemoveObjectsAsync(source, ct);
         var state = source.DataSourceId is null ? "ABSENT" : await provider.SourceStateAsync(library, source, ct);
-        if (state is "ABSENT" or "DELETING")
+        if (state == "ABSENT")
         {
-            RemoveDocument(library, source);
+            RemoveSource(library, source);
             return true;
         }
-        if (state == "CREATING") return false;
+        if (state is "CREATING" or "DELETING") return false;
         if (state != "AVAILABLE")
         {
             FailSource(library, source, "Bedrock could not remove a document source. Retry processing.");
@@ -229,14 +220,16 @@ public sealed partial class KnowledgeLibraries
             return false;
         }
         await provider.DeleteSourceAsync(library, source, ct);
-        RemoveDocument(library, source);
-        return true;
+        // Bedrock accepts deletion asynchronously. Keep the connector ID
+        // until the worker observes ABSENT, including across restarts.
+        return false;
     }
 
-    private void RemoveDocument(KnowledgeLibrary library, KnowledgeSource source)
+    private void RemoveSource(KnowledgeLibrary library, KnowledgeSource source)
     {
         library.Sources.Remove(source);
         db.KnowledgeSources.Remove(source);
+        if (library.State != "Syncing" && library.ReplacementSourceId != null) FinishOperation(library);
     }
 
     private async Task RemoveObjectsAsync(KnowledgeSource source, CancellationToken ct)

@@ -34,7 +34,8 @@ public sealed class KnowledgeChecklistTests
             services.AddSingleton(new KnowledgeOptions
             {
                 AwsAccountId = "123456789012", ServiceRoleArn = "arn:aws:iam::123456789012:role/service",
-                RetrievalRoleArn = "arn:aws:iam::123456789012:role/retrieve", PilotAccounts = [account.AccountId]
+                RetrievalRoleArn = "arn:aws:iam::123456789012:role/retrieve", PilotAccounts = [account.AccountId],
+                DocumentBucket = "blabbo-knowledge-123456789012-us-east-1-an"
             });
         });
         using var owner = factory.NewClient();
@@ -98,6 +99,13 @@ public sealed class KnowledgeChecklistTests
             var manage = await owner.GetStringAsync("/Knowledge");
             StringAssert.Contains(manage, "Withdraw visitor access everywhere");
             Assert.IsFalse(manage.Contains("Allow selection for visitors"));
+            foreach (var label in new[] { "Remove document", "Delete library" })
+            {
+                var review = manage.Split($"<summary>{label}</summary>")[1].Split("</details>")[0];
+                StringAssert.Contains(review, "Affected agents (draft or published): Checklist test");
+                StringAssert.Contains(review, "name=\"confirm\"");
+            }
+            StringAssert.Contains(manage, "Agents losing approval for this source: Checklist test");
             await account.Db.Entry(approved).ReloadAsync();
             using var withdrawal = await WebHelpers.PostAsync(owner, "/Knowledge?handler=Withdraw",
                 WebHelpers.Token(manage), new() { ["libraryId"] = library.Id.ToString(), ["sourceId"] = approved.Id.ToString(),
@@ -106,6 +114,14 @@ public sealed class KnowledgeChecklistTests
             Assert.IsEmpty(await KnowledgeVisitorAccess.CurrentReadsAsync(account.Db,
                 account.AccountId, agentId, [library.Id], default));
             await CheckStep("Review changed sources and save approvals to draft");
+            // A detached draft must not hide the published agent in the deletion review.
+            using var detached = await WebHelpers.PostAsync(owner, "/Knowledge?handler=Assignment",
+                WebHelpers.Token(await owner.GetStringAsync("/Knowledge")), new() { ["libraryId"] = library.Id.ToString(),
+                    ["agentId"] = agentId.ToString(), ["attach"] = "false" });
+            Assert.AreEqual(HttpStatusCode.Redirect, detached.StatusCode);
+            var publishedOnly = await owner.GetStringAsync("/Knowledge");
+            StringAssert.Contains(publishedOnly, "No agents assigned.");
+            StringAssert.Contains(publishedOnly, "Affected agents (draft or published): Checklist test");
         }
         finally
         {

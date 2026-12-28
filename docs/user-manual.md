@@ -175,7 +175,7 @@ Sign in to an account with early access to Knowledge. Open **My agents** and sel
 3. Ask “Prepare visitor approval for the example.com source in Product guide.” Check the exact source, crawl scope and indexing time. **Approve and save draft** approves the indexed version for this agent’s draft. No other agent gets approval.
 4. Review the full draft and publish separately when ready. Visitors need an enabled, published agent. Approving a source alone never publishes.
 
-Use **Knowledge** for file uploads, pasted text, direct document imports, broader crawls, replacement and removal. Help can assign libraries containing these sources and propose approval for an indexed source by name. If names are ambiguous or changing the library would invalidate existing approvals, use the editor to review the impact. Automatic Help manual libraries are reserved. If a page, draft or library changes during review, request a fresh proposal.
+Use **Knowledge** for file uploads, pasted text, direct document imports, broader crawls, replacement and removal. Help can assign libraries containing these sources and propose approval for an indexed source by name. If names are ambiguous, use the editor to review the impact. Adding a page keeps existing approvals and the new page starts private. Automatic Help manual libraries are reserved. If a page, draft or library changes during review, request a fresh proposal.
 
 **Can I switch Blabbo Help to Opus?** The Blabbo Help widget uses only Haiku. The instructions above for visitor model choice apply to agents that you own and configure.
 
@@ -286,7 +286,7 @@ Skills are shared workspace resources. Editing a shared file can change agents t
 
 1. Save a new agent first. Open **Agents → Edit → Knowledge → + Add knowledge**. Select an existing library or enter a name and click **Create library**. A new library is selected for you. Creating a library and adding sources save workspace resources immediately, even if you discard the agent draft later.
 2. Choose **Upload documents**, **Public document link**, **Paste text** or **Website**. Select one or more files, enter a public HTTPS address or paste titled text. For a website, review the crawl scope. Confirm permission to index the content and click **Add to library**. If an upload batch stops, check the list before retrying the remaining files.
-3. Watch the ready count in the editor. Processing starts automatically and can temporarily pause retrieval for this library. If it fails, read the error and use **Retry processing** after the cooldown. Use **Manage libraries** for replacements, incomplete uploads, withdrawals or removal.
+3. Watch the ready count in the editor. Processing starts automatically. Private preview can pause while the library updates. If it fails, read the error and use **Retry processing** after the cooldown. Use **Manage libraries** for replacements, incomplete uploads, withdrawals or removal.
 4. Check the library for private preview. Check **Allow visitors to use** only beside ready sources that visitors should see. Checking a source selects its library. New sources start private. Adding a source from the editor preserves existing source approvals. Unchecking a library clears its selections for this draft.
 5. Choose **Save and preview** to save the knowledge draft and open a fresh private chat alongside the editor. Ask a question covered by your file and check the citation. Preview searches all ready sources in selected libraries, including those kept private. To test visitor permissions, publish separately and test the enabled agent signed out. **Save knowledge to draft** saves without opening chat. Neither button publishes or enables an agent.
 
@@ -298,8 +298,8 @@ Skills are shared workspace resources. Editing a shared file can change agents t
 | --- | --- | --- |
 | Website | **Create a library from a website** or **Add website**. Supply a public HTTPS documentation URL and confirm permission to index it. | **This page only** indexes the seed. **This page and its section** allows pages in the seed section. **Whole site on this host** starts at the home page. Section and whole-site scopes follow up to two levels and eight links per page. Robots rules and host/path checks apply. Some deployments restrict approved hosts. |
 | Upload | Choose **Create an empty library**, or open an existing library and choose **Upload document**. Use an appropriate, descriptive filename. | Up to 10 MB. UTF-8 `.md` and `.txt` are supported. PDF, Word `.docx` and HTML require the configured scanner to report a clean file. The document store must be enabled. Upload queues indexing automatically. |
-| Public document link | Open a library and choose **Import document**. Enter a direct public HTTPS URL to a supported file. | Up to 10 MB. Anonymous Azure Blob URLs can work. Blabbo rejects query strings, embedded credentials, redirects and private hosts. A signed access URL is unsuitable. Use **Refresh document link** to download a newer copy, then choose **Update sources**. |
-| Pasted text | Open a library, give the source a recognizable title and choose **Save text**. | Up to 100,000 characters. Use **Replace text → Save replacement** to update it, then choose **Update sources**. Keep headings and use standalone descriptions to help retrieval. |
+| Public document link | Open a library and choose **Import document**. Enter a direct public HTTPS URL to a supported file. | Up to 10 MB. Anonymous Azure Blob URLs can work. Blabbo rejects query strings, embedded credentials, redirects and private hosts. A signed access URL is unsuitable. Use **Refresh document link** to download a newer copy, then choose **Start processing** beside that source. |
+| Pasted text | Open a library, give the source a recognizable title and choose **Save text**. | Up to 100,000 characters. Use **Replace text → Save replacement** to update it, then choose **Start processing** beside that source. Keep headings and use standalone descriptions to help retrieval. |
 
 **Processing** means Blabbo is preparing the content for search. The editor and document uploads start processing automatically. On the standalone Knowledge page, **Update needed** means you can use **Start processing** or **Update sources**. Watch the ready count as each file finishes. A ready file can temporarily be unavailable while its library updates. **Needs attention** means you should check the error, fix the problem and choose **Retry source** or **Retry processing**. Wait five minutes between manual attempts for a source. **Ready** means indexing succeeded. Visitor approval is separate.
 
@@ -307,7 +307,18 @@ Use **Find passages** on the library to test retrieval as an assigned agent. Ask
 
 **New document version.** Open the source, choose **Upload replacement**, wait for **Ready**, then approve that version in each agent draft and publish. The old version's visitor approval is withdrawn when the upload is accepted. Other approved sources in the same library stay available during indexing, including a failed replacement and retry. After the replacement becomes Ready it remains private to Preview until the appropriate approval is published.
 
-**Other source edits.** On the standalone Knowledge page, adding or removing a source, replacing pasted text or refreshing a public document link can withdraw the library's approvals. Review all sources and republish after these operations. Full-library ingestion and deletion can pause the library's retrieval. For a website use **Update source** to index recently updated pages. To permanently remove a document, use **Remove document** and complete any remaining removal steps. **Delete library** removes the whole library and its assignments. Wait until the library disappears before treating deletion as complete. Material already delivered to a visitor or stored in a host can still exist elsewhere.
+**Change one source.** New sources start private. Replacing pasted text, refreshing a public document link or recrawling a website retires the previous approval for that source across agents. Wait for **Ready**, review the content, approve the new version in each intended agent and publish. Unchanged sources keep their approvals. Use **Update source** beside one website to recrawl only that site. A full library update temporarily pauses answers from the library and requires fresh approval for every website it recrawls.
+
+### Remove content or stop sharing it
+
+On **Knowledge**, expand the relevant action and check the agent names before confirming. A published agent can still use a library after you detach it from the draft.
+
+- **Withdraw visitor access everywhere** stops all agents from sharing this source immediately. It stays in the library for private preview. To stop sharing on just one agent, clear its checkbox in the editor and publish.
+- **Remove document** or **Remove website** takes one source out of preview and visitor answers for every assigned agent. The review identifies which agents have approved it. Other sources keep their approvals. Document removal continues in the background. Wait for the entry to disappear. If removal fails, follow the retry prompt.
+- **Delete library** removes all its sources and assignments. Wait for the library to disappear. Deletion cannot be undone.
+
+Removal does not delete the original website or public link, or erase answers already delivered to a visitor or stored by their host.
+
 
 ## Approve knowledge and publish it
 
@@ -461,7 +472,7 @@ Blabbo stores workspace settings and may retain conversations. It sends requests
 | Document shows Update needed | Direct uploads queue automatically. For a source requiring a manual start, select **Update sources** or the source control. If progress shows failed, check the error and retry after cooldown. |
 | Ready document is missing from visitors' answers | Check library assignment, current per-source approval, **Save knowledge to draft**, **Publish draft** and whether the agent is enabled. Retest signed out. |
 | Previous version disappeared after replacement | Accepting a replacement revokes the old file's approval. Wait for the new file to become Ready, approve it and republish. Use **Find passages** if expected content is missing. |
-| Other files disappeared after changing a public link | Link refresh and some other edits can withdraw all approvals in that library. Update, review source status, approve the necessary versions and publish again. |
+| Other files disappeared after changing a public link | Check whether a full library update is running. Refreshing one link preserves other approvals. Only the new copy needs fresh approval and publication. |
 | Citation displays a filename without a link | Uploads and pasted text have no public storage URL. Website and public link citations can point to the source. |
 | Agent says there is no matching documentation | Search for the same term with **Find passages**. Refine the question, confirm crawl scope and inspect the indexed version. Check early access limits and provider availability if retrieval itself fails. |
 | Word upload is unavailable | Use `.docx` under the upload size limit and ensure it is clean. Knowledge indexing requires scanning for DOCX. Chat attachments additionally require an enabled attachment policy and their own storage/scanning configuration. |

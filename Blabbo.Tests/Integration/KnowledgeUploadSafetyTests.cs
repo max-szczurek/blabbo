@@ -104,9 +104,20 @@ public sealed class KnowledgeUploadSafetyTests
             await libraries.ImportPublicDocumentAsync(owner.AccountId, id, null, url, true, default);
             var first = await owner.Db.KnowledgeSources.AsNoTracking().SingleAsync(x => x.LibraryId == id);
             Assert.AreEqual(url, first.PublicDocumentUrl);
+            var sibling = new KnowledgeSource
+            {
+                AccountId = owner.AccountId, LibraryId = id, SeedUrl = "https://example.org/",
+                VisitorEligible = true, ApprovalVersion = 7, LastSuccessfulSyncUtc = DateTime.UtcNow, DataSourceId = "SIBLING001"
+            };
+            owner.Db.KnowledgeSources.Add(sibling);
+            await owner.Db.SaveChangesAsync();
             remote.Text = "Second version of public notes.";
             await libraries.ImportPublicDocumentAsync(owner.AccountId, id, first.Id, url + "?ignored=fixture", true, default);
-            var updated = await owner.Db.KnowledgeSources.AsNoTracking().SingleAsync(x => x.LibraryId == id);
+            var updated = await owner.Db.KnowledgeSources.AsNoTracking().SingleAsync(x => x.Id == first.Id);
+            Assert.IsTrue(updated.ApprovalVersion > first.ApprovalVersion);
+            await owner.Db.Entry(sibling).ReloadAsync();
+            Assert.AreEqual(7, sibling.ApprovalVersion);
+            Assert.IsTrue(sibling.VisitorEligible);
             Assert.AreEqual(url, updated.PublicDocumentUrl);
             Assert.AreEqual(url, remote.LastRequestedUrl);
             Assert.AreNotEqual(first.DocumentKey, updated.DocumentKey);

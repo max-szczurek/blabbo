@@ -17,6 +17,7 @@ public sealed class IndexModel(ICurrentAccountAccessor accounts, KnowledgeOption
     public IReadOnlyList<KnowledgeLibrary> Libraries { get; private set; } = [];
     public IReadOnlyList<Agent> Agents { get; private set; } = [];
     public IReadOnlyList<AgentKnowledgeLibrary> Assignments { get; private set; } = [];
+    public Dictionary<Guid, string[]> AffectedAgents { get; } = [];
     public Dictionary<Guid, string[]> ApprovedAgents { get; } = [];
     public IReadOnlyList<KnowledgeHit>? Results { get; private set; }
     public string? TestedAgent { get; private set; }
@@ -89,6 +90,15 @@ public sealed class IndexModel(ICurrentAccountAccessor accounts, KnowledgeOption
             ? libraries.DeleteDocumentAsync(account, libraryId, sourceId, token)
             : throw new KnowledgeInputException("Confirm removal of the document."), ct);
 
+    public Task<IActionResult> OnPostDeleteWebsiteAsync(Guid libraryId, Guid sourceId, bool confirm, CancellationToken ct) =>
+        ChangeAsync(async (account, token) =>
+        {
+            if (!confirm) throw new KnowledgeInputException("Confirm removal of the website.");
+            if (!await db.KnowledgeSources.AnyAsync(s => s.AccountId == account && s.LibraryId == libraryId
+                && s.Id == sourceId && s.Kind == KnowledgeSource.Website, token)) throw new KeyNotFoundException();
+            await libraries.DeleteSourceAsync(account, libraryId, sourceId, token);
+        }, ct);
+
     public Task<IActionResult> OnPostWithdrawAsync(Guid libraryId, Guid sourceId, int? version, bool confirm, CancellationToken ct) =>
         ChangeAsync((account, token) => confirm && version.HasValue && ModelState.IsValid
             ? libraries.SetSourceVisibilityAsync(account, libraryId, sourceId, false, token, version)
@@ -155,6 +165,11 @@ public sealed class IndexModel(ICurrentAccountAccessor accounts, KnowledgeOption
         var draftsByRoot = await db.Agents.AsNoTracking().Where(a => a.AccountId == accountId && a.DraftOfId != null
                 && a.DeletedUtc == null).ToDictionaryAsync(a => a.DraftOfId!.Value, a => a.Id, ct);
         var bindings = await db.AgentKnowledgeLibraries.AsNoTracking().Where(x => x.AccountId == accountId).ToListAsync(ct);
+        // A draft may have detached a library that is still in use by the published agent.
+        foreach (var library in Libraries)
+            AffectedAgents[library.Id] = Agents.Where(a => bindings.Any(b => b.LibraryId == library.Id &&
+                (b.AgentId == a.Id || b.AgentId == draftsByRoot.GetValueOrDefault(a.Id))))
+                .Select(a => a.Name).ToArray();
         foreach (var source in Libraries.SelectMany(l => l.Sources))
             ApprovedAgents[source.Id] = Agents.Where(a => bindings.Any(b =>
                 (b.AgentId == a.Id || b.AgentId == draftsByRoot.GetValueOrDefault(a.Id))

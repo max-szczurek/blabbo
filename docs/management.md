@@ -149,7 +149,7 @@ Knowledge routes require early access. All paths below are relative to /api/v1. 
 | GET or POST /libraries | List your libraries or create one with {"name":"Product"}. Include url, permission, depth and crawlHost for a website. |
 | GET, PATCH or DELETE /libraries/{libraryId} | Inspect state, jobId, etag and sources, rename with {"name":"New name"}, or start removal. During deletion use POST /progress on this library until GET returns 404. |
 | POST /libraries/{libraryId}/sources | Add a source using a format below. Read the library to find its new source ID. |
-| GET, PUT or DELETE /libraries/{libraryId}/sources/{sourceId} | Inspect, replace a document, refresh a link, or remove the source. Finish pending removals with the sync endpoint. |
+| GET, PUT or DELETE /libraries/{libraryId}/sources/{sourceId} | Inspect, replace a document, refresh a link, or remove the source. Document removal continues in the background. Poll until the source disappears. |
 | PUT /libraries/{libraryId}/sources/{sourceId}/visibility | Deprecated. Retained for v1 compatibility. True never approves a source. False immediately withdraws that source across all agents. |
 | POST /libraries/{libraryId}/sync or /libraries/{libraryId}/sources/{sourceId}/sync | Start or retry indexing. Poll the library for Ready and verify indexed on the source. File uploads queue automatically. |
 | POST /libraries/{libraryId}/search | Send {"agentId":"…","query":"…"} for owner retrieval with an assigned agent. No write headers needed. This consumes retrieval quota and may include private text. |
@@ -168,7 +168,7 @@ Set permission to true only when authorized to index the content. Send multipart
 {"kind":"website","url":"https://example.org/docs/","depth":1,"crawlHost":false,"permission":true}
 ~~~
 
-Omit url when refreshing an existing link by PUT. Add websites with POST and recrawl with sync. Keep crawlHost false for path scope. Changes can invalidate approvals across a library. Recheck visitorApprovalNeedsReview and visitorSourcesNeedingReview after edits.
+Omit url when refreshing an existing link by PUT. Add websites with POST and recrawl with sync. Keep crawlHost false for path scope. Additions and removals preserve sibling approvals. Replacing text or a file, refreshing a link or recrawling a website retires only the affected approval across agents. Prefer a targeted source sync. Full sync can pause retrieval and resets approval for each website it recrawls. Recheck visitorApprovalNeedsReview and visitorSourcesNeedingReview after edits.
 
 ### Change one source approval
 
@@ -242,7 +242,7 @@ The routes documented above are available now. Other routes below are proposed. 
 | Editor | TestSearch, Preview.Get, Session | IWebSearchProbe, IVisitorSessionService | owner, provider, quota | private session, costs | GET /agents/{id}/preview, POST test-search | preview_agent, test_search | review | private preview isolation |
 | Embed, transcripts | Get, copy | AgentService.GetAsync, owned conversation query | owner, visibility | snippet, messages | GET /agents/{id}/embed, transcripts | get_embed, list_transcripts | read if allowed | foreign transcript |
 | Knowledge | Get, Create, CreateDocumentLibrary, Delete | KnowledgeLibraries | early access, ownership | library and index | GET, POST, DELETE /libraries | manage_libraries | read or review | library isolation |
-| Knowledge | AddWebsite, UploadDocument, ImportDocument, SavePastedText, DeleteDocument | KnowledgeLibraries, KnowledgePublicSources | scope, file scan, size, ownership | source, storage | POST, DELETE /libraries/{id}/sources | manage_sources | review | replacement and deletion |
+| Knowledge | AddWebsite, UploadDocument, ImportDocument, SavePastedText, DeleteDocument, DeleteWebsite | KnowledgeLibraries, KnowledgePublicSources | scope, file scan, size, ownership | source, storage | POST, DELETE /libraries/{id}/sources | manage_sources | review | replacement and deletion |
 | Knowledge | Visibility, Assignment, Sync, Refresh, Search | KnowledgeAssignments, KnowledgeLibraries | revision, ready state, quota | approvals, retrieval, jobs | PUT /agents/{id}/knowledge and library routes above | review_sources, refresh_source, search_library | review | unapproved source denial |
 | Skills | Get, Upload, Post, Preview, Delete | ISkillService | owner, prompt limits | skill files | GET, POST, PATCH, DELETE /skills | manage_skills | read or review | skill assignment isolation |
 | Connections | Get, Template, Post, Test, Discover, Delete | IConnectionService | endpoint policy, secret protection | credentials, discovery cache | /connections and test, discover | manage_connections | read or review | ConnectionPagesTests |

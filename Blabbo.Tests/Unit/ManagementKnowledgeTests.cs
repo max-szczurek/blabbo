@@ -160,6 +160,31 @@ public sealed partial class ManagementWriteTests
         var renewed = published.Single(r => r.SourceId == sourceId);
         Assert.AreNotEqual(reads.Single().VisitorGrantId, renewed.VisitorGrantId);
         both.visitorSources[1] = new { sourceId = siblingId, sourceVersion = published.Single(r => r.SourceId == siblingId).SourceVersion!.Value };
+        // A standalone append, edit and removal must not rotate unrelated published reads.
+        async Task CheckReads(params KnowledgeRead[] expected)
+        {
+            var actual = await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default);
+            Assert.IsTrue(actual.SetEquals(expected));
+        }
+        async Task ProcessSource(KnowledgeRead[] expected, params string[] steps)
+        {
+            foreach (var step in steps)
+            {
+                await Call("GET", path, 200);
+                await Call("POST", path + "/" + step, 202, revision: tag);
+                await CheckReads(expected);
+            }
+        }
+        await Call("GET", path, 200);
+        await Call("POST", path + "/sources", 202, new { kind = "text", title = "C", text = "Private", permission = true }, tag);
+        await CheckReads(published.ToArray());
+        await ProcessSource(published.ToArray(), "sync", "progress");
+        await Call("GET", path, 200);
+        await Call("PUT", path + "/sources/" + siblingId, 202,
+            new { kind = "text", title = "B revised", text = "Private revision", permission = true }, tag);
+        await CheckReads(renewed);
+        await ProcessSource([renewed], "sync", "progress");
+        Assert.AreEqual("Off", State(await Call("GET", selection, 200), siblingId).GetProperty("visitorAccess").GetString());
         var visibility = path + "/sources/" + siblingId + "/visibility";
         foreach (var visitorEligible in new[] { false, true })
         {
@@ -170,6 +195,27 @@ public sealed partial class ManagementWriteTests
         await Call("GET", selection, 200);
         await Call("PUT", selection, 422, both, tag);
         Assert.AreEqual(0, (await KnowledgeVisitorAccess.CurrentReadsAsync(db, b.Id, root.Id, [lid], default)).Count);
+        // Delete a currently published source, not just a private replacement.
+        var revised = await Call("GET", path, 200);
+        both.visitorSources[1] = new { sourceId = siblingId, sourceVersion = revised.GetProperty("sources")
+            .EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == siblingId).GetProperty("approvalVersion").GetInt32() };
+        await Call("GET", selection, 200);
+        await Call("PUT", selection, 200, both, tag);
+        await CheckReads(renewed);
+        await Call("GET", selection, 200);
+        await Call("POST", agent + "/publish", 200, revision: tag);
+        Assert.AreEqual(2, (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default)).Count);
+        await Call("GET", path, 200);
+        await Call("DELETE", path + "/sources/" + siblingId, 202, revision: tag);
+        await CheckReads(renewed);
+        await ProcessSource([renewed], "sync", "progress");
+        var removing = await Call("GET", path, 200);
+        Assert.AreEqual("Removing", removing.GetProperty("sources").EnumerateArray()
+            .Single(x => x.GetProperty("id").GetGuid() == siblingId).GetProperty("processing").GetString());
+        await ProcessSource([renewed], "progress", "progress");
+        var remaining = await Call("GET", path, 200);
+        Assert.AreEqual("Ready", remaining.GetProperty("state").GetString());
+        Assert.IsFalse(remaining.GetProperty("sources").EnumerateArray().Any(x => x.GetProperty("id").GetGuid() == siblingId));
         await Call("GET", path, 200);
         await Call("PUT", path + "/sources/" + sourceId, 202, new { kind = "text", title = "Changed", text = "Revised document", permission = true }, tag);
         Assert.AreEqual(0, (await KnowledgeVisitorAccess.CurrentReadsAsync(db, a.Id, root.Id, [lid], default)).Count);
@@ -203,11 +249,21 @@ public sealed partial class ManagementWriteTests
         public Task<string?> LibraryStateAsync(string id, CancellationToken ct) => Task.FromResult<string?>(nullState ? null : "ACTIVE");
         private bool nullState;
         public Task<string> CreateSourceAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct) => Task.FromResult("provider-only");
-        public Task<string> SourceStateAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct) => Task.FromResult("AVAILABLE");
+        private readonly Dictionary<Guid, string> removals = [];
+        public Task<string> SourceStateAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct)
+        {
+            if (!removals.TryGetValue(s.Id, out var state)) return Task.FromResult("AVAILABLE");
+            removals[s.Id] = "ABSENT";
+            return Task.FromResult(state);
+        }
         public Task<string> StartAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct) => Task.FromResult("provider-only");
         public Task<KnowledgeSync> SyncStateAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct) => Task.FromResult(new KnowledgeSync("COMPLETE", 1, 0));
         public Task DeleteAsync(string id, CancellationToken ct) { nullState = true; return Task.CompletedTask; }
-        public Task DeleteSourceAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct) => Task.CompletedTask;
+        public Task DeleteSourceAsync(KnowledgeLibrary l, KnowledgeSource s, CancellationToken ct)
+        {
+            removals.Add(s.Id, "DELETING");
+            return Task.CompletedTask;
+        }
         public Task<IReadOnlyList<KnowledgeHit>> SearchAsync(KnowledgeLibrary l, Guid a, Guid r, string query, CancellationToken ct, bool forVisitors = false) => throw new NotSupportedException();
     }
 }

@@ -10,8 +10,10 @@ In **Agents → Edit → Knowledge**, open **+ Add knowledge**. Create or choose
 
 - **Early access** (formerly “pilot”) means Knowledge is available to selected accounts.
 - **Processing** (“sync” in older guides and API paths) prepares a document for search. Ready documents start private.
-- **Visitor approval** (called a “grant” in older technical notes) covers one source version for one agent. Replacing a file requires new approval and publication.
+- **Visitor approval** (called a “grant” in older technical notes) covers one source version for one agent. Replacing a file or text, refreshing a link or recrawling a website requires fresh approval and publication for that source. Other sources keep their approvals.
 - **Withdraw visitor access everywhere** immediately revokes that source’s approvals across agents. To remove it from just one agent, clear its checkbox and publish that draft.
+
+Before removing one source or deleting a whole library, review the affected agents in **Knowledge**. The list includes published assignments even when a draft has detached the library.
 
 The editor, [API](docs/management.md#change-one-source-approval), [MCP](docs/management-mcp.md#change-one-source-approval) and Blabbo Help use the same draft approvals. Check **Draft** for saved changes and **Visitors** for what the published agent can use now. A private draft selection can still be live until you publish the removal.
 
