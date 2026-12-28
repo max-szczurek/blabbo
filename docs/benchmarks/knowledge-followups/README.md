@@ -1,6 +1,6 @@
 # Knowledge follow-ups
 
-See [Phase 4 long conversations](long-conversations.md) for the current retrieval limits, test procedure and cross-mode results.
+See the [continuity benchmark](continuity.md) for the latest three-mode comparison and [Phase 4 long conversations](long-conversations.md) for the baseline, question sets and grading criteria.
 
 Conversational retrieval is enabled by default for published knowledge agents. Set `Blabbo__Knowledge__ConversationMemory=false` to disable it globally. The original pilot allowlist no longer applies. Existing library access, approval, identity and model restrictions still apply.
 
