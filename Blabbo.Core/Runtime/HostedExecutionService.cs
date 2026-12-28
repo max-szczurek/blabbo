@@ -143,6 +143,10 @@ public sealed class HostedExecutionService(
                 // Legacy clients can still supply user context for a tool-free reply.
                 // Only signed exchanges may influence privileged planning.
                 var prior = trusted.Length == 0 && continuation == null && tools.Count == 0 ? ConversationWindow.Questions(turn) : trusted;
+                // Match managed history for an ordinary list selection. A blank
+                // signed answer can also represent a redacted older revision.
+                if (trusted.Length > 0 && AnswerReferences.Position(input[^1].Text) is > 0 or -1)
+                    prior = prior.Where(x => x.Reads == null && x.Answer.Length > 0).ToArray();
                 allowedHistory = ConversationWindow.Messages(prior).Append(input[^1]);
             }
             if (input.Count > 1 || trusted.Length > 0)

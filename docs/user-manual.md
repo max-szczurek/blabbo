@@ -322,6 +322,8 @@ Removal does not delete the original website or public link, or erase answers al
 
 ## Approve knowledge and publish it
 
+**How do I make an uploaded document available to visitors?** Wait for **Ready**, then open **Agents → Edit → Knowledge** and select the library. Check **Allow visitors to use** beside the document, select **Save knowledge to draft**, review the draft and choose **Publish draft**. Enable the agent separately if needed. Ready means indexing finished. The file stays private until you approve and publish that version for this agent. Replacing the document requires fresh approval and publication.
+
 1. Use **+ Add knowledge** in the agent editor and wait for **Ready**. You can approve it directly in the agent editor. There is no separate library permission to turn on.
 2. Open **Agents → Edit → Knowledge**. Select the library. Check **Allow visitors to use** for each ready source you intend this agent to cite. Use **Save knowledge to draft**. The **Assigned agents** controls in the library can also assign or detach a library in the draft.
 3. Choose **Require an assigned source for answers** for a documentation-only agent. If there is no evidence or retrieval is unavailable, it can return a fallback instead of answering from general model knowledge. Test both a known question and one the manual cannot support. In preview, include the subject in each question.
@@ -330,6 +332,8 @@ Removal does not delete the original website or public link, or erase answers al
 6. Review the entire draft and select **Publish draft**. Enable separately if needed. Test signed out. Clearing an approval in a draft leaves the published copy available until you publish the removal. To stop sharing immediately across all agents, use **Withdraw visitor access everywhere** in **Knowledge**.
 
 **Can I approve just one file?** Yes. In Blabbo Help, choose **My agents**, select the agent and ask “Approve harbor-guide.md in Harbor Guides for visitors.” Review the agent, library, source, version and draft impact before you approve. Other sources stay unchanged. If the source or settings change, request a fresh review. For automation use `PATCH /api/v1/agents/{id}/knowledge` or the MCP tool `set_source_approval` with the reviewed version. Both save only the draft. A full PUT or `update_knowledge` replaces the entire selection.
+
+**Revising an answer.** After a documented answer, try “Shorter”, “In twice as many words”, “Translate to Spanish” or “As bullet points”. You can chain requests without repeating the topic. Blabbo checks the current sources and generates fresh citations. Lengths are approximate. If access has changed, ask the original question again.
 
 **Follow-up questions.** Published agents can use recent questions, preferences and earlier replies to interpret follow-ups. You can ask about a policy and then return to a previous choice. Blabbo checks that the documentation behind an earlier answer is still available before using it again. After a cited list, try “Can you explain the second option?” Blabbo uses the item name to search currently approved documentation again. This works best with a single list of 2–10 distinct, short labels and English follow-ups. If the list is unclear, access changes or the reference expires after 30 minutes, include the item name. Hosts that store history themselves can preserve conversation context using the [hosted integration guide](hosted-integrations.md#follow-up-on-a-list-in-a-knowledge-answer).
 

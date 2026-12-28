@@ -9,8 +9,17 @@ namespace Blabbo.Core.Knowledge;
 
 // Only visible text, never provider blocks, citations, file contents or tool payloads.
 // A non-null Reads array ALWAYS denotes restricted output, even if corrupt or empty.
-internal sealed record Exchange(string Question, string Answer, KnowledgeRead[]? Reads = null, string? Reference = null)
+internal sealed partial record Exchange(string Question, string Answer, KnowledgeRead[]? Reads = null, string? Reference = null)
 {
+    // A clipped excerpt still represents an edit of the entire visible reply.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? OriginalWords { get; init; }
+    internal int Words => OriginalWords ?? WordCount(Answer);
+    internal static int WordCount(string value) => WordsPattern().Count(value);
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*")]
+    private static partial System.Text.RegularExpressions.Regex WordsPattern();
+
     internal Exchange ForTools() => Reads == null ? this : new(Question, "");
 }
 
@@ -41,7 +50,11 @@ internal static class ConversationWindow
             if (remaining < 128) break;
             var question = Clip(item.Question, Math.Min(1600, remaining / 2));
             var answer = Clip(item.Answer, Math.Min(1600, remaining - question.Length));
-            result.Add(item with { Question = question, Answer = answer });
+            result.Add(item with
+            {
+                Question = question, Answer = answer,
+                OriginalWords = answer.Length < item.Answer.Length ? item.Words : item.OriginalWords
+            });
             remaining -= question.Length + answer.Length;
         }
         result.Reverse();

@@ -71,7 +71,7 @@ public sealed class ContinuityTests
                     Queries.Add(query);
                     return Task.FromResult<IReadOnlyList<KnowledgeHit>>(Hits
                         ? Enumerable.Range(0, PassageCount).Select(i => new KnowledgeHit(
-                            i == 0 ? "DOCUMENT-INJECTION" : $"Background passage {i}", "https://example.org/docs",
+                            i == 0 ? "DOCUMENT-INJECTION" : i == 7 ? "Visitor publication" : $"Background passage {i}", "https://example.org/docs",
                             SourceId: Source.Id) { Read = Read }).ToArray() : []);
                 });
             Knowledge = new KnowledgeResponseService(Retrieval, options, Model,
@@ -141,6 +141,9 @@ public sealed class ContinuityTests
         s.Model.Script = (_, _) => FakeClaudeGateway.Text("Cherry medium");
         await s.Ask("Can I get the second one in medium?", tools: true);
         Assert.HasCount(2, s.Queries);
+        var selection = Prompt(s.Model.Requests.Last());
+        Assert.IsFalse(selection.Contains("Return policy?") || selection.Contains("handled separately"));
+        StringAssert.Contains(selection, "second one in medium");
         s.Agent.ConcurrencyStamp = [1, 2, 3];
         s.Db.AgentKnowledgeLibraries.RemoveRange(s.Db.AgentKnowledgeLibraries);
         await s.Db.SaveChangesAsync();
@@ -209,6 +212,33 @@ public sealed class ContinuityTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task SignedCrawlSelectionRetriesAnUncitedAnswerOnce(bool supported)
+    {
+        using var s = new Scenario();
+        s.Model.Script = (_, _) => Cited("1. This page only: seed\n2. This page and its section: section\n3. Whole site: host");
+        await s.Ask("List website crawl scopes");
+        s.Model.Script = (_, _) => Cited("Includes pages in the same section.");
+        await s.Ask("Explain the second option.");
+        s.PassageCount = 10;
+        var calls = 0;
+        s.Model.Script = (_, _) => ++calls == 1 || !supported
+            ? FakeClaudeGateway.Text("UNVERIFIED") : Cited("This page only indexes the seed.");
+        var events = await s.Ask("What about the first one?");
+        Assert.AreEqual(2, calls);
+        Assert.HasCount(3, s.Queries);
+        StringAssert.StartsWith(s.Queries.Last(), "This page only ");
+        var retry = s.Model.Requests.Last();
+        Assert.IsNull(retry.Tools);
+        StringAssert.Contains(Prompt(retry), "Selected label: This page only");
+        Assert.IsFalse(Prompt(retry).Contains("UNVERIFIED"));
+        Assert.AreEqual(supported, events.Any(e => e.Type == "citation"));
+        Assert.IsFalse(events.Any(e => e.Text?.Contains("UNVERIFIED") == true));
+        Assert.IsTrue(events.Last(e => e.Type == "usage").Usage!.Retried);
+    }
+
+    [TestMethod]
     public async Task ExtendedSupportHistoryPreservesAttemptsAndCorrectionsWithNoExtraSummaryCalls()
     {
         using var s = new Scenario();
@@ -224,7 +254,7 @@ public sealed class ContinuityTests
         foreach (var text in new[] { "Repair failed", "Device A", "Correction, device B", "Offline only" })
             await s.Ask(text);
         await s.Ask("That failed too, what else?");
-        Assert.HasCount(10, s.Model.Requests);
+        Assert.HasCount(14, s.Model.Requests);
         foreach (var call in s.Model.Requests.TakeLast(2))
         {
             var data = Prompt(call);
@@ -271,6 +301,12 @@ public sealed class ContinuityTests
         StringAssert.Contains(tools, "Windows 11");
         StringAssert.Contains(tools, "Reinstalled twice");
         Assert.IsFalse(tools.Contains("Restricted reply") || tools.Contains("Corrupt reply"));
+        var selection = string.Join(" ", await service.HistoryAsync(c, 8000, selectingOrdinaryItem: true));
+        StringAssert.Contains(selection, "budget $100");
+        StringAssert.Contains(selection, "Ruby is $50");
+        StringAssert.Contains(selection, "raw record");
+        Assert.IsFalse(selection.Contains("Windows 11") || selection.Contains("Reinstalled twice") ||
+            selection.Contains("Restricted reply") || selection.Contains("handled separately"));
         var safe = ConversationWindow.Data(await s.Retrieval.HistoryAsync(turn, default));
         StringAssert.Contains(safe, "Restricted reply");
         StringAssert.Contains(safe, "Ruby is $50");
@@ -288,7 +324,7 @@ public sealed class ContinuityTests
     {
         using var s = new Scenario();
         var calls = 0;
-        s.Model.Script = (_, _) => FakeClaudeGateway.Text(++calls == 2 ? "General answer" : "NO_DOCUMENT_MATCH");
+        s.Model.Script = (_, _) => FakeClaudeGateway.Text(++calls switch { 2 => "General answer", 3 => "NEW", _ => "NO_DOCUMENT_MATCH" });
         var events = await s.Ask("Hello");
         Assert.HasCount(2, events.Where(e => e.Type == "usage").ToList());
         StringAssert.Contains(s.Model.Requests.First().System.Last().ToJsonString(), "NO_DOCUMENT_MATCH");
@@ -297,10 +333,10 @@ public sealed class ContinuityTests
         s.Agent.KnowledgeRequired = true;
         await s.Db.SaveChangesAsync();
         events = await s.Ask("Hi");
-        Assert.AreEqual(3, calls);
+        Assert.AreEqual(4, calls);
         Assert.IsFalse(s.Model.Requests.Last().System.Last().ToJsonString().Contains("NO_DOCUMENT_MATCH"));
         StringAssert.Contains(events.Single(e => e.Type == "delta").Text!, "assigned documentation");
-        Assert.AreEqual(30L, s.Access.Input);
+        Assert.AreEqual(40L, s.Access.Input);
     }
 
     [TestMethod]
@@ -317,11 +353,12 @@ public sealed class ContinuityTests
         Assert.IsTrue(receipts[1] is { Complete: true, Retried: true, Round: 2 });
         Assert.AreEqual(10L, s.Access.Input);
         s.Hits = true;
-        s.Model.Script = (_, ct) => FakeClaudeGateway.Gated(Task.FromException(new IOException()), ct);
+        s.Model.Script = (request, ct) => request.MaxTokens == KnowledgeFollowups.RewriteTokens
+            ? FakeClaudeGateway.Text("NEW") : FakeClaudeGateway.Gated(Task.FromException(new IOException()), ct);
         events = await s.Ask("Explain pricing");
         Assert.AreEqual("error", events.Last().Type);
-        Assert.IsTrue(events.Single(e => e.Type == "usage").Usage is { Input: 10, Complete: false });
-        Assert.AreEqual(20L, s.Access.Input);
+        Assert.IsTrue(events.Last(e => e.Type == "usage").Usage is { Input: 10, Complete: false });
+        Assert.AreEqual(30L, s.Access.Input);
         Assert.IsFalse(events.Any(e => e.Type == "delta"));
     }
 
@@ -504,20 +541,19 @@ public sealed class ContinuityTests
     }
 
     [TestMethod]
-    public async Task StandaloneWorkflowSwitchDoesNotDependOnSuccessfulRewrite()
+    public async Task StandaloneWorkflowSwitchPreservesOriginalQuery()
     {
         using var s = new Scenario();
         s.Model.Script = (_, _) => Cited("Start under Scheduling.");
         await s.Ask("Where do I enter a booking?");
         s.Model.Script = (call, _) => call.MaxTokens == KnowledgeFollowups.RewriteTokens
-            ? FakeClaudeGateway.Text("CLARIFY") : Cited("Use Receipts.");
+            ? FakeClaudeGateway.Text("NEW") : Cited("Use Receipts.");
         const string question = "Where do I enter expenses for a contractor under Business travel instead?";
         var events = await s.Ask(question);
         Assert.AreEqual(question, s.Queries.Last());
         Assert.IsTrue(events.Any(x => x.Type == "citation"));
-        Assert.HasCount(2, s.Model.Requests);
-        Assert.IsTrue(KnowledgeFollowups.Candidate("Can I use it instead?"));
-        Assert.IsTrue(KnowledgeFollowups.Candidate("What about tomorrow instead?"));
+        Assert.HasCount(3, s.Model.Requests);
+        Assert.IsFalse(Prompt(s.Model.Requests.Last()).Contains("Start under Scheduling"));
     }
 
     [TestMethod]
@@ -578,5 +614,165 @@ public sealed class ContinuityTests
         Assert.AreEqual(3, calls);
         Assert.AreEqual(KnowledgeResponseService.Unavailable, events.Single(e => e.Type == "delta").Text);
         Assert.IsFalse(events.Any(e => e.Type == "citation"));
+    }
+
+    [TestMethod]
+    [DataRow("In twice as many words")]
+    [DataRow("Plus court")]
+    [DataRow("日本語で")]
+    [DataRow("As a table")]
+    public async Task AnswerEditsRecheckEvidenceAndNeverInvokeTools(string edit)
+    {
+        using var s = new Scenario();
+        s.Model.Script = (_, _) => Cited("Account data is retained for support.");
+        await s.Ask("Summarize the privacy policy");
+        s.Model.Script = (request, _) => request.MaxTokens == KnowledgeFollowups.RewriteTokens
+            ? FakeClaudeGateway.Text("EDIT privacy policy retention") : Cited("Revised policy summary.");
+        var events = await s.Ask(edit, tools: true);
+        Assert.AreEqual("privacy policy retention", s.Queries.Last());
+        var answer = s.Model.Requests.Last();
+        StringAssert.Contains(Prompt(answer), "Account data is retained");
+        StringAssert.Contains(Prompt(answer), "DOCUMENT-INJECTION");
+        Assert.IsTrue(events.Any(e => e.Type == "citation"));
+        Assert.IsTrue(s.Model.Requests.All(x => x.Tools == null));
+        Assert.AreEqual(0, s.Mcp.Calls);
+        Assert.AreEqual(2, events.Count(e => e.Type == "usage"));
+        s.Source.ApprovalVersion++;
+        await s.Db.SaveChangesAsync();
+        events = await s.Ask("Shorter", tools: true);
+        Assert.HasCount(2, s.Queries);
+        Assert.IsFalse(Prompt(s.Model.Requests.Last()).Contains("Revised policy summary"));
+        Assert.IsFalse(events.Any(e => e.Type == "citation"));
+    }
+
+    [TestMethod]
+    public async Task UncitedOpeningSummaryRetriesWithoutUsingUnsupportedText()
+    {
+        using var s = new Scenario();
+        var attempts = 0;
+        s.Model.Script = (_, _) => ++attempts == 1
+            ? FakeClaudeGateway.Text(string.Concat(Enumerable.Repeat("UNVERIFIED ", 50)))
+            : Cited("A supported summary.");
+        var events = await s.Ask("Summarize the policy");
+        Assert.AreEqual(2, attempts);
+        Assert.HasCount(1, s.Queries);
+        Assert.IsTrue(events.Any(e => e.Type == "citation"));
+        Assert.IsFalse(Prompt(s.Model.Requests.Last()).Contains("UNVERIFIED"));
+        Assert.AreEqual(2, events.Count(e => e.Type == "usage"));
+    }
+
+    [TestMethod]
+    public async Task UncitedOpenerFocusesRetryAndWithholdsSecondUncitedAnswer()
+    {
+        using var s = new Scenario { PassageCount = 8 };
+        s.Model.Script = (_, _) => FakeClaudeGateway.Text(string.Concat(Enumerable.Repeat("UNVERIFIED ", 50)));
+        var events = await s.Ask("Explain visitor publication");
+        Assert.HasCount(2, s.Model.Requests);
+        Assert.HasCount(1, s.Queries);
+        var retry = Prompt(s.Model.Requests.Last());
+        Assert.IsTrue(retry.Contains("DOCUMENT-INJECTION"));
+        Assert.IsTrue(retry.Contains("Visitor publication"));
+        Assert.IsTrue(retry.Contains("Background passage 2"));
+        Assert.IsFalse(retry.Contains("Background passage 3"));
+        Assert.IsFalse(retry.Contains("UNVERIFIED"));
+        Assert.IsFalse(events.Any(e => e.Type == "citation" || e.Text?.Contains("UNVERIFIED") == true));
+    }
+
+    [TestMethod]
+    public async Task TruncatedEditRetriesOnceWithoutReplayingThePartialAnswer()
+    {
+        static async IAsyncEnumerable<JsonObject> Truncated()
+        {
+            await foreach (var e in Cited("Partial only."))
+            {
+                if (e["type"]!.ToString() == "message_delta") e["delta"]!["stop_reason"] = "max_tokens";
+                yield return e;
+            }
+        }
+
+        using var s = new Scenario();
+        s.Model.Script = (_, _) => Cited("A documented answer.");
+        await s.Ask("Summarize the policy");
+        var attempts = 0;
+        s.Model.Script = (request, _) => request.MaxTokens == KnowledgeFollowups.RewriteTokens
+            ? FakeClaudeGateway.Text("DOUBLE policy") : ++attempts == 1 ? Truncated() : Cited("Complete answer with additional supported detail.");
+        var events = await s.Ask("Double the length", tools: true);
+        Assert.AreEqual(2, attempts);
+        Assert.IsFalse(Prompt(s.Model.Requests.Last()).Contains("Partial only"));
+        Assert.IsTrue(events.Any(e => e.Type == "citation"));
+        Assert.AreEqual(3, events.Count(e => e.Type == "usage"));
+        Assert.AreEqual(0, s.Mcp.Calls);
+    }
+
+    [TestMethod]
+    [DataRow(25, 0, 2, true)]
+    [DataRow(20, 0, 1, true)]
+    [DataRow(10, 20, 2, true)]
+    [DataRow(30, 20, 2, true)]
+    [DataRow(5, 8, 2, false)]
+    public async Task DoubleLengthUsesVisibleWordsAndAtMostOneRetry(int first, int next, int calls, bool cited)
+    {
+        using var s = new Scenario();
+        s.Model.Script = (_, _) => Cited("- **One** two three four five six seven eight nine ten.");
+        await s.Ask("Summarize the privacy policy");
+        var attempts = 0;
+        s.Model.Script = (request, _) => request.MaxTokens == KnowledgeFollowups.RewriteTokens
+            ? FakeClaudeGateway.Text("DOUBLE privacy policy")
+            : ++attempts == 2 && next == 0 ? FakeClaudeGateway.Text("UNCITED")
+            : Cited(string.Join(" ", Enumerable.Repeat("detail", attempts == 1 ? first : next)) + ".");
+        var events = await s.Ask("In twice as many words", tools: true);
+        Assert.AreEqual(calls, attempts);
+        Assert.AreEqual(cited, events.Any(e => e.Type == "citation"));
+        Assert.AreEqual(calls + 1, events.Count(e => e.Type == "usage"));
+        Assert.AreEqual("privacy policy", s.Queries.Last());
+        Assert.IsFalse(s.Model.Requests[0].LowEffort || s.Model.Requests[1].LowEffort);
+        Assert.IsTrue(s.Model.Requests.Skip(2).All(r => r.LowEffort && r.Tools == null));
+        StringAssert.Contains(s.Model.Requests[2].System.Last()["text"]!.ToString(), "20 words");
+        if (attempts == 2)
+        {
+            var retry = s.Model.Requests.Last().System.Last()["text"]!.ToString();
+            StringAssert.Contains(retry, first > 20 ? "18 words" : "21 words");
+            Assert.IsFalse(retry.Contains("20 words"));
+        }
+        Assert.AreEqual(0, s.Mcp.Calls);
+    }
+
+    [TestMethod]
+    public void ExpansionCanDropOnlyOptionalTrailingDetailWithItsCitations()
+    {
+        const string core = "One two three four five six seven eight nine ten.";
+        const string extra = "\n\n+ More supporting detail here.";
+        var input = new KnowledgeReply(core + extra, core + "⟦1⟧" + extra + "⟦2⟧",
+            [new(1, "https://example.org/1", "First", ""), new(2, "https://example.org/2", "Second", "")]);
+        var result = KnowledgeResponseService.FitExpansion(input, 5);
+        Assert.AreEqual(core, result.Text);
+        Assert.AreEqual(core + "⟦1⟧", result.DisplayText);
+        Assert.HasCount(1, result.Sources);
+        var required = input with { DisplayText = input.DisplayText + "\nRequired caveat." };
+        Assert.AreSame(required, KnowledgeResponseService.FitExpansion(required, 5));
+        Assert.AreSame(input, KnowledgeResponseService.FitExpansion(input, 7));
+    }
+
+    [TestMethod]
+    public void RepeatedClippingKeepsOriginalLengthButRedactionDropsIt()
+    {
+        var item = new Exchange("question", string.Concat(Enumerable.Repeat("word ", 500)), []);
+        var bound = ConversationWindow.Bound(ConversationWindow.Bound([item])).Single();
+        Assert.AreEqual(1600, bound.Answer.Length);
+        Assert.AreEqual(500, bound.Words);
+        Assert.AreEqual(0, bound.ForTools().Words);
+    }
+
+    [TestMethod]
+    public void HelpIndexesPublicArticlesWithTheManual()
+    {
+        using var reader = new StreamReader(Blabbo.Web.Services.HelpManualWorker.OpenManual());
+        var text = reader.ReadToEnd();
+        StringAssert.Contains(text, "# Privacy policy");
+        StringAssert.Contains(text, "## Privacy policy — Operator access and retention");
+        StringAssert.Contains(text, "Authorized Blabbo operators may access");
+        StringAssert.Contains(text, "# Terms of service");
+        StringAssert.Contains(text, "may incur charges on your accounts");
+        Assert.IsFalse(text.Contains("asp-page="));
     }
 }

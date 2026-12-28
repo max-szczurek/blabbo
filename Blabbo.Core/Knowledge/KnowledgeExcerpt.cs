@@ -26,6 +26,11 @@ internal static partial class KnowledgeExcerpt
     {
         const int keep = CandidateCount - 2;
         if (hits.Count <= CandidateCount) return hits;
+        return hits.Take(keep).Concat(RankByMatch(hits.Skip(keep), question).Take(CandidateCount - keep));
+    }
+
+    internal static IEnumerable<KnowledgeHit> RankByMatch(IEnumerable<KnowledgeHit> hits, string question)
+    {
         var words = Tokens().Matches(question).Select(m => m.Value)
             .Where(word => !CommonTerms.Contains(word)).ToArray();
         var terms = words.Select(Normalize).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -51,7 +56,7 @@ internal static partial class KnowledgeExcerpt
             return seen.Count + (label ? terms.Count : 0);
         }
 
-        return hits.Take(keep).Concat(hits.Skip(keep).OrderByDescending(Score).Take(CandidateCount - keep));
+        return hits.OrderByDescending(Score);
     }
 
     [GeneratedRegex(@"[\p{L}\p{N}]+", RegexOptions.CultureInvariant)]

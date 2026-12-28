@@ -5,7 +5,10 @@ namespace Blabbo.Core.Runtime;
 /// <summary>A Messages API request. History and system blocks are raw JSON so content round-trips exactly.</summary>
 public sealed record ClaudeRequest(
     string ModelId, int MaxTokens, IReadOnlyList<JsonObject> System, IReadOnlyList<JsonNode> Messages,
-    IReadOnlyList<JsonObject>? Tools = null);
+    IReadOnlyList<JsonObject>? Tools = null)
+{
+    internal bool LowEffort { get; init; }
+}
 
 /// <summary>Abstracts Anthropic Messages streaming; yields each SSE event's JSON payload unchanged.</summary>
 public interface IClaudeGateway

@@ -232,6 +232,7 @@ public sealed partial class KnowledgePreviewTests
     {
         // Opt-in live benchmark only. Never log provider credentials, raw evidence or thread tokens.
         internal List<object> Trace { get; } = [];
+        internal bool LimitNextExpansion { get; set; }
         public int Calls { get; private set; }
         public long Input { get; private set; }
         public long Output { get; private set; }
@@ -244,6 +245,14 @@ public sealed partial class KnowledgePreviewTests
         public async IAsyncEnumerable<JsonObject> StreamAsync(ClaudeRequest request, string key,
             [EnumeratorCancellation] CancellationToken ct)
         {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            // Opt-in fault injection in the benchmark only. Still use a real provider
+            // response, and leave the resolver and the retry at their normal budgets.
+            if (LimitNextExpansion && request.LowEffort)
+            {
+                request = request with { MaxTokens = Math.Min(128, request.MaxTokens) };
+                LimitNextExpansion = false;
+            }
             Calls++;
             Model = request.ModelId;
             Documents = string.Join("\n", request.Messages.SelectMany(m =>
@@ -267,6 +276,8 @@ public sealed partial class KnowledgePreviewTests
                     x?.StartsWith("Conversation history: ", StringComparison.Ordinal) == true);
                 Trace.Add(new
                 {
+                    ms = elapsed.ElapsedMilliseconds,
+                    budget = request.MaxTokens,
                     rewrite = rewrite ? usage.DisplayText() : null,
                     contextChars = history?.Length ?? 0,
                     evidence = blocks.Where(x => x["type"]?.ToString() == "document").Select(x =>

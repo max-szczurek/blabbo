@@ -255,7 +255,8 @@ public sealed partial class KnowledgePreviewTests
                     r.Messages.Any(m => m.ToJsonString().Contains(resolved))));
             }
             // A truncated reply must not leak partial text or falsely report a library outage.
-            claude.Script = (_, _) => Truncated();
+            claude.Script = (request, _) => request.MaxTokens == KnowledgeFollowups.RewriteTokens
+                ? FakeClaudeGateway.Text("NEW") : Truncated();
             var interrupted = await Ask(widgetA, conversation, "Explain receiving rules.");
             StringAssert.Contains(interrupted, "reached the response limit");
             Assert.IsFalse(interrupted.Contains("PARTIAL") || interrupted.Contains("event: citation"));

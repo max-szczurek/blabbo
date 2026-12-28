@@ -55,9 +55,6 @@ public sealed class KnowledgeFollowupTests
         CollectionAssert.AreEqual(new[] { "too old", "one", "two", "three", new string('x', 799) + "…" + new string('x', 800) },
             prior.Select(x => x.Question).ToArray());
         Assert.IsTrue(prior.All(x => x.Answer == ""));
-        Assert.IsFalse(KnowledgeFollowups.Candidate("How do I create an API key?"));
-        Assert.IsTrue(KnowledgeFollowups.Candidate("Does it expire?"));
-        Assert.IsTrue(KnowledgeFollowups.Candidate("What about the port?"));
     }
 
     [TestMethod]
@@ -68,7 +65,7 @@ public sealed class KnowledgeFollowupTests
         var query = await KnowledgeFollowups.ResolveAsync(gateway, "haiku", "test",
             new string('a', 9000) + "How do I enable it?", [new("Where do I create a widget?", "")],
             r => usage = (r.Input, r.Output), default);
-        Assert.AreEqual("How do I enable a widget?", query);
+        Assert.AreEqual("How do I enable a widget?", query?.Query);
         Assert.AreEqual((10, 5), usage);
         var call = gateway.Requests.Single();
         Assert.IsNull(call.Tools);
@@ -76,10 +73,26 @@ public sealed class KnowledgeFollowupTests
     }
 
     [TestMethod]
+    public async Task MultilineResolutionRetriesOnceWithOriginalInputAndNoRejectedText()
+    {
+        var attempts = 0;
+        var gateway = new FakeClaudeGateway { Script = (_, _) => FakeClaudeGateway.Text(
+            ++attempts == 1 ? "NEW\nREJECTED EXPLANATION" : "Does Scan next part keep the job?") };
+        var receipts = new List<ModelUsageReceipt>();
+        var result = await KnowledgeFollowups.ResolveAsync(gateway, "haiku", "test", "Does it keep the job?",
+            [new("How do I scan parts?", "Choose Scan next part.")], receipts.Add, default);
+        Assert.AreEqual("Does Scan next part keep the job?", result?.Query);
+        Assert.HasCount(2, receipts);
+        Assert.IsTrue(receipts.Last().Retried);
+        Assert.IsNull(gateway.Requests.Last().Tools);
+        Assert.IsFalse(gateway.Requests.Last().Messages.Single().ToJsonString().Contains("REJECTED"));
+    }
+
+    [TestMethod]
     public async Task AmbiguityInvalidRewritesAndProviderFailureDoNotBecomeQueries()
     {
         var gateway = new FakeClaudeGateway();
-        Task<string?> Run() => KnowledgeFollowups.ResolveAsync(gateway, "haiku", "test", "Which one?",
+        Task<KnowledgeFollowups.Resolution?> Run() => KnowledgeFollowups.ResolveAsync(gateway, "haiku", "test", "Which one?",
             [new("Alpha or beta?", "")], null, default);
         foreach (var invalid in new[] { "CLARIFY", "", "line1\nline2", new string('x', 501) })
         {

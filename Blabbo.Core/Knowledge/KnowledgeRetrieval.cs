@@ -74,10 +74,11 @@ public sealed class KnowledgeRetrieval
     public Task<KnowledgeEvidence> RetrieveAsync(KnowledgeTurn request, CancellationToken ct,
         Func<string[], string?, Task<string?>>? resolve = null) =>
         RetrieveWithHistoryAsync(request, ct, resolve == null ? null :
-            (items, label) => resolve(items.Select(x => x.Question).ToArray(), label));
+            async (items, label) => await resolve(items.Select(x => x.Question).ToArray(), label) is { } query
+                ? new KnowledgeFollowups.Resolution(query) : null);
 
     internal async Task<KnowledgeEvidence> RetrieveWithHistoryAsync(KnowledgeTurn request, CancellationToken ct,
-        Func<Exchange[], string?, Task<string?>>? resolve)
+        Func<Exchange[], string?, Task<KnowledgeFollowups.Resolution?>>? resolve)
     {
         var required = request.Agent.KnowledgeRequired;
         if (request.IsPreview ? request.PreviewOwner is null : !request.Agent.KnowledgeEverPublished)
@@ -110,18 +111,27 @@ public sealed class KnowledgeRetrieval
             dependencies = state.Reads;
             selected = index == -1 ? state.Labels[^1] : state.Labels[index - 1];
         }
-        // Only dependent questions need document-derived text. Ordinals use the
-        // exact authenticated label instead of replaying the entire original list.
-        if (selected != null || !KnowledgeFollowups.Candidate(query))
+        // Explicit list references have authenticated labels. Otherwise let the resolver
+        // interpret every subsequent turn, including fragments and language changes.
+        if (selected != null || resolve == null)
             history = history.Select(x => x.ForTools()).ToArray();
         dependencies = dependencies.Concat(history.SelectMany(x => x.Reads ?? [])).Distinct().ToArray();
-        if (resolve != null && expanded && (selected != null || KnowledgeFollowups.Candidate(query)))
+        if (resolve != null && expanded && (selected != null || history.Length > 0 || query.Length > 500))
         {
-            if (selected != null || history.Length > 0 || query.Length > 500)
+            var resolved = await resolve(history, selected);
+            if (resolved == null) return new(true, false, [], []);
+            query = resolved.Query;
+            if (resolved.Standalone)
             {
-                var resolved = await resolve(history, selected);
-                if (resolved == null) return new(true, false, [], []);
-                query = resolved;
+                history = history.Select(x => x.ForTools()).ToArray();
+                dependencies = [];
+            }
+            else if (resolved.Transform)
+            {
+                // Never reconstruct a withdrawn answer from its question alone.
+                if (history.LastOrDefault() is not { Answer.Length: > 0 } last)
+                    return new(true, false, [], [], Clarify: true);
+                history = [last];
             }
         }
         if (query.Length > 500) query = query[..500].TrimEnd();

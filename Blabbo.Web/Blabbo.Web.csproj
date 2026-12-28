@@ -16,6 +16,8 @@
   <ItemGroup>
     <EmbeddedResource Include="../docs/management.openapi.json" LogicalName="Blabbo.Management.json" />
     <EmbeddedResource Include="../docs/user-manual.md" LogicalName="Blabbo.UserManual.md" />
+    <EmbeddedResource Include="Pages/Shared/_PrivacyArticle.cshtml" LogicalName="Blabbo.Privacy.html" />
+    <EmbeddedResource Include="Pages/Shared/_TermsArticle.cshtml" LogicalName="Blabbo.Terms.html" />
     <None Update="Data/common-passwords.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 

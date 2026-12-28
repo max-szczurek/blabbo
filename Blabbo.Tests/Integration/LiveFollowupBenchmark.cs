@@ -66,6 +66,7 @@ public sealed partial class LiveUploadTests
                     if (qs[0].StartsWith("host-", StringComparison.Ordinal) && mode != 2) continue;
                     shop?.Calls.Clear();
                     meter.Trace.Clear();
+                    meter.LimitNextExpansion = qs[0] == "retry-expansion" && k == qs.Length - 1;
                     var before = (meter.Input, meter.Output, meter.CacheRead, meter.CacheWrite, meter.Calls);
                     var sw = System.Diagnostics.Stopwatch.StartNew();
                     using var res = mode switch
