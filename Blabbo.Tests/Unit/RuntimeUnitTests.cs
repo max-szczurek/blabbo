@@ -40,8 +40,10 @@ public class RuntimeUnitTests
     {
         var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("") });
         using var http = new HttpClient(handler) { BaseAddress = new Uri("https://example.test") };
-        var request = Req() with { ModelId = model, LowEffort = edit };
+        var request = Req() with { ModelId = model, LowEffort = edit, Timing = new() };
         await foreach (var _ in new ClaudeGateway(http).StreamAsync(request, "k", default)) { }
+        Assert.IsNotNull(request.Timing.HeadersMs);
+        Assert.DoesNotContain("Timing", handler.LastBody!);
         var body = JsonNode.Parse(handler.LastBody!)!;
         Assert.AreEqual(expected, body["output_config"]?["effort"]?.ToString());
         Assert.AreEqual(request.MaxTokens, body["max_tokens"]!.GetValue<int>());

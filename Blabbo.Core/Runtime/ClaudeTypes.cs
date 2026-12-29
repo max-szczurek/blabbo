@@ -7,6 +7,7 @@ public sealed record ClaudeRequest(
     string ModelId, int MaxTokens, IReadOnlyList<JsonObject> System, IReadOnlyList<JsonNode> Messages,
     IReadOnlyList<JsonObject>? Tools = null)
 {
+    internal ModelStreamTiming? Timing { get; init; }
     internal bool LowEffort { get; init; }
 }
 

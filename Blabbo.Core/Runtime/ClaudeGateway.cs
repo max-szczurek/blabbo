@@ -38,6 +38,7 @@ public sealed class ClaudeGateway(HttpClient http) : IClaudeGateway
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
 
         using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (request.Timing is { } timing) timing.HeadersMs = timing.Now;
         if (!resp.IsSuccessStatusCode)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);

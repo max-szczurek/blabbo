@@ -179,14 +179,28 @@ public sealed class HostedExecutionService(
                 if (attachments is not null) modelMessages = attachments.Attach(modelMessages);
                 var retry = retriedRound == iteration + 1;
                 var oversized = false;
+                var timing = trace == null ? null : new ModelStreamTiming();
+                if (timing != null) trace!.Data.Streams.Add(timing);
                 try
                 {
                     await foreach (var chunk in claude.StreamAsync(
                         new ClaudeRequest(model.ModelId, maxTokens, system, modelMessages,
-                            tools.Count == 0 ? null : tools), access.Key, ct))
+                            tools.Count == 0 ? null : tools) { Timing = timing }, access.Key, ct))
                     {
+                        if (timing != null)
+                        {
+                            timing.Events++;
+                            timing.FirstEventMs ??= timing.Now;
+                            timing.LastEventMs = timing.Now;
+                        }
                         if (content.Apply(chunk) is { Length: > 0 } text)
                         {
+                            if (timing != null)
+                            {
+                                timing.TextChunks++;
+                                timing.FirstTextMs ??= timing.Now;
+                                timing.LastTextMs = timing.Now;
+                            }
                             replyLength += text.Length;
                             if (replyLength > MaxReplyLength)
                             {
@@ -201,6 +215,7 @@ public sealed class HostedExecutionService(
                                 logger.LogInformation("Hosted execution received first text in {ElapsedMs} ms.", elapsed.ElapsedMilliseconds);
                             }
                             await emit(new("delta", text), ct);
+                            if (timing != null) timing.FirstFlushMs ??= timing.Now;
                         }
                         if (content.ErrorType is not null) break;
                     }
