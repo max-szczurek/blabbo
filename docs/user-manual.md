@@ -466,6 +466,17 @@ Open a conversation and expand **Response diagnostics** below a reply. For examp
 
 Use **Find response** with the trace ID from a report or the streaming response header `X-Blabbo-Trace-Id`. Host-managed turns show metadata only, most recent first. **Copy diagnostic report** copies execution metrics without transcript content, tool arguments, source text or user identifiers. The original conversation and tool details may contain private information. Share only the report with trusted support. Older messages, expired traces and missing reports show available message totals only. Reload if a new trace is still being saved.
 
+### Use the recommendations
+
+Open **Response diagnostics → What to check** below a reply. This section appears when the saved trace has something to review. The checks run as you view the report, use existing metrics and make no model calls or configuration changes. Older traces can have fewer details. The recommendations describe that turn. Links open the agent’s current settings.
+
+- **Treated as a new topic** shows how Blabbo interpreted a message after earlier exchanges. If you meant a follow-up, open **Test knowledge**, choose **Published**, and try the original question followed by a more explicit reference. The link opens an empty form. You decide what to submit.
+- **Shortened history**, **Earlier history left out** or **Earlier answer withheld** explain why context may be missing. Review the history list and current source permissions. When editing an answer, using just the latest exchange can be intentional.
+- **No supporting evidence** or **No verified citation** means you should check **Knowledge** for relevant content, indexing and published approvals. A full or nearly full evidence budget (at least 95% used) is a hint to try a more specific question if an answer was incomplete. It does not establish that useful material was omitted.
+- **Model retries** can explain extra wait time. The inspector reports separate retry time only for dedicated retry stages. Check **Model** for output limits and **Message limits** for usage limits. For tool errors, review **Tools** and confirm whether an action took effect before retrying.
+
+A cited answer can still have a recommendation. The checks cannot determine factual correctness or infer which missing document would have answered a question. Copied reports still exclude protected details.
+
 ### Inspect a knowledge follow-up
 
 Under **Agents → More actions → Conversations**, open **Test knowledge**. Choose **Published** to start an isolated test of an enabled public knowledge agent with an allowed site. Ask your opening question. On its conversation page, use **Test a follow-up** to keep the same context. For example, ask “Can you summarize the privacy policy?” and then “In twice as many words”. To compare the original question with the actual search query, check **Save the exact search wording** before running that follow-up. This is off by default and applies only to that test turn. Use synthetic questions without personal information or secrets. Wording can include earlier messages. It is encrypted and expires with the report.

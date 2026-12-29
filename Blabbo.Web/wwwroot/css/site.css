@@ -259,3 +259,9 @@ textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .knowledge-inspection progress {accent-color:var(--accent); width:100%; height:10px}
 .history-use {border-left:3px solid var(--control-line); padding-left:.8rem; margin-top:.75rem}
 .history-use div {color:var(--muted); font-size:.92rem}
+
+.trace-advice {margin:1rem 0; padding:1rem; background:var(--surface); border-left:3px solid var(--accent); border-radius:8px}
+.trace-advice h3 {font-size:1rem; margin:0 0 .65rem}
+.trace-advice div + div {margin-top:.8rem; border-top:1px solid var(--line); padding-top:.8rem}
+.trace-advice p {margin:.25rem 0; color:var(--muted)}
+.trace-advice a {font-size:.92rem; font-weight:600}
