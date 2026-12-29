@@ -1,16 +1,37 @@
 using System.Threading.Channels;
+using Microsoft.AspNetCore.DataProtection;
+using Blabbo.Core.Knowledge;
+using System.Text.Json;
 using Blabbo.Core.Data;
 using Blabbo.Core.Runtime;
 using Microsoft.EntityFrameworkCore;
 
 namespace Blabbo.Web.Services;
 
-public sealed class DiagnosticWriter(IServiceScopeFactory scopes, IConfiguration config,
+public sealed class DiagnosticWriter(IDataProtectionProvider protection, IServiceScopeFactory scopes, IConfiguration config,
     ILogger<DiagnosticWriter> log) : BackgroundService, ITraceSink
 {
     private readonly Channel<TurnDiagnostic> queue = Channel.CreateBounded<TurnDiagnostic>(512);
     public bool Enabled { get; } = config.GetValue("Blabbo:Diagnostics:Enabled", true);
     public int Days { get; } = Math.Clamp(config.GetValue("Blabbo:Diagnostics:RetentionDays", 30), 1, 30);
+
+    private IDataProtector Protector(TurnDiagnostic row) => protection.CreateProtector(
+        "Blabbo.KnowledgeInspection.v1", $"{row.AccountId}/{row.AgentId}/{row.ConversationId}/{row.TurnId}/{row.Id}");
+
+    public void SubmitKnowledge(TurnDiagnostic row, KnowledgeInspection inspection)
+    {
+        try { row.ProtectedKnowledge = Protector(row).Protect(JsonSerializer.Serialize(inspection)); }
+        catch (Exception) { log.LogWarning("Skipped knowledge detail for trace {Id}", row.Id); }
+        Submit(row);
+    }
+
+    public KnowledgeInspection? Open(TurnDiagnostic row)
+    {
+        if (row.ProtectedKnowledge == null) return null;
+        try { return JsonSerializer.Deserialize<KnowledgeInspection>(Protector(row).Unprotect(row.ProtectedKnowledge)); }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException or FormatException)
+        { return null; }
+    }
 
     public void Submit(TurnDiagnostic row)
     {

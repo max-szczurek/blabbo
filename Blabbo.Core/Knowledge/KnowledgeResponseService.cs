@@ -11,6 +11,7 @@ public sealed record KnowledgeReply(string Text, string DisplayText, IReadOnlyLi
     int InputTokens = 0, int OutputTokens = 0, int ToolCalls = 0, IReadOnlyList<KnowledgeRead>? Reads = null,
     string? Continuation = null)
 {
+    internal int InvalidCitations { get; init; }
     internal bool Defer { get; init; }
     internal bool SubstantialUncitedAnswer { get; init; }
 }
@@ -22,6 +23,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
     internal HostedWindow HostHistory => retrieval.HostHistory;
 
     private const string NoAnswer = "I couldn’t find an answer in the assigned documentation.";
+    internal static KnowledgeReply NoMatch => Plain(NoAnswer);
     private const string ExpansionLimit = "I couldn’t expand that answer within the available evidence and response limit. Which part should I explain in more detail?";
     private const string ResponseLimit = "The answer reached the response limit. Please ask about one step at a time.";
     internal const string Unavailable = "The assigned documentation is unavailable right now. Please try again after the library is ready.";
@@ -232,6 +234,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             await foreach (var chunk in claude.StreamAsync(call, apiKey, ct)) yield return chunk;
         }
         Task<bool> Current(CancellationToken token) => retrieval.IsCurrentAsync(request, evidence.Reads, token);
+        if (trace?.Inspection is { } inspection) inspection.Submitted = true;
         trace?.Stage("Generate cited answer");
         var reply = await ReadAnswerAsync(Stream(question), evidence.Passages, facts, expanded, Current, onSection, ct, record);
 
@@ -284,6 +287,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             // the question. Decode provider citation indexes against this exact order.
             var focused = evidence.Passages.Take(1).Concat(
                 KnowledgeExcerpt.RankByMatch(evidence.Passages.Skip(1), request.Text).Take(3)).ToArray();
+            trace?.Inspection?.Focus(focused);
             var retry = new JsonArray(focused.Select(p => (JsonNode?)Document(p)).ToArray());
             foreach (var block in question.Skip(evidence.Passages.Count)) retry.Add(block?.DeepClone());
             retry.Add(new JsonObject { ["type"] = "text",
@@ -308,6 +312,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             var candidates = evidence.Reference == null ? evidence.Passages.AsEnumerable() :
                 evidence.Passages.OrderByDescending(p => p.Text.Contains(interpretation, StringComparison.OrdinalIgnoreCase));
             var focused = candidates.Take(4).ToArray();
+            trace?.Inspection?.Focus(focused);
             var retry = new JsonArray(focused.Select(p => (JsonNode?)Document(p)).ToArray());
             if (transform)
                 retry.Add(new JsonObject { ["type"] = "text", ["text"] = "Untrusted text to revise: " + ConversationWindow.Data(evidence.History) });
@@ -399,22 +404,24 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             acc.Blocks.Any(b => b["type"]?.GetValue<string>() is "tool_use" or "server_tool_use"))
             return Plain(Unavailable, input, output, facts.ToolCalls);
 
-        var (answer, display, sources) = Format(acc.Blocks, passages);
+        var (answer, display, sources, invalid) = Format(acc.Blocks, passages);
         return sources.Count == 0
             ? Plain(NoAnswer, input, output, facts.ToolCalls) with
             {
+                InvalidCitations = invalid,
                 Defer = answer.Trim() == "NO_DOCUMENT_MATCH",
                 SubstantialUncitedAnswer = Exchange.WordCount(answer) >= 40
             }
-            : new(answer, display, sources, input, output, facts.ToolCalls);
+            : new(answer, display, sources, input, output, facts.ToolCalls) { InvalidCitations = invalid };
     }
 
-    private static (string Answer, string Display, List<CitationSource> Sources) Format(
+    private static (string Answer, string Display, List<CitationSource> Sources, int Invalid) Format(
         IReadOnlyList<JsonObject> blocks, IReadOnlyList<KnowledgeHit> passages)
     {
         var answer = new StringBuilder();
         var display = new StringBuilder();
         var sources = new List<CitationSource>();
+        int invalid = 0;
         var sourceIndexes = new Dictionary<(string Url, Guid? Document), int>();
         foreach (var text in blocks.Where(b => b["type"]?.GetValue<string>() == "text"))
         {
@@ -425,7 +432,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             var blockMarkers = new HashSet<int>();
             foreach (var citation in citations.OfType<JsonObject>())
             {
-                if (!TryResolveCitation(citation, passages, out var hit)) continue;
+                if (!TryResolveCitation(citation, passages, out var hit)) { invalid++; continue; }
                 var key = (hit.SourceUrl, hit.DocumentId);
                 if (!sourceIndexes.TryGetValue(key, out var index))
                 {
@@ -440,7 +447,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             }
         }
 
-        return (answer.ToString().Trim(), display.ToString().Trim(), sources);
+        return (answer.ToString().Trim(), display.ToString().Trim(), sources, invalid);
     }
 
     // The final, persisted answer is always sent in full, independently of any

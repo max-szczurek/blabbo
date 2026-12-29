@@ -187,6 +187,11 @@ public sealed partial class KnowledgePreviewTests
                 StringAssert.Contains(html, $"trace-{id}");
                 StringAssert.Contains(html, "Response timeline");
                 StringAssert.Contains(html, "Copy diagnostic report");
+                StringAssert.Contains(html, "Exact search wording was not recorded");
+                StringAssert.Contains(html, "Approved / docs.example.com/approved");
+                Assert.IsNotNull(row.ProtectedKnowledge);
+                Assert.IsFalse(row.ProtectedKnowledge.Contains("receiving"));
+                Assert.IsFalse(html.Contains("docs.example.com/approved/internal"));
                 Assert.IsFalse(html.Contains(PublishedSearch.PrivatePassage));
                 var other = await ownerB.GetStringAsync($"/Agents/Transcripts/{agentB.Id}?trace={id}");
                 StringAssert.Contains(other, "No matching trace");
@@ -354,6 +359,39 @@ public sealed partial class KnowledgePreviewTests
 
             var historyPath = $"/api/widget/v1/conversations/{conversation}/messages";
             StringAssert.Contains(await widgetA.GetStringAsync(historyPath), sharedSource.SeedUrl);
+            var inspection = $"/Agents/Transcripts/{agentA.Id}";
+            var csrf = WebHelpers.Token(await ownerA.GetStringAsync(inspection));
+            async Task<HttpResponseMessage> TestQuestion(string prompt, Guid? resume = null, bool publish = true) =>
+                await WebHelpers.PostAsync(ownerA, inspection + "?handler=Test", csrf, new()
+                {
+                    ["question"] = prompt, ["published"] = publish.ToString(), ["capture"] = "true",
+                    ["resume"] = resume?.ToString() ?? ""
+                });
+            using var forbidden = await TestQuestion("Do not append", conversation);
+            Assert.AreEqual(HttpStatusCode.NotFound, forbidden.StatusCode);
+            var offset = claude.Requests.Count;
+            using var start = await TestQuestion("What are the receiving rules?");
+            Assert.AreEqual(HttpStatusCode.Redirect, start.StatusCode, await start.Content.ReadAsStringAsync());
+            var testUrl = start.Headers.Location!.OriginalString;
+            var testChat = Guid.Parse(testUrl.Split('?')[0].Split('/').Last());
+            using var followTest = await TestQuestion("What if it is damaged?", testChat);
+            Assert.AreEqual(HttpStatusCode.Redirect, followTest.StatusCode);
+            var detailUrl = followTest.Headers.Location!.OriginalString;
+            var inspected = await ownerA.GetStringAsync(detailUrl);
+            StringAssert.Contains(inspected, "Search wording");
+            StringAssert.Contains(inspected, resolved);
+            StringAssert.Contains(inspected, "Resolver · Question and answer");
+            StringAssert.Contains(inspected, "Answer model · Question and answer");
+            StringAssert.Contains(inspected, "Approved / docs.example.com/approved");
+            Assert.IsFalse(Regex.Matches(inspected, @"<textarea hidden.*?</textarea>").Any(m => m.Value.Contains(resolved)));
+            var saved = await a.Db.TurnDiagnostics.AsNoTracking().Where(t => t.ConversationId == testChat).ToListAsync();
+            Assert.HasCount(2, saved);
+            Assert.IsFalse(saved.Any(t => t.Payload.Contains(resolved) || t.ProtectedKnowledge!.Contains(resolved)));
+            Assert.AreEqual(HttpStatusCode.NotFound, (await ownerB.GetAsync(detailUrl)).StatusCode);
+            using var draftTest = await TestQuestion("What are the draft rules?", publish: false);
+            Assert.AreEqual(HttpStatusCode.Redirect, draftTest.StatusCode);
+            Assert.IsTrue(claude.Requests.Skip(offset).All(q => q.Tools == null));
+            Assert.AreEqual(next.Id, provider.Calls.Last().Library);
             var beforeChange = provider.Calls.Count;
             var knowledgeToken = WebHelpers.Token(await ownerA.GetStringAsync("/Knowledge"));
             foreach (var eligible in new[] { false, true })
@@ -363,6 +401,9 @@ public sealed partial class KnowledgePreviewTests
                         ["visitorEligible"] = eligible.ToString() });
                 Assert.AreEqual(HttpStatusCode.Redirect, changed.StatusCode);
             }
+            var hidden = await ownerA.GetStringAsync(detailUrl);
+            Assert.IsFalse(hidden.Contains(resolved) || hidden.Contains("Approved / docs.example.com/approved"));
+            StringAssert.Contains(hidden, "Source no longer available");
             var afterRevocation = claude.Requests.Count;
             Assert.IsFalse((await Ask(widgetA, listConversation, "Explain the second option.")).Contains("event: citation"));
             Assert.IsFalse((await HostList(thread, "Explain the second option.", token)).Contains(sharedSource.SeedUrl));

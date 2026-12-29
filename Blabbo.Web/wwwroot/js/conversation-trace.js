@@ -13,3 +13,15 @@ document.querySelectorAll('.copy-trace').forEach(button => {
     });
 });
 document.querySelector('.response-trace[open]')?.scrollIntoView({block: 'center'});
+document.querySelectorAll('.preview-question').forEach(button => {
+    button.addEventListener('click', () => {
+        const test = document.querySelector('.knowledge-test');
+        test.open = true;
+        test.querySelector('select').value = 'false';
+        test.querySelector('[name=capture]').checked = false;
+        const input = test.querySelector('textarea');
+        input.value = button.parentElement.querySelector('.turn-text').textContent;
+        input.focus();
+        test.scrollIntoView({block: 'center'});
+    });
+});
