@@ -25,3 +25,12 @@ document.querySelectorAll('.preview-question').forEach(button => {
         test.scrollIntoView({block: 'center'});
     });
 });
+function openKnowledgeTest() {
+    const test = document.querySelector('.knowledge-test');
+    if (test && location.hash === '#knowledge-test') {
+        test.open = true;
+        test.scrollIntoView({block: 'start'});
+    }
+}
+window.addEventListener('hashchange', openKnowledgeTest);
+openKnowledgeTest();

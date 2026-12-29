@@ -21,7 +21,7 @@ public class TranscriptsModel(BlabboDbContext db, ICurrentAccountAccessor accoun
 
     public TracePanel Panel(TurnDiagnostic row) => new(row, row.Id == Focus)
     {
-        Detail = details.GetValueOrDefault(row.Id), Names = names, Questions = questions,
+        CanTest = CanTest, Detail = details.GetValueOrDefault(row.Id), Names = names, Questions = questions,
         Original = row.TurnId is Guid turn ? questions.GetValueOrDefault(turn) : null
     };
 

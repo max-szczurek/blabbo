@@ -14,7 +14,7 @@
 <script src="~/js/conversation-trace.js" asp-append-version="true" defer></script>
 @if (Model.CanTest)
 {
-    <details class="card wide knowledge-test" open="@Model.CanContinue">
+    <details id="knowledge-test" class="card wide knowledge-test" open="@Model.CanContinue">
         <summary>@(Model.CanContinue ? "Test a follow-up" : "Test knowledge")</summary>
         <p>Uses your model and search limits. No tools or actions run. Tests use separate saved conversations.</p>
         <form method="post" asp-page-handler="Test" asp-route-id="@Model.AgentId">

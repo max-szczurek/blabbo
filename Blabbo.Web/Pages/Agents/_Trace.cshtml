@@ -1,12 +1,36 @@
 @model TracePanel
 @if (Model.Report is { } d)
 {
-    var (title, advice) = Model.Explain();
+    var (title, advice) = TracePanel.Explain(d.Outcome);
+    var checks = TraceAdvice.Inspect(d, Model.Detail).ToList();
+    if (advice != null) { checks.Insert(0, new(title, advice, TraceAdvice.Target(d.Outcome))); }
+    var edit = $"/Agents/Edit/{Model.Row.AgentId}";
     var elapsed = Math.Max(1, d.TotalMs);
     <details class="response-trace" id="trace-@Model.Row.Id" open="@Model.Open">
         <summary>Response diagnostics <span class="@(advice == null ? "trace-ok" : "trace-warning")">@title</span> <small>@d.Mode · @((d.TotalMs / 1000d).ToString("0.00")) s</small></summary>
-        @if (advice != null) { <p>@advice</p> }
-        @if (d.SearchIssue != null) { <p class="trace-warning">Search issue · @d.SearchIssue</p> }
+        @if (checks.Count > 0)
+        {
+            <section class="trace-advice">
+                <h3>What to check</h3>
+                @foreach (var check in checks)
+                {
+                    var href = check.Destination switch
+                    {
+                        "Knowledge" when Model.CanTest => edit + "#knowledge",
+                        "Tools" => $"/Agents/Tools/{Model.Row.AgentId}",
+                        "Model" => edit + "#model",
+                        "Message limits" => edit + "#embed-security",
+                        "Test knowledge" when Model.CanTest => $"/Agents/Transcripts/{Model.Row.AgentId}#knowledge-test",
+                        _ => null
+                    };
+                    <div>
+                        <strong>@check.Finding</strong>
+                        <p>@check.NextStep</p>
+                        @if (href != null) { <a href="@href">@check.Destination →</a> }
+                    </div>
+                }
+            </section>
+        }
         @if (Model.Detail != null) { <partial name="_KnowledgeInspection" model="Model" /> }
         <dl class="trace-grid">
             <div><dt>Request</dt><dd>@d.Intent</dd></div>

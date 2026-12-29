@@ -197,6 +197,23 @@ public sealed partial class KnowledgePreviewTests
                 StringAssert.Contains(other, "No matching trace");
                 Assert.IsFalse(other.Contains(id.ToString()));
                 Assert.AreEqual(HttpStatusCode.NotFound, (await ownerB.GetAsync($"/Agents/Transcripts/{agentA.Id}?trace={id}")).StatusCode);
+                // Exercise the inspector on all transports without provoking a real provider failure.
+                report.Outcome = "no_evidence";
+                report.Selected = report.Hits = report.Citations = report.Sources = 0;
+                report.ToolErrors = 1;
+                report.Clipped = 1;
+                var synthetic = System.Text.Json.JsonSerializer.Serialize(report);
+                await a.Db.TurnDiagnostics.Where(x => x.Id == id)
+                    .ExecuteUpdateAsync(q => q.SetProperty(x => x.Payload, synthetic));
+                var advice = await ownerA.GetStringAsync($"/Agents/Transcripts/{agentA.Id}?trace={id}");
+                StringAssert.Contains(advice, "What to check");
+                StringAssert.Contains(advice, $"href=\"/Agents/Edit/{agentA.Id}#knowledge\"");
+                StringAssert.Contains(advice, $"href=\"/Agents/Tools/{agentA.Id}\"");
+                StringAssert.Contains(advice, $"href=\"/Agents/Transcripts/{agentA.Id}#knowledge-test\"");
+                Assert.IsFalse(advice.Contains(PublishedSearch.PrivatePassage));
+                Assert.IsFalse(Regex.Matches(advice, @"<textarea hidden.*?</textarea>").Any(m => m.Value.Contains("What to check")));
+                await a.Db.TurnDiagnostics.Where(x => x.Id == id)
+                    .ExecuteUpdateAsync(q => q.SetProperty(x => x.Payload, row.Payload));
                 if (mode == "Host-managed")
                 {
                     await a.Db.TurnDiagnostics.Where(x => x.Id == id)
