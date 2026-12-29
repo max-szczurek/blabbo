@@ -135,3 +135,9 @@ SQL-backed tests skip without a configured database. Running the full applicatio
 | [Blabbo.Web](Blabbo.Web) | Razor Pages editor, [API endpoints](Blabbo.Web/Widget), and [browser widget](Blabbo.Web/wwwroot/widget/v1) |
 | [Blabbo.Core](Blabbo.Core) | [Managed conversations](Blabbo.Core/Runtime/ChatTurnService.cs), [workspace binding](Blabbo.Core/Mcp/HostedMcpTurn.cs), and [attachment policy](Blabbo.Core/Runtime/AttachmentPolicy.cs) |
 | [Blabbo.Tests](Blabbo.Tests) | [History isolation](Blabbo.Tests/Integration/HostedIntegrationTests.cs), [tool approvals](Blabbo.Tests/Integration/McpApprovalTests.cs), and [file handling](Blabbo.Tests/Unit/AttachmentTests.cs) |
+
+## License
+
+Copyright 2026 Max Szczurek. Licensed under the [Apache License 2.0](LICENSE).
+
+The browser widget bundles [marked](Blabbo.Web/wwwroot/widget/v1/vendor/marked.LICENSE.md) and [DOMPurify](Blabbo.Web/wwwroot/widget/v1/vendor/dompurify.LICENSE), which keep their own licenses.
