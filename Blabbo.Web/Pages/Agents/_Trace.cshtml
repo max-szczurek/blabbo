@@ -42,6 +42,20 @@
         {
             <div class="trace-stage"><span>@step.Name</span><progress value="@step.Milliseconds" max="@elapsed">@step.Milliseconds ms</progress><span>@step.Milliseconds.ToString("N0") ms</span></div>
         }
+        @if (d.Streams.Count > 0)
+        {
+            <h3>Hosted model streams</h3>
+            <p class="muted">Milliseconds from each request start. Tool selection can finish without text.</p>
+            @foreach (var stream in d.Streams)
+            {
+                <div class="trace-call">
+                    Headers @(stream.HeadersMs?.ToString() ?? "—") · First event @(stream.FirstEventMs?.ToString() ?? "—")
+                    · First text @(stream.FirstTextMs?.ToString() ?? "—") · First flush @(stream.FirstFlushMs?.ToString() ?? "—")
+                    · Last text @(stream.LastTextMs?.ToString() ?? "—") · Last event @(stream.LastEventMs?.ToString() ?? "—")
+                    · @stream.TextChunks text chunks from @stream.Events events
+                </div>
+            }
+        }
         @if (d.Calls.Count > 0)
         {
             <h3>Model requests</h3>

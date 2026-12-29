@@ -13,6 +13,13 @@ namespace Blabbo.Tests.Unit;
 [TestClass]
 public class HostedUsageTests
 {
+    private sealed class TraceSink : ITraceSink
+    {
+        public bool Enabled => true;
+        public string Payload = "";
+        public void Submit(TurnDiagnostic row) => Payload = row.Payload;
+    }
+
     internal sealed class Access : IAnthropicCredentialService, IUsageService
     {
         public long Input, Output;
@@ -52,13 +59,21 @@ public class HostedUsageTests
         var provider = new FakeClaudeGateway { Script = (_, _) => calls++ == 0
             ? FakeClaudeGateway.ToolUse("test-call") : FakeClaudeGateway.Text("Hello") };
         var clock = TimeProvider.System;
+        var sink = new TraceSink();
         var service = new HostedExecutionService(provider, null!, access, new SkillService(db, clock),
-            access, new(clock), clock, null!, NullLogger<HostedExecutionService>.Instance);
+            access, new(clock), clock, null!, NullLogger<HostedExecutionService>.Instance, sink);
         var events = new List<ExecutionEvent>();
         await service.RunAsync(new Agent { SystemPrompt = "Test" }, Guid.NewGuid(), Guid.NewGuid(),
             new HostedMcpTurn(null, Guid.NewGuid(), null, null), [new("user", "test")],
             (ev, _) => { events.Add(ev); return Task.CompletedTask; }, default, includeUsage: optIn);
         Assert.AreEqual("done", events[^1].Type);
+        var streams = TraceReport.Read(sink.Payload)!.Streams;
+        Assert.HasCount(2, streams);
+        Assert.IsTrue(streams.All(s => s.Events > 0 && s.FirstEventMs <= s.LastEventMs));
+        Assert.IsTrue(streams[1].TextChunks > 0 && streams[1].FirstTextMs <= streams[1].FirstFlushMs);
+        Assert.DoesNotContain("Hello", sink.Payload);
+        Assert.DoesNotContain("test-key", sink.Payload);
+        Assert.IsEmpty(TraceReport.Read("{}")!.Streams);
         Assert.AreEqual(20L, access.Input);
         Assert.AreEqual(10L, access.Output);
         var receipts = events.Where(e => e.Type == "usage").Select(e => e.Usage!).ToArray();

@@ -11,6 +11,21 @@ public interface ITraceSink
     void Submit(TurnDiagnostic row);
 }
 
+// Per-attempt offsets from a monotonic clock. Never retain event payloads or headers.
+public sealed class ModelStreamTiming
+{
+    private readonly long start = Stopwatch.GetTimestamp();
+    internal long Now => (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+    public long? HeadersMs { get; set; }
+    public long? FirstEventMs { get; set; }
+    public long? FirstTextMs { get; set; }
+    public long? FirstFlushMs { get; set; }
+    public long? LastTextMs { get; set; }
+    public long? LastEventMs { get; set; }
+    public int Events { get; set; }
+    public int TextChunks { get; set; }
+}
+
 public sealed record TraceStage(string Name, long Milliseconds);
 public sealed record TraceCall(string Stage, string Model, int Input, int Output, int Read, int Write5m,
     int Write1h, bool Complete, string? Retry, string? Stop);
@@ -41,6 +56,7 @@ public sealed class TraceReport
     public int ToolErrors { get; set; }
     public long? FirstTextMs { get; set; }
     public long TotalMs { get; set; }
+    public List<ModelStreamTiming> Streams { get; set; } = [];
     public List<TraceStage> Stages { get; set; } = [];
     public List<TraceCall> Calls { get; set; } = [];
     public static TraceReport? Read(string json)
