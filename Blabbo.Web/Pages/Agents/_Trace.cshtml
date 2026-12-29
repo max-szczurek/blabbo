@@ -7,6 +7,7 @@
         <summary>Response diagnostics <span class="@(advice == null ? "trace-ok" : "trace-warning")">@title</span> <small>@d.Mode · @((d.TotalMs / 1000d).ToString("0.00")) s</small></summary>
         @if (advice != null) { <p>@advice</p> }
         @if (d.SearchIssue != null) { <p class="trace-warning">Search issue · @d.SearchIssue</p> }
+        @if (Model.Detail != null) { <partial name="_KnowledgeInspection" model="Model" /> }
         <dl class="trace-grid">
             <div><dt>Request</dt><dd>@d.Intent</dd></div>
             <div><dt>First text</dt><dd>@(d.FirstTextMs is long ms ? $"{ms:N0} ms" : "Unavailable")</dd></div>

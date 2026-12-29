@@ -34,6 +34,12 @@ public sealed class ContinuityTests
         public bool Enabled { get; set; } = true;
         public bool Fail { get; set; }
         public List<TurnDiagnostic> Rows { get; } = [];
+        public KnowledgeInspection? Latest { get; private set; }
+        public void SubmitKnowledge(TurnDiagnostic row, KnowledgeInspection inspection)
+        {
+            Latest = inspection;
+            Submit(row);
+        }
         public void Submit(TurnDiagnostic row)
         {
             if (Fail) throw new IOException();
@@ -58,6 +64,9 @@ public sealed class ContinuityTests
             Assert.IsFalse(row.Payload.Contains(secret));
         var d = TraceReport.Read(row.Payload)!;
         Assert.AreEqual("Missing citation", d.Calls.Last().Retry);
+        Assert.IsNull(sink.Latest!.Query);
+        Assert.AreEqual(1, sink.Latest.Sources.Single().Retry);
+        Assert.IsFalse(JsonSerializer.Serialize(sink.Latest).Contains("CONFIDENTIAL"));
         Assert.AreEqual(2, d.Calls.Count);
         Assert.AreEqual(1, d.Searches);
         Assert.AreEqual("grounded", d.Outcome);
@@ -70,6 +79,26 @@ public sealed class ContinuityTests
         s.Token = null;
         Assert.AreEqual("done", (await s.Ask("Question")).Last().Type);
         Assert.HasCount(1, sink.Rows);
+    }
+
+    [TestMethod]
+    public void InspectorSeparatesResolverAndEditHistoryAndTracksUnusedSources()
+    {
+        var detail = new KnowledgeInspection();
+        var first = new Exchange("Private question", "Private answer") { Clipped = true };
+        var last = new Exchange("Second question", "Second answer");
+        detail.Context([first, last], [last], true, true);
+        Assert.AreEqual("Question and answer", detail.History[0].Resolver);
+        Assert.AreEqual("Excluded from edit", detail.History[0].Answer);
+        Assert.IsTrue(detail.History[0].Clipped);
+        Assert.AreEqual("Question and answer", detail.History[1].Answer);
+        var a = new KnowledgeHit("Private document", "https://example.com") { Read = new(Guid.NewGuid(), null, null, Guid.NewGuid(), 2) };
+        var b = a with { Read = new(Guid.NewGuid(), null, null, Guid.NewGuid(), 1) };
+        detail.Evidence([a, b, a], [a]);
+        Assert.AreEqual(2, detail.Sources[0].Retrieved);
+        Assert.AreEqual(1, detail.Sources[0].Selected);
+        Assert.AreEqual(0, detail.Sources[1].Selected);
+        Assert.IsFalse(JsonSerializer.Serialize(detail).Contains("Private"));
     }
 
     private sealed class Scenario : IDisposable
@@ -770,6 +799,11 @@ public sealed class ContinuityTests
         Assert.AreEqual(calls + 1, events.Count(e => e.Type == "usage"));
         var report = TraceReport.Read(sink.Rows.Last().Payload)!;
         Assert.AreEqual("Expand previous answer", report.Intent);
+        var detail = sink.Latest!;
+        Assert.IsNull(detail.Query);
+        Assert.AreEqual("Question and answer", detail.History.Single().Answer);
+        Assert.IsNull(detail.History.Single().TurnId);
+        Assert.IsFalse(JsonSerializer.Serialize(detail).Contains("privacy policy"));
         Assert.AreEqual(10, report.PreviousWords);
         Assert.AreEqual(1, report.Included);
         Assert.AreEqual(calls + 1, report.Calls.Count);

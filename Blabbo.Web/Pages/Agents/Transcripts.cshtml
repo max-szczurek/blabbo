@@ -12,6 +12,32 @@
 @if (Model.Notice != null) { <p role="status">@Model.Notice</p> }
 <p class="muted">@(Model.Recording ? $"Response diagnostics are available for {Model.Days} days." : "Diagnostic recording is off.") Copied reports exclude message text and tool data.</p>
 <script src="~/js/conversation-trace.js" asp-append-version="true" defer></script>
+@if (Model.CanTest)
+{
+    <details class="card wide knowledge-test" open="@Model.CanContinue">
+        <summary>@(Model.CanContinue ? "Test a follow-up" : "Test knowledge")</summary>
+        <p>Uses your model and search limits. No tools or actions run. Tests use separate saved conversations.</p>
+        <form method="post" asp-page-handler="Test" asp-route-id="@Model.AgentId">
+            @if (Model.CanContinue)
+            {
+                <input type="hidden" name="resume" value="@(Model.Selected!.Id)" />
+                <input type="hidden" name="published" value="true" />
+                <p>Continue this published test using its conversation history.</p>
+            }
+            else
+            {
+                <label>Configuration<select name="published">
+                    <option value="false">Preview · current draft or saved settings · standalone question</option>
+                    <option value="true">Published · public widget with follow-ups</option>
+                </select></label>
+            }
+            <label>Test question<textarea name="question" required maxlength="4000" rows="2"></textarea></label>
+            <label><input type="checkbox" name="capture" value="true" autocomplete="off" /> Save the exact search wording for this published test turn only</label>
+            <p class="muted">A rewrite can include earlier messages. Use sample data only. Encrypted details expire with the trace after @Model.Days days.</p>
+            <button type="submit">Run knowledge test</button>
+        </form>
+    </details>
+}
 @if (Model.Selected == null)
 {
     @if (Model.Traces.Count > 0)
@@ -21,7 +47,7 @@
             <p class="muted">The host keeps conversation text. Only response metadata appears here.</p>
             @foreach (var row in Model.Traces)
             {
-                <partial name="_Trace" model="new TracePanel(row, row.Id == Model.Focus)" />
+                <partial name="_Trace" model="Model.Panel(row)" />
             }
         </div>
     }
@@ -58,7 +84,11 @@ else
                 <strong>@(m.Role == "user" ? "Visitor" : "Assistant")</strong>
                 <span class="muted">@m.CreatedUtc.ToString("HH:mm:ss") UTC</span>
                 @{ var view = Model.Visible.GetValueOrDefault(m.Id); }
-                <div style="white-space:pre-wrap">@(view?.Text ?? (m.KnowledgeReadsJson == null ? m.DisplayText : "Source unavailable."))</div>
+                <div class="turn-text" style="white-space:pre-wrap">@(view?.Text ?? (m.KnowledgeReadsJson == null ? m.DisplayText : "Source unavailable."))</div>
+                @if (Model.CanTest && !Model.CanContinue && m.Role == "user" && view != null)
+                {
+                    <button type="button" class="link preview-question">Test in Preview</button>
+                }
                 @if (view?.Citations is { Count: > 0 } sources)
                 {
                     <p class="muted">Cited · @string.Join(" · ", sources.Select(x => x.Title))</p>
@@ -67,7 +97,7 @@ else
                 {
                     @foreach (var row in grouped[m.TurnId])
                     {
-                        <partial name="_Trace" model="new TracePanel(row, row.Id == Model.Focus)" />
+                        <partial name="_Trace" model="Model.Panel(row)" />
                     }
                 }
                 else if (m.Role == "assistant" && !grouped.Contains(m.TurnId))

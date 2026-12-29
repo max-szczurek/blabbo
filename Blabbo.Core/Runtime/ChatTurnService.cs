@@ -17,7 +17,7 @@ public sealed record WidgetEvent(string Name, JsonObject Data)
 }
 public sealed record TurnRequest(Agent Agent, VisitorSession Session, Conversation Conversation, string Text, string? ModelFamily, string? ClientIp, HostedMcpTurn? HostedMcp = null, string? PageContext = null,
     Guid[]? AttachmentIds = null, AttachmentOverride? AttachmentOverride = null, string? PreviewOwnerUserId = null,
-    HostedKnowledgeAccess? HostedKnowledge = null, bool StreamKnowledgeSections = false, bool IncludeUsage = false);
+    HostedKnowledgeAccess? HostedKnowledge = null, bool StreamKnowledgeSections = false, bool IncludeUsage = false, bool KnowledgeTest = false, bool CaptureQuery = false);
 public sealed record TurnRejection(int Status, string Code, string Message);
 
 public sealed class TurnHandle(Guid turnId, ChannelReader<WidgetEvent> events, CancellationTokenSource cts)
@@ -208,6 +208,11 @@ public sealed class ChatTurnService(
         var trace = diagnostics?.Enabled == true ? new ResponseTrace(diagnostics, r.Agent, handle.TraceId,
             r.HostedKnowledge != null ? "Blabbo-managed" : r.Session.Mode == "Preview" ? "Preview" : "Widget",
             r.Conversation.Id, turnId) : null;
+        if (trace != null && r.KnowledgeTest)
+        {
+            trace.CaptureQuery = r.CaptureQuery;
+            trace.Data.Mode = r.Session.Mode == "Preview" ? "Draft test" : "Published test";
+        }
         var meter = new TurnUsage(receipt =>
         {
             trace?.Record(receipt);
@@ -262,8 +267,10 @@ public sealed class ChatTurnService(
                     Emit("knowledge.section", new JsonObject { ["text"] = text, ["sourceCount"] = sourceCount });
                 }
                 var answer = await knowledge.TryAnswerAsync(access, model.ModelId, apiKey, maxTokens, system, ct,
-                    r.HostedMcp, () => Progress("writing"),
+                    r.KnowledgeTest ? null : r.HostedMcp, () => Progress("writing"),
                     meter.Record, r.StreamKnowledgeSections ? Section : null);
+                if (r.KnowledgeTest && answer == null)
+                    answer = KnowledgeResponseService.NoMatch;
                 if (answer is not null)
                 {
                     trace?.Knowledge(answer);
@@ -306,6 +313,12 @@ public sealed class ChatTurnService(
                     Emit("message.completed", new JsonObject { ["messageId"] = message.Id, ["stopReason"] = "end_turn" });
                     return;
                 }
+            }
+            // Owner diagnostics may never enter the ordinary agent/tool loop.
+            if (r.KnowledgeTest)
+            {
+                Fail("agent_unavailable");
+                return;
             }
             if (r.Agent.KnowledgeEverPublished)
                 system = [..system, new JsonObject { ["type"] = "text",

@@ -66,7 +66,7 @@ public sealed class KnowledgeRetrieval
         if (ids.Length == 0) return history;
         var current = await KnowledgeVisitorAccess.CurrentReadsAsync(db, turn.Agent.AccountId, turn.Agent.Id, ids, ct);
         return history.Select(x => x.Reads == null || x.Reads.Length > 0 && x.Reads.All(current.Contains)
-            ? x : new Exchange(x.Question, "", [])).ToArray();
+            ? x : new Exchange(x.Question, "", []) { TurnId = x.TurnId, Clipped = x.Clipped }).ToArray();
     }
 
     private const int PassageLimit = 5;
@@ -94,7 +94,13 @@ public sealed class KnowledgeRetrieval
         var query = request.Text.Trim();
         if (query.Length == 0) return new(true, false, [], []);
         var expanded = !request.IsPreview && options.ConversationMemory;
+        var detail = request.Trace == null ? null : request.Trace.Inspection = new KnowledgeInspection
+        {
+            Budget = expanded ? KnowledgeExcerpt.EvidenceBudget : CharacterBudget,
+            Route = request.IsPreview ? "Draft preview · standalone question" : "Visitor question"
+        };
         var history = expanded ? await HistoryAsync(request, ct) : [];
+        detail?.Context(history, [], false, false);
         var position = expanded ? AnswerReferences.Position(query) : null;
         string? reference = null;
         string? selected = null;
@@ -119,6 +125,8 @@ public sealed class KnowledgeRetrieval
         dependencies = dependencies.Concat(history.SelectMany(x => x.Reads ?? [])).Distinct().ToArray();
         if (resolve != null && expanded && (selected != null || history.Length > 0 || query.Length > 500))
         {
+            var prior = history;
+            detail?.Context(prior, [], selected == null, false);
             var resolved = await resolve(history, selected);
             if (resolved == null) return new(true, false, [], []);
             query = resolved.Query;
@@ -134,11 +142,20 @@ public sealed class KnowledgeRetrieval
                     return new(true, false, [], [], Clarify: true);
                 history = [last];
             }
+            if (detail != null)
+            {
+                detail.Route = selected != null ? "Verified list selection" : resolved.Standalone ? "New topic" :
+                    resolved.Transform ? "Search for the previous answer’s topic" : "Resolved follow-up";
+                detail.Context(prior, history, selected == null, resolved.Transform);
+                detail.Dependencies = prior.SelectMany(x => x.Reads ?? []).Concat(dependencies).Distinct().ToArray();
+            }
         }
         if (query.Length > 500) query = query[..500].TrimEnd();
         if (dependencies.Length > 0 && !await IsCurrentAsync(request, dependencies, ct))
             return new(true, true, [], []);
         var trace = request.Trace;
+        if (detail != null && trace?.CaptureQuery == true && !request.IsPreview && request.Hosted == null)
+            detail.Query = query;
         trace?.Stage("Search knowledge");
         var passages = new List<IReadOnlyList<KnowledgeHit>>();
         var previewReads = new List<KnowledgeRead>();
@@ -179,6 +196,7 @@ public sealed class KnowledgeRetrieval
         }
         trace?.Stage("Select and verify evidence");
         var merged = expanded ? KnowledgeExcerpt.SelectEvidence(passages, query) : Merge(passages);
+        detail?.Evidence(passages.SelectMany(x => x), merged);
         // Verify every passage that will enter the answer request, even if the model never cites it.
         if (!request.IsPreview && merged.Any(hit => hit.Read is null)) return new(true, true, [], []);
         var reads = request.IsPreview ? previewReads.ToArray() : merged.Select(hit => hit.Read!).Concat(dependencies).Distinct().ToArray();

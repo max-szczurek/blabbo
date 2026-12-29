@@ -1,0 +1,59 @@
+@model TracePanel
+@{
+    var info = Model.Detail!;
+    var d = Model.Report!;
+    var permitted = info.Dependencies.All(Model.Names.ContainsKey)
+        && info.Sources.Where(x => x.Selected > 0).All(x => Model.Names.ContainsKey(x.Read));
+}
+<section class="knowledge-inspection">
+    <h3>How Blabbo interpreted this question</h3>
+    <p><strong>@d.Intent</strong> · @info.Route</p>
+    @if (Model.Original != null) { <p>Original question <q>@Model.Original</q></p> }
+    @if (info.Query != null && permitted)
+    {
+        <p>Search wording <q>@info.Query</q></p>
+    }
+    else if (d.Searches > 0)
+    {
+        <p class="muted">@(info.Query == null ? "Exact search wording was not recorded." : "Search wording hidden because source access changed.")</p>
+    }
+    <h3>Conversation history</h3>
+    @if (info.History.Count == 0) { <p>No previous exchanges in the knowledge window.</p> }
+    @if (info.OutsideWindow > 0)
+    {
+        <p>@(info.MoreHistory ? "At least " : "")@info.OutsideWindow earlier exchanges outside the context budget.</p>
+    }
+    @for (var i = 0; i < info.History.Count; i++)
+    {
+        var item = info.History[i];
+        var prompt = item.TurnId is Guid turn ? Model.Questions.GetValueOrDefault(turn) : null;
+        <div class="history-use">
+            <strong>Exchange @(i + 1)</strong>
+            @if (prompt != null) { <q>@prompt</q> }
+            @if (item.Clipped) { <span class="badge">Clipped</span> }
+            <div>Resolver · @item.Resolver</div>
+            <div>Answer model · @(info.Submitted ? item.Answer : "No knowledge answer request")</div>
+        </div>
+    }
+    <h3>Knowledge sources</h3>
+    <p>@d.Selected of @d.Hits passages selected · @d.EvidenceChars.ToString("N0") of @info.Budget.ToString("N0") characters</p>
+    <progress aria-label="Evidence budget" max="@info.Budget" value="@d.EvidenceChars"></progress>
+    @if (!info.Submitted) { <p>The selected evidence did not reach the answer model.</p> }
+    @foreach (var item in info.Sources.OrderByDescending(x => x.Selected))
+    {
+        <div class="history-use">
+            @if (Model.Names.TryGetValue(item.Read, out var name))
+            {
+                <strong>@name</strong> <span class="muted">Version @item.Read.SourceVersion</span>
+            }
+            else { <strong>Source no longer available</strong> }
+            <div>@item.Retrieved retrieved · @item.Selected selected @if (item.Retry.HasValue) { <span> · @item.Retry in focused retry</span> }</div>
+        </div>
+    }
+    @if (info.Sources.Count == 0 && d.Hits > 0) { <p>Only passage totals available for this search.</p> }
+    @if (info.InvalidCitations > 0)
+    {
+        <p class="trace-warning">@info.InvalidCitations citation references could not be matched to the selected passages.</p>
+    }
+    else if (d.Outcome == "uncited") { <p>The answer contained no usable native citations.</p> }
+</section>

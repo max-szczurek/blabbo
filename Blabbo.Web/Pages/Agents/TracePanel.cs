@@ -1,10 +1,15 @@
 using Blabbo.Core.Data;
+using Blabbo.Core.Knowledge;
 using Blabbo.Core.Runtime;
 
 namespace Blabbo.Web.Pages.Agents;
 
 public sealed record TracePanel(TurnDiagnostic Row, bool Open)
 {
+    public KnowledgeInspection? Detail { get; init; }
+    public IReadOnlyDictionary<KnowledgeRead,string> Names { get; init; } = new Dictionary<KnowledgeRead,string>();
+    public IReadOnlyDictionary<Guid,string> Questions { get; init; } = new Dictionary<Guid,string>();
+    public string? Original { get; init; }
     public TraceReport? Report { get; } = TraceReport.Read(Row.Payload);
 
     // Same historical assumptions as the three-mode benchmark. Never extrapolate

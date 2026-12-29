@@ -81,7 +81,7 @@ public sealed partial class KnowledgeResponseService
             // cited block can complete it. No timer or extra model request.
             pendingCitedText = !endings.Contains(text[^1]);
             if (pendingCitedText) return null;
-            var (_, display, sources) = Format(acc.Blocks, passages);
+            var (_, display, sources, _) = Format(acc.Blocks, passages);
             var section = display[sent..];
             sent = display.Length;
             checks++;

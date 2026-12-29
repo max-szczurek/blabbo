@@ -14,13 +14,15 @@ internal sealed partial record Exchange(string Question, string Answer, Knowledg
     // A clipped excerpt still represents an edit of the entire visible reply.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? OriginalWords { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] internal Guid? TurnId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] internal bool Clipped { get; init; }
     internal int Words => OriginalWords ?? WordCount(Answer);
     internal static int WordCount(string value) => WordsPattern().Count(value);
 
     [System.Text.RegularExpressions.GeneratedRegex(@"[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*")]
     private static partial System.Text.RegularExpressions.Regex WordsPattern();
 
-    internal Exchange ForTools() => Reads == null ? this : new(Question, "");
+    internal Exchange ForTools() => Reads == null ? this : new(Question, "") { TurnId = TurnId, Clipped = Clipped };
 }
 
 internal static class ConversationWindow
@@ -52,7 +54,7 @@ internal static class ConversationWindow
             var answer = Clip(item.Answer, Math.Min(1600, remaining - question.Length));
             result.Add(item with
             {
-                Question = question, Answer = answer,
+                Question = question, Answer = answer, Clipped = question.Length < item.Question.Length || answer.Length < item.Answer.Length,
                 OriginalWords = answer.Length < item.Answer.Length ? item.Words : item.OriginalWords
             });
             remaining -= question.Length + answer.Length;
@@ -72,31 +74,41 @@ internal static class ConversationWindow
             where a.Role == "assistant" && a.StopReason == "end_turn" && q.Role == "user"
                 && q.DisplayText != "" && q.Sequence < a.Sequence
             orderby a.Sequence descending
-            select new { Question = q.DisplayText, Answer = a.DisplayText, a.KnowledgePreview,
+            select new { a.TurnId, Question = q.DisplayText, Answer = a.DisplayText, a.KnowledgePreview,
                 a.KnowledgeReadsJson, Content = a.KnowledgePreview ? a.ContentJson : null })
-            .Take(Turns).ToListAsync(ct);
-        return Bound(pairs.AsEnumerable().Reverse().Select(p =>
+            .Take(Turns + 1).ToListAsync(ct);
+        var bounded = Bound(pairs.Take(Turns).Reverse().Select(p =>
         {
-            if (!p.KnowledgePreview && p.KnowledgeReadsJson == null) return new Exchange(p.Question, p.Answer);
-            try
+            Exchange Project()
             {
-                if (p.KnowledgeReadsJson != null && p.Content != null)
+                if (!p.KnowledgePreview && p.KnowledgeReadsJson == null) return new Exchange(p.Question, p.Answer);
+                try
                 {
-                    var reads = JsonSerializer.Deserialize<KnowledgeRead[]>(p.KnowledgeReadsJson);
-                    using var json = JsonDocument.Parse(p.Content);
-                    var blocks = json.RootElement;
-                    if (reads is { Length: > 0 } && reads.All(r => r != null) &&
-                        blocks.ValueKind == JsonValueKind.Array && blocks.GetArrayLength() > 0 &&
-                        blocks[0].ValueKind == JsonValueKind.Object && blocks[0].TryGetProperty("text", out var text)
-                        && text.ValueKind == JsonValueKind.String)
-                        return new Exchange(p.Question, text.GetString()!, reads,
-                            blocks[0].TryGetProperty("answerReference", out var token) && token.ValueKind == JsonValueKind.String
-                                ? token.GetString() : null);
+                    if (p.KnowledgeReadsJson != null && p.Content != null)
+                    {
+                        var reads = JsonSerializer.Deserialize<KnowledgeRead[]>(p.KnowledgeReadsJson);
+                        using var json = JsonDocument.Parse(p.Content);
+                        var blocks = json.RootElement;
+                        if (reads is { Length: > 0 } && reads.All(r => r != null) &&
+                            blocks.ValueKind == JsonValueKind.Array && blocks.GetArrayLength() > 0 &&
+                            blocks[0].ValueKind == JsonValueKind.Object && blocks[0].TryGetProperty("text", out var text)
+                            && text.ValueKind == JsonValueKind.String)
+                            return new Exchange(p.Question, text.GetString()!, reads,
+                                blocks[0].TryGetProperty("answerReference", out var token) && token.ValueKind == JsonValueKind.String
+                                    ? token.GetString() : null);
+                    }
                 }
+                catch (JsonException) { }
+                return new Exchange(p.Question, "", []);
             }
-            catch (JsonException) { }
-            return new Exchange(p.Question, "", []);
+            return Project() with { TurnId = p.TurnId };
         }));
+        if (turn.Trace?.Inspection is { } info)
+        {
+            info.OutsideWindow = pairs.Count - bounded.Length;
+            info.MoreHistory = pairs.Count > Turns;
+        }
+        return bounded;
     }
 
     internal static Exchange[] Questions(KnowledgeTurn turn) =>

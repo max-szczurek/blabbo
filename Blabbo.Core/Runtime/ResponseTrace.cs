@@ -9,6 +9,7 @@ public interface ITraceSink
 {
     bool Enabled { get; }
     void Submit(TurnDiagnostic row);
+    void SubmitKnowledge(TurnDiagnostic row, KnowledgeInspection inspection) => Submit(row);
 }
 
 // Per-attempt offsets from a monotonic clock. Never retain event payloads or headers.
@@ -75,6 +76,8 @@ internal sealed class ResponseTrace(ITraceSink sink, Agent agent, Guid id, strin
     private string stage = "Prepare";
     private int errors;
     internal string? Retry;
+    internal KnowledgeInspection? Inspection;
+    internal bool CaptureQuery;
     internal TraceReport Data { get; } = new() { Mode = mode, Revision = Convert.ToHexString(agent.ConcurrencyStamp) };
 
     internal void Stage(string name)
@@ -101,6 +104,7 @@ internal sealed class ResponseTrace(ITraceSink sink, Agent agent, Guid id, strin
     internal void Knowledge(KnowledgeReply reply)
     {
         Data.Words = Exchange.WordCount(reply.Text);
+        if (Inspection != null) Inspection.InvalidCitations = reply.InvalidCitations;
         Outcome(KnowledgeResponseService.ResultCode(reply, Data));
         Stage("Save and deliver");
     }
@@ -113,9 +117,11 @@ internal sealed class ResponseTrace(ITraceSink sink, Agent agent, Guid id, strin
             Data.TotalMs = last;
             Data.Tools = tools;
             Data.ToolErrors = errors;
-            sink.Submit(new TurnDiagnostic { Id = id, AgentId = agent.DraftOfId ?? agent.Id,
+            var row = new TurnDiagnostic { Id = id, AgentId = agent.DraftOfId ?? agent.Id,
                 AccountId = agent.AccountId, ConversationId = conversation, TurnId = turn,
-                CreatedUtc = started, Payload = JsonSerializer.Serialize(Data) });
+                CreatedUtc = started, Payload = JsonSerializer.Serialize(Data) };
+            if (Inspection == null) sink.Submit(row);
+            else sink.SubmitKnowledge(row, Inspection);
         }
         catch (Exception) { /* Instrumentation must never break turn completion. */ }
     }

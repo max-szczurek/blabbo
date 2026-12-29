@@ -8,5 +8,6 @@ public sealed class TurnDiagnostic
     public Guid? ConversationId { get; set; }
     public Guid? TurnId { get; set; }
     public DateTime CreatedUtc { get; set; }
+    public string? ProtectedKnowledge { get; set; }
     public string Payload { get; set; } = "";
 }
