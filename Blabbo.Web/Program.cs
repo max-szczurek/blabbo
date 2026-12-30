@@ -287,6 +287,21 @@ app.UseStaticFiles(new StaticFileOptions
 app.UseRouting();
 app.UseAuthentication();
 app.UseMiddleware<DevLoginSessionMiddleware>();
+// Keep the dashboard and all its POST handlers behind the fallback policy.
+app.Use(async (context, next) =>
+{
+    var request = context.Request;
+    if (request.Path == "/" && (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)))
+    {
+        context.Response.Headers.CacheControl = "private, no-store";
+        if (context.User.Identity?.IsAuthenticated != true)
+        {
+            context.Response.Redirect("/welcome");
+            return;
+        }
+    }
+    await next(context);
+});
 app.UseAuthorization();
 
 app.MapRazorPages();

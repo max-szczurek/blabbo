@@ -135,6 +135,15 @@
         channel.postMessage('check');
       }
     }
+    // Only the first-party Help widget can adopt the public site's demo links.
+    if (helpView) document.querySelectorAll('[data-open-help]').forEach(function (link) {
+      link.textContent = 'Try Blabbo Help';
+      link.addEventListener('click', function (event) {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        open();
+      });
+    });
     btn.addEventListener('click', function () { panel.classList.contains('open') ? close() : open(); });
 
     window.addEventListener('message', function (ev) {

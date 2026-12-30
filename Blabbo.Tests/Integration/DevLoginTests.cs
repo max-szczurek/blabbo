@@ -47,13 +47,25 @@ public class DevLoginTests
     }
 
     [TestMethod]
-    public async Task Unauthenticated_RedirectsToLogin()
+    public async Task PublicHomepage_LeavesPrivatePagesAndHandlersProtected()
     {
         TestDb.RequireSql();
         await using var f = Staging("x@blabbo.test");
         var r = await f.NewClient().GetAsync("/");
         Assert.AreEqual(System.Net.HttpStatusCode.Redirect, r.StatusCode);
-        StringAssert.Contains(r.Headers.Location!.ToString(), "/Account/Login");
+        Assert.AreEqual("/welcome", r.Headers.Location!.ToString());
+        var client = f.NewClient();
+        var page = await client.GetStringAsync("/welcome");
+        foreach (var item in new[] { "Get started", "/Account/Login", "data-open-help", "/Account/Email", "Hosted API" })
+            StringAssert.Contains(page, item);
+        foreach (var path in new[] { "/Settings", "/Agents/Edit", "/Knowledge", "/Index" })
+        {
+            var redirect = await client.GetAsync(path);
+            Assert.AreEqual(HttpStatusCode.Redirect, redirect.StatusCode);
+            StringAssert.Contains(redirect.Headers.Location!.ToString(), "/Account/Login?ReturnUrl=");
+        }
+        var post = await client.PostAsync("/?handler=View", null);
+        StringAssert.Contains(post.Headers.Location!.ToString(), "/Account/Login");
     }
 
     [TestMethod]
@@ -100,6 +112,7 @@ public class DevLoginTests
             var r = await c.SendAsync(Post(email, Secret));
             Assert.AreEqual(System.Net.HttpStatusCode.Redirect, r.StatusCode);
 
+            StringAssert.Contains(await c.GetStringAsync("/welcome"), "Open workspace");
             var home = await c.GetAsync("/");
             Assert.AreEqual(System.Net.HttpStatusCode.OK, home.StatusCode);
             var html = await home.Content.ReadAsStringAsync();
@@ -123,7 +136,7 @@ public class DevLoginTests
             StringAssert.Contains(logout.Headers.Location!.ToString(), "/Account/Login");
             var after = await c.GetAsync("/");
             Assert.AreEqual(HttpStatusCode.Redirect, after.StatusCode);
-            StringAssert.Contains(after.Headers.Location!.ToString(), "/Account/Login");
+            Assert.AreEqual("/welcome", after.Headers.Location!.ToString());
         }
         finally { await TestDb.DeleteUserAsync(email); }
     }

@@ -1,0 +1,49 @@
+@inject Blabbo.Web.Services.AccessGate Gate
+@inject Blabbo.Web.Services.ICurrentAccountAccessor CurrentAccount
+@inject Blabbo.Core.Knowledge.KnowledgeOptions Knowledge
+@{
+    var signedIn = User.Identity?.IsAuthenticated == true;
+    var start = signedIn ? "/" : "/Account/Email";
+    var label = signedIn ? "Open workspace" : "Get started";
+    ViewData["HelpKnowledge"] = signedIn && Knowledge.Configured &&
+        await CurrentAccount.GetAsync(Context.RequestAborted) is { } account && Knowledge.Allows(account.Id);
+    Context.Response.Headers.CacheControl = "private, no-store";
+}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@ViewData["Title"] · Blabbo</title>
+    <meta name="description" content="@ViewData["Description"]" />
+    <link rel="icon" href="~/favicon.png" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/public.css" asp-append-version="true" />
+    <script defer src="~/js/public.js" asp-append-version="true"></script>
+</head>
+<body>
+@if (Gate.DevLoginEnabled) { <div>DEV LOGIN ACTIVE</div> }
+<a href="#main" class="skip">Skip to content</a>
+<header class="mast"><div class="wrap bar">
+    <a href="/welcome" class="wordmark"><img src="~/images/blabbo.png" width="36" height="36" alt="" />Blabbo</a>
+    <nav id="menu" aria-label="Main">
+        <a href="/welcome#features">Features</a><a href="/welcome#how">How it works</a>
+        <a href="/welcome#developers">Developers</a><a href="/welcome#faq">FAQ</a>
+        <a href="https://github.com/max-szczurek/blabbo">GitHub ↗</a>
+    </nav>
+    <div class="actions">
+        @if (!signedIn) { <a href="/Account/Login">Log in</a> }
+        <a class="button" href="@start">@label</a>
+        <button id="toggle" hidden aria-expanded="false" aria-controls="menu" aria-label="Menu"><span></span><span></span></button>
+    </div>
+</div></header>
+<main id="main">@RenderBody()</main>
+<footer class="wrap">
+    <div><a href="/welcome" class="wordmark"><img src="~/images/blabbo.png" width="32" height="32" alt="" />Blabbo</a>
+    <p>Open-source AI agents for web apps.</p></div>
+    <div><strong>Product</strong><a href="/welcome#features">Features</a><a href="/welcome#how">How it works</a><a href="@start">@label</a></div>
+    <div><strong>Developers</strong><a href="/help/user-manual.md">User manual</a><a href="https://github.com/max-szczurek/blabbo/blob/main/docs/management.md">Management API</a><a href="https://github.com/max-szczurek/blabbo/blob/main/docs/management-mcp.md">MCP server</a><a href="https://github.com/max-szczurek/blabbo">GitHub ↗</a></div>
+    <div><strong>Legal</strong><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div>
+</footer>
+<partial name="_SiteHelp" />
+</body>
+</html>
