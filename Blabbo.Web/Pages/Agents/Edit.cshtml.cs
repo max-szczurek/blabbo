@@ -42,6 +42,9 @@ public partial class EditModel(ManagementAgents management, IAgentService agents
         public string? OriginsText { get; set; }
         public int TurnsPerSessionPerHour { get; set; } = 30;
         public int TurnsPerIpPerHour { get; set; } = 60;
+        public int WarnAt { get; set; } = 80;
+        public int TokenWarningBudget { get; set; }
+        public bool HostedDailyMonitorOnly { get; set; }
         public int TurnsPerDay { get; set; } = 500;
         public int MaxMessageChars { get; set; } = 4000;
         public bool AttachmentsEnabled { get; set; }
@@ -263,6 +266,7 @@ public partial class EditModel(ManagementAgents management, IAgentService agents
         AllowExternalSessionId = i.AllowExternalSessionId, WebSearchEnabled = i.WebSearchEnabled, WebSearchMaxUses = i.WebSearchMaxUses,
         WebSearchDomainMode = i.WebSearchDomainMode, WebSearchDomainsText = string.Join("\n", i.WebSearchDomains),
         TurnsPerSessionPerHour = i.Limits.TurnsPerSessionPerHour, TurnsPerIpPerHour = i.Limits.TurnsPerIpPerHour,
+        WarnAt=i.Limits.WarnAt, TokenWarningBudget=i.Limits.TokenWarningBudget, HostedDailyMonitorOnly=i.Limits.HostedDailyMonitorOnly,
         TurnsPerDay = i.Limits.TurnsPerDay, MaxMessageChars = i.Limits.MaxMessageChars,
         AttachmentsEnabled = i.Limits.Attachments.Enabled,
         AttachmentTypes = string.Join(", ", i.Limits.Attachments.AllowedTypes),
@@ -304,6 +308,7 @@ public partial class EditModel(ManagementAgents management, IAgentService agents
             Limits = new AgentLimits
             {
                 TurnsPerSessionPerHour = f.TurnsPerSessionPerHour, TurnsPerIpPerHour = f.TurnsPerIpPerHour,
+                WarnAt=f.WarnAt, TokenWarningBudget=f.TokenWarningBudget, HostedDailyMonitorOnly=f.HostedDailyMonitorOnly,
                 TurnsPerDay = f.TurnsPerDay, MaxMessageChars = f.MaxMessageChars,
                 Attachments = new()
                 {
