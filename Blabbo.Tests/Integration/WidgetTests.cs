@@ -100,6 +100,7 @@ public class WidgetTests
         return Guid.Parse((await r.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<string>());
     }
 
+    // A 200 here only means streaming started. Drain accepted turns before Env deletes the test account.
     private static Task<HttpResponseMessage> TurnAsync(HttpClient c, Guid conv, string text, string? model = null) =>
         c.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"/api/widget/v1/conversations/{conv}/turns")
         { Content = JsonContent.Create(new { text, model }) }, HttpCompletionOption.ResponseHeadersRead);
@@ -346,20 +347,26 @@ public class WidgetTests
         var c = await env.SessionAsync();
         var conv = await NewConversationAsync(c);
 
-        var first = await TurnAsync(c, conv, "slow");
+        using var first = await TurnAsync(c, conv, "slow");
         await using var s = await first.Content.ReadAsStreamAsync();
         using var reader = new StreamReader(s);
-        var en = ReadEventsAsync(reader).GetAsyncEnumerator();
+        await using var en = ReadEventsAsync(reader).GetAsyncEnumerator();
         while (await en.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20)) && en.Current.Name != "text.delta") { }
 
-        var second = await TurnAsync(c, conv, "impatient");
+        using var second = await TurnAsync(c, conv, "impatient");
+        gate.SetResult();
+        while (await en.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20))) { }
         Assert.AreEqual(HttpStatusCode.Conflict, second.StatusCode);
         StringAssert.Contains(await second.Content.ReadAsStringAsync(), "turn_in_progress");
 
-        gate.SetResult();
-        while (await en.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20))) { }
         env.Claude.Script = (_, _) => FakeClaudeGateway.Text("fine");
-        Assert.AreEqual(HttpStatusCode.OK, (await TurnAsync(c, conv, "now ok")).StatusCode);
+        using var retry = await TurnAsync(c, conv, "now ok");
+        Assert.AreEqual(HttpStatusCode.OK, retry.StatusCode);
+        var events = await ReadAllAsync(retry);
+        Assert.AreEqual("message.completed", events[^2].Name);
+        Assert.AreEqual("done", events[^1].Name);
+        CollectionAssert.AreEqual(new[] { "user:slow", "assistant:Hello", "user:now ok", "assistant:fine" },
+            await MessageTextsAsync(c, conv));
     }
 
     [TestMethod]
@@ -404,8 +411,11 @@ public class WidgetTests
         var cred = await scope.ServiceProvider.GetRequiredService<IAnthropicCredentialService>().GetActiveAsync(env.AccountId);
         Assert.AreEqual("Invalid", cred!.Status);
 
-        var next = await TurnAsync(c, conv, "again");
+        using var next = await TurnAsync(c, conv, "again");
         Assert.AreEqual(HttpStatusCode.OK, next.StatusCode, "lock was released");
+        var retryEvents = await ReadAllAsync(next);
+        Assert.AreEqual("agent_unavailable", retryEvents.Single(e => e.Name == "error").Data["code"]!.GetValue<string>());
+        Assert.AreEqual("done", retryEvents[^1].Name);
     }
 
     [TestMethod]
