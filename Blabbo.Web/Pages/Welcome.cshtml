@@ -13,7 +13,7 @@
         <h1>Give your web app<br />an <em>AI agent.</em></h1>
         <p>Build a Claude assistant that knows your docs and can use your tools. Test it privately, then add it to your app with a widget or API.</p>
         <div class="buttons"><a class="button" href="@start">@label <span>→</span></a>
-        <a class="button outline" data-open-help href="/help/user-manual.md">Read the manual</a></div>
+        <a class="button outline" data-open-help href="/docs">Read the manual</a></div>
         <small>Bring your own Anthropic API key.</small>
     </div>
     <figure class="scene" aria-label="Illustration of a stock assistant connected to an inventory app">
@@ -36,10 +36,11 @@
 </section>
 <section id="how" class="tint"><div class="wrap pad">
     <span class="eyebrow">How it works</span><h2>From a draft to a live assistant.</h2>
+    <p>Follow a stock assistant from setup to release. Select a screenshot to enlarge it.</p>
     <div class="steps">
-        <article><i>01</i><h3>Configure</h3><p>Choose a Claude model, give your agent instructions and set usage limits.</p></article>
-        <article><i>02</i><h3>Connect</h3><p>Give it a way to look up an order, check inventory or find an answer in your documentation.</p></article>
-        <article><i>03</i><h3>Publish</h3><p>Test a private draft, then publish and enable it for your website or backend.</p></article>
+        <article><i>01</i><h3>Configure</h3><p>Choose a Claude model, give your agent instructions and set usage limits.</p><a class="shot" href="/images/tour/configure.png" aria-label="Enlarge screenshot of instructions to check quantities with the order lookup tool"><img loading="lazy" width="1008" height="576" src="~/images/tour/configure.png" alt="Instructions to check quantities with the order lookup tool" /></a></article>
+        <article><i>02</i><h3>Connect</h3><p>Give it a way to look up an order, check inventory or find an answer in your documentation.</p><a class="shot" href="/images/tour/connect.png" aria-label="Enlarge screenshot of warehouse orders mcp connection with a sample url"><img loading="lazy" width="1008" height="525" src="~/images/tour/connect.png" alt="Warehouse orders MCP connection with a sample URL" /></a></article>
+        <article><i>03</i><h3>Publish</h3><p>Test a private draft, then publish and enable it for your website or backend.</p><a class="shot" href="/images/tour/publish.png" aria-label="Enlarge screenshot of review and publish controls for a saved draft"><img loading="lazy" width="1008" height="294" src="~/images/tour/publish.png" alt="Review and publish controls for a saved draft" /></a></article>
     </div>
 </div></section>
 <section id="features" class="wrap pad">
@@ -52,12 +53,12 @@
     </div>
     <aside class="demo"><img src="~/images/blabbo.png" width="76" height="76" alt="" /><div><h3>Blabbo Help runs on Blabbo.</h3>
     <p>Try asking “How do I add chat to my website?” or “Can I connect my own API?”</p></div>
-    <a class="button outline" data-open-help href="/help/user-manual.md">Read the manual</a></aside>
+    <a class="button outline" data-open-help href="/docs">Read the manual</a></aside>
 </section>
 <section id="developers" class="night"><div class="wrap pad split">
     <div><span class="eyebrow">For developers</span><h2>Choose how chat fits your app.</h2>
     <p>Paste the widget snippet on an allowed site, or keep your own interface and stream answers through your backend.</p>
-    <a href="https://github.com/max-szczurek/blabbo/blob/main/docs/hosted-integrations.md">Read the integration guide →</a></div>
+    <a href="/docs/hosted">Read the integration guide →</a></div>
     <div class="samples">
         <div class="line" hidden><button aria-pressed="true">Widget</button><button aria-pressed="false">Hosted API</button><button id="copy">Copy</button></div>
         <pre><code><span>&lt;script</span>
@@ -76,7 +77,7 @@
 <section id="faq" class="wrap pad faq">
     <div><span class="eyebrow">Hosting &amp; costs</span><h2>Your agent.<br />Your API key.</h2>
     <p>Use Blabbo here or host it yourself. Claude usage is billed to your Anthropic account. Hosting, tools and knowledge services can have separate costs.</p>
-    <a href="https://github.com/max-szczurek/blabbo/blob/main/docs/operations.md">Self-hosting guide →</a></div>
+    <a href="/docs/self-hosting">Self-hosting guide →</a></div>
     <div>
     @foreach (var (question, answer) in new[] {
         ("What is Blabbo?", "Blabbo is an open-source platform for building and managing Claude agents for web applications."),
@@ -89,4 +90,4 @@
     }) { <details><summary>@question</summary><p>@answer</p></details> }
     </div>
 </section>
-<section class="tint closing"><h2>Build your first agent.</h2><div class="buttons"><a class="button" href="@start">@label →</a><a href="/help/user-manual.md">Explore the manual</a></div></section>
+<section class="tint closing"><h2>Build your first agent.</h2><div class="buttons"><a class="button" href="@start">@label →</a><a href="/docs">Explore the manual</a></div></section>

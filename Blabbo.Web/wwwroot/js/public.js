@@ -18,6 +18,18 @@
     }
   });
 
+  // Scrollable reference tables need a keyboard stop at narrow widths.
+  const tables = document.querySelectorAll('.guide table');
+  if (tables.length) {
+    const observer = new ResizeObserver(entries => {
+      for (const { target } of entries) {
+        if (target.scrollWidth > target.clientWidth) target.tabIndex = 0;
+        else target.removeAttribute('tabindex');
+      }
+    });
+    tables.forEach(table => observer.observe(table));
+  }
+
   const samples = document.querySelector('.samples');
   if (!samples) return;
   const snippets = samples.querySelectorAll('pre');

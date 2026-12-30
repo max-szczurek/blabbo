@@ -1,0 +1,23 @@
+@page "/docs/{guide?}"
+@model DocsModel
+@{
+    Layout = "_Public";
+    ViewData["Title"] = Model.Current.Title;
+    ViewData["Description"] = Model.Current.Description;
+    ViewData["Canonical"] = Model.Current.Path;
+}
+<div class="wrap docs">
+    <aside aria-label="Documentation">
+        <span class="eyebrow">Documentation</span>
+        @foreach (var guide in DocsModel.Guides)
+        {
+            <a href="@guide.Path" aria-current="@(guide == Model.Current ? "page" : null)">@guide.Title</a>
+        }
+        <a href="/help/user-manual.md">Raw manual ↗</a>
+        <a href="https://github.com/max-szczurek/blabbo/tree/main/docs">Source on GitHub ↗</a>
+    </aside>
+    <article class="guide">
+        @Html.Raw(Model.Current.Html.Value)
+        <a href="#main">Back to top ↑</a>
+    </article>
+</div>

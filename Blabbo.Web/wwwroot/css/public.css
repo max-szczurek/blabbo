@@ -120,3 +120,30 @@ footer.wrap{grid-template-columns:1fr 1fr;gap:28px 10px}footer div:first-child{g
 .samples .line{padding:10px 8px;gap:2px}pre{padding:15px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.steps article{display:flex;flex-direction:column}
+.steps p{margin-bottom:20px}
+.shot{margin-top:auto;aspect-ratio:1.5;display:grid;align-items:center;background:#0f172a;padding:4%;border-radius:13px;cursor:zoom-in;box-shadow:0 8px 18px #07163214;transition:transform .2s}
+.shot img{display:block;width:100%;height:auto}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){.shot:hover{transform:translateY(-4px)}}
+.docs{display:grid;grid-template-columns:220px minmax(0,790px);gap:6%;align-items:start;padding:64px 0;border-bottom:1px solid var(--line)}
+.docs aside{position:sticky;top:105px;display:grid;gap:5px;font-size:.94rem}
+.docs aside span{padding:0 12px 10px}
+.docs aside a{padding:7px 12px;border-radius:7px}
+.docs a[aria-current]{background:var(--cream);color:var(--rust)}
+.guide{overflow-wrap:anywhere;line-height:1.75}
+.guide h1{font-size:clamp(2.1rem,4vw,3rem);margin:0 0 24px}
+.guide h2{font-size:1.85rem;line-height:1.18;margin:52px 0 15px;padding-top:22px;border-top:1px solid var(--line)}
+.guide h3{margin:32px 0 10px;line-height:1.25}
+.guide p,.guide ul,.guide ol,.guide pre,.guide table{margin:0 0 18px}
+.guide strong{color:var(--ink)}
+.guide a{color:var(--rust);text-decoration:underline;text-underline-offset:3px}
+.guide li{margin-bottom:.4rem}
+.guide ul,.guide ol{padding-left:1.4rem;color:var(--text)}
+.guide table{display:block;overflow:auto;border-collapse:collapse;font-size:.9rem}
+.guide th,.guide td{padding:10px;border:1px solid var(--line);min-width:120px;vertical-align:top;text-align:left}
+.guide th,.guide :not(pre)>code{background:#f1f4f8}
+.guide :not(pre)>code{padding:.12em .24em;border-radius:4px}
+.guide pre{background:var(--ink);color:#ecf1ff;overflow:auto;border-radius:12px}
+@media(max-width:900px){.docs{display:block;padding:36px 0}.docs aside{position:static;display:flex;flex-wrap:wrap;margin-bottom:34px;font-size:.86rem}.docs aside span{width:100%}.docs aside a{padding:5px 10px}.steps{grid-template-columns:1fr}.shot{max-width:510px}}
+@media(prefers-reduced-motion:reduce){.shot{transition:none}}
