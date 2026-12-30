@@ -195,6 +195,7 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
 
         await db.Agents.Where(a => a.DraftOfId == agentId && a.AccountId == accountId && a.DeletedUtc == null)
             .ExecuteUpdateAsync(update => update.SetProperty(a => a.DeletedUtc, now), ct);
+        await db.RegressionCases.Where(t => t.AccountId == accountId && t.AgentId == agentId).ExecuteDeleteAsync(ct);
         await db.HelpWorkflows.Where(w => w.AccountId == accountId && w.AgentId == agentId).ExecuteDeleteAsync(ct);
         await db.AgentKnowledgeLibraries.Where(a => a.AccountId == accountId
                 && (a.AgentId == agentId || db.Agents.Any(d => d.Id == a.AgentId && d.DraftOfId == agentId)))

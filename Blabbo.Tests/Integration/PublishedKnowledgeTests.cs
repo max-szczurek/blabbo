@@ -409,6 +409,42 @@ public sealed partial class KnowledgePreviewTests
             Assert.AreEqual(HttpStatusCode.Redirect, draftTest.StatusCode);
             Assert.IsTrue(claude.Requests.Skip(offset).All(q => q.Tools == null));
             Assert.AreEqual(next.Id, provider.Calls.Last().Library);
+            var cases = $"/Agents/Tests/{agentA.Id}";
+            var through = saved.OrderBy(t => t.CreatedUtc).Last().TurnId;
+            var review = await ownerA.GetStringAsync($"{cases}?chat={testChat}&through={through}");
+            StringAssert.Contains(review, "What if it is damaged?");
+            StringAssert.Contains(review, "Pending draft");
+            var save = new Dictionary<string, string> {
+                ["chat"] = testChat.ToString(), ["through"] = through.ToString()!, ["count"] = "2",
+                ["Name"] = "Receiving regression", ["Expect"] = "cited", ["action"] = "save",
+                ["Phrase"] = "damaged cartons", ["Required"] = next.Sources.Single().Id.ToString()
+            };
+            var startCalls = claude.Requests.Count;
+            using var created = await WebHelpers.PostAsync(ownerA, cases, csrf, save);
+            Assert.AreEqual(HttpStatusCode.Redirect, created.StatusCode);
+            var savedUrl = created.Headers.Location!.OriginalString;
+            var test = await a.Db.RegressionCases.AsNoTracking().SingleAsync(x => x.AgentId == agentA.Id);
+            Assert.IsFalse(test.ProtectedDefinition.Contains("damaged"));
+            Assert.AreEqual(HttpStatusCode.NotFound, (await ownerB.GetAsync(savedUrl)).StatusCode);
+            Assert.AreEqual(startCalls, claude.Requests.Count);
+            var run = new Dictionary<string,string> { ["testId"] = test.Id.ToString(), ["action"] = "run", ["Expect"] = "cited" };
+            var beforeChats = await a.Db.Conversations.CountAsync(x => x.AccountId == a.AccountId);
+            using var replay = await WebHelpers.PostAsync(ownerA, cases, csrf, run);
+            var compared = await replay.Content.ReadAsStringAsync();
+            Assert.AreEqual(HttpStatusCode.OK, replay.StatusCode);
+            StringAssert.Contains(compared, "Comparison");
+            Assert.IsFalse(compared.Contains("Failed · Comparison"));
+            StringAssert.Contains(compared, "https://docs.example.com/draft");
+            StringAssert.Contains(compared, "https://docs.example.com/approved");
+            Assert.IsTrue(claude.Requests.Skip(startCalls).All(q => q.Tools == null));
+            Assert.IsTrue(claude.Requests.Skip(startCalls).Any(q => q.MaxTokens == KnowledgeFollowups.RewriteTokens &&
+                q.Messages.Single().ToJsonString().Contains("Check damaged cartons")));
+            Assert.AreEqual(beforeChats, await a.Db.Conversations.CountAsync(x => x.AccountId == a.AccountId));
+            Assert.AreEqual(4, await a.Db.ConversationMessages.CountAsync(x => x.ConversationId == testChat));
+            StringAssert.Contains(await ownerA.GetStringAsync(savedUrl), "Last completed run");
+            using var removed = await WebHelpers.PostAsync(ownerA, cases + "?handler=Delete", csrf, run);
+            Assert.AreEqual(HttpStatusCode.Redirect, removed.StatusCode);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await ownerA.GetAsync(savedUrl)).StatusCode);
             var beforeChange = provider.Calls.Count;
             var knowledgeToken = WebHelpers.Token(await ownerA.GetStringAsync("/Knowledge"));
             foreach (var eligible in new[] { false, true })
@@ -546,7 +582,7 @@ public sealed partial class KnowledgePreviewTests
         {
             LastQuery = query;
             Calls.Add((library.AccountId, agent, revision, library.Id));
-            Assert.IsTrue(forVisitors);
+            Assert.AreEqual(agent == revision, forVisitors);
             var source = library.Sources.Single();
             if (library.Id == sharedLibrary) Assert.AreEqual(sharedSource, source.Id);
             return Task.FromResult<IReadOnlyList<KnowledgeHit>>([

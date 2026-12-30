@@ -278,12 +278,13 @@ public sealed class BedrockKnowledge(KnowledgeOptions options, Func<IAmazonBedro
             // AWS reserves this metadata key. Matching a URL alone cannot establish provenance for overlapping crawls.
             var providerId = DataSourceId(result);
             if (forVisitors && providerId is null) continue;
-            var sources = providerId is null || !forVisitors
+            var sources = providerId is null
                 ? library.Sources.AsEnumerable()
                 : library.Sources.Where(s => s.DataSourceId == providerId);
             if (location?.WebLocation?.Url is { } url
                 && sources.FirstOrDefault(source => KnowledgeWebsite.IsInScope(source, url)) is { } website)
-                hits.Add(new(text, url, SourceId: website.Id));
+                hits.Add(new(text, url, SourceId: providerId == null &&
+                    sources.Count(s => KnowledgeWebsite.IsInScope(s, url)) > 1 ? null : website.Id));
             else if (options.DocumentsConfigured && location?.S3Location?.Uri is { } uri
                 && sources.FirstOrDefault(source => KnowledgeDocuments.HasCurrentObject(source, options.DocumentBucket, uri)) is { } document)
                 hits.Add(new(text, "", document.Id, document.DocumentName, document.Id));

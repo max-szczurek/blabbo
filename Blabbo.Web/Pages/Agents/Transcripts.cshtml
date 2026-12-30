@@ -3,7 +3,7 @@
 @{ ViewData["Title"] = "Conversations"; }
 <div class="row-between">
     <h1>Conversations · @Model.AgentName</h1>
-    <span><a href="/Agents/Edit/@Model.AgentId">Back to agent</a></span>
+    <span><a href="/Agents/Tests/@Model.AgentId">Saved tests</a> · <a href="/Agents/Edit/@Model.AgentId">Back to agent</a></span>
 </div>
 <form class="trace-search" method="get" action="/Agents/Transcripts/@Model.AgentId">
     <label>Find a response by trace ID<input name="trace" maxlength="36" placeholder="Paste a trace ID" required value="@Model.Focus" /></label>
@@ -85,6 +85,10 @@ else
                 <span class="muted">@m.CreatedUtc.ToString("HH:mm:ss") UTC</span>
                 @{ var view = Model.Visible.GetValueOrDefault(m.Id); }
                 <div class="turn-text" style="white-space:pre-wrap">@(view?.Text ?? (m.KnowledgeReadsJson == null ? m.DisplayText : "Source unavailable."))</div>
+                @if (Model.CanTest && m.Role == "user" && view != null)
+                {
+                    <a asp-page="/Agents/Tests" asp-route-id="@Model.AgentId" asp-route-chat="@Model.Selected.Id" asp-route-through="@m.TurnId">Compare &amp; test</a>
+                }
                 @if (Model.CanTest && !Model.CanContinue && m.Role == "user" && view != null)
                 {
                     <button type="button" class="link preview-question">Test in Preview</button>

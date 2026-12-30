@@ -8,6 +8,7 @@ namespace Blabbo.Core.Data;
 public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
     : IdentityDbContext<IdentityUser>(options), IDataProtectionKeyContext
 {
+    public DbSet<RegressionCase> RegressionCases => Set<RegressionCase>();
     public DbSet<TurnDiagnostic> TurnDiagnostics => Set<TurnDiagnostic>();
     public DbSet<HelpWorkflow> HelpWorkflows => Set<HelpWorkflow>();
     public DbSet<HelpWorkflowEvent> HelpWorkflowEvents => Set<HelpWorkflowEvent>();

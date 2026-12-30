@@ -109,7 +109,7 @@ internal sealed class ResponseTrace(ITraceSink sink, Agent agent, Guid id, strin
         Stage("Save and deliver");
     }
 
-    internal void Finish(int tools)
+    internal void Finish(int tools, bool persist = true)
     {
         try
         {
@@ -117,6 +117,7 @@ internal sealed class ResponseTrace(ITraceSink sink, Agent agent, Guid id, strin
             Data.TotalMs = last;
             Data.Tools = tools;
             Data.ToolErrors = errors;
+            if (!persist) return;
             var row = new TurnDiagnostic { Id = id, AgentId = agent.DraftOfId ?? agent.Id,
                 AccountId = agent.AccountId, ConversationId = conversation, TurnId = turn,
                 CreatedUtc = started, Payload = JsonSerializer.Serialize(Data) };

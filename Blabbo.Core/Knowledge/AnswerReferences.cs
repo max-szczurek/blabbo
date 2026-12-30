@@ -61,7 +61,7 @@ internal sealed partial class AnswerReferences(IDataProtectionProvider provider,
     private IDataProtector? Scope(KnowledgeTurn turn)
     {
         var thread = turn.Conversation?.Id ?? turn.ThreadId;
-        if (thread is null || thread == Guid.Empty || turn.IsPreview) return null;
+        if (thread is null || thread == Guid.Empty || !turn.UseHistory) return null;
         var agent = turn.Agent;
         var host = turn.Hosted;
         return provider.CreateProtector("Blabbo.Knowledge.List.v1", JsonSerializer.Serialize(new

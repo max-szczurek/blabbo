@@ -34,6 +34,7 @@
         @if (Model.AgentId != null)
         {
             <button type="button" class="secondary" id="toggle-preview" aria-expanded="false" aria-controls="editor-preview">Show preview</button>
+            @if (Model.KnowledgeEnabled) { <a class="btn secondary" href="/Agents/Tests/@Model.AgentId">Saved tests</a> }
             <a class="btn secondary" href="/Agents/Embed/@Model.AgentId">Embed</a>
         }
         <button type="submit" id="save" form="agent-settings">Save draft</button>

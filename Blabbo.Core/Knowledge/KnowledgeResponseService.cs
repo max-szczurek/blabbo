@@ -134,7 +134,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
                 " Write self-contained sentences with any conditions and exceptions included." +
                 " Give each factual sentence its own native citation, including the first one." +
                 " For unsupported questions, give the uncited refusal as usual.";
-        var expanded = !request.IsPreview && options.ConversationMemory;
+        var expanded = request.UseHistory && options.ConversationMemory;
         var priorWords = doubleLength ? evidence.History.Last().Words : 0;
         var answerBudget = Math.Min(maxTokens, expanded ? 4096 : 1536);
         var length = "";
@@ -338,7 +338,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         string? continuation = null;
         if (expanded && facts.ToolCalls == 0 && facts.Facts.Count == 0)
             continuation = evidence.Reference ?? retrieval.References.Issue(request, reply.Text, evidence.Reads);
-        return reply with { Reads = request.IsPreview ? null : evidence.Reads, Continuation = continuation };
+        return reply with { Reads = request.UseHistory ? evidence.Reads : null, Continuation = continuation };
     }
 
     // Only omit optional trailing paragraphs of a completed, cited answer.
@@ -422,7 +422,7 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
         var display = new StringBuilder();
         var sources = new List<CitationSource>();
         int invalid = 0;
-        var sourceIndexes = new Dictionary<(string Url, Guid? Document), int>();
+        var sourceIndexes = new Dictionary<(string Url, Guid? Document, Guid? Source), int>();
         foreach (var text in blocks.Where(b => b["type"]?.GetValue<string>() == "text"))
         {
             var content = TypedCitation().Replace(text["text"]?.GetValue<string>() ?? "", "");
@@ -433,14 +433,15 @@ public sealed partial class KnowledgeResponseService(KnowledgeRetrieval retrieva
             foreach (var citation in citations.OfType<JsonObject>())
             {
                 if (!TryResolveCitation(citation, passages, out var hit)) { invalid++; continue; }
-                var key = (hit.SourceUrl, hit.DocumentId);
+                var key = (hit.SourceUrl, hit.DocumentId, hit.SourceId);
                 if (!sourceIndexes.TryGetValue(key, out var index))
                 {
                     index = sources.Count + 1;
                     var isFile = hit.DocumentId is not null;
                     sources.Add(new CitationSource(index, hit.SourceUrl,
                         isFile ? hit.DocumentName ?? "Uploaded document" : new Uri(hit.SourceUrl).Host,
-                        CitationPreview(hit.SourceUrl, hit.Text), isFile && hit.SourceUrl.Length == 0 ? "knowledge-file" : "knowledge"));
+                        CitationPreview(hit.SourceUrl, hit.Text), isFile && hit.SourceUrl.Length == 0 ? "knowledge-file" : "knowledge")
+                        { KnowledgeSourceId = hit.SourceId });
                     sourceIndexes.Add(key, index);
                 }
                 if (blockMarkers.Add(index)) display.Append(CitationRegistry.Marker(index));
