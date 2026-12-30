@@ -1,12 +1,92 @@
 @page "/welcome"
-@{ ViewData["Title"] = "Build AI agents"; }
-<section class="card">
-    <img class="welcome-logo" src="~/images/blabbo.png" asp-append-version="true" width="96" height="96" alt="" />
-    <h1>Build AI agents for your web applications</h1>
-    <p>Blabbo is an open-source workspace for configuring Claude agents, connecting them to your tools, and testing a private draft before publishing.</p>
-    <p>Use your Anthropic API key to run an agent, then embed it on your site or connect it to your application through the Blabbo API.</p>
-    <div class="welcome-actions">
-        <a class="btn" asp-page="/Account/Login">Sign in</a>
-        <a class="btn secondary" asp-page="/Account/Email">Create an account</a>
+@{
+    Layout = "_Public";
+    ViewData["Title"] = "AI agents for your web app";
+    ViewData["Description"] = "Build, test and publish a Claude agent with Blabbo. Connect your tools, embed a chat widget or integrate with your backend. Open source and self-hostable.";
+    var signedIn = User.Identity?.IsAuthenticated == true;
+    var start = signedIn ? "/" : "/Account/Email";
+    var label = signedIn ? "Open workspace" : "Get started";
+}
+<section class="wrap hero">
+    <div class="intro">
+        <a class="tag" href="https://github.com/max-szczurek/blabbo"><span>⌘</span> Open source on GitHub ↗</a>
+        <h1>Give your web app<br />an <em>AI agent.</em></h1>
+        <p>Build a Claude assistant that knows your docs and can use your tools. Test it privately, then add it to your app with a widget or API.</p>
+        <div class="buttons"><a class="button" href="@start">@label <span>→</span></a>
+        <a class="button outline" data-open-help href="/help/user-manual.md">Read the manual</a></div>
+        <small>Bring your own Anthropic API key.</small>
+    </div>
+    <figure class="scene" aria-label="Illustration of a stock assistant connected to an inventory app">
+        <div class="orbit"></div>
+        <div class="order">
+            <div class="line"><b>Purchase order #1042</b><small>Receiving</small></div>
+            <div class="line stock"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7 12 2 21 7V17L12 22 3 17ZM3 7 12 12 21 7M12 12V22M7 5 16 10"/></svg>
+            <div><b>Canvas tote</b><br />Natural · 120 ordered</div><strong>85 received</strong></div>
+        </div>
+        <div class="chat">
+            <div class="line"><img alt="" src="~/images/blabbo.png" width="36" height="36" /><b>Stock assistant</b><span aria-hidden="true">•••</span></div>
+            <div class="ask">How many totes are we waiting on?</div>
+            <small>✓ &nbsp; Checked order #1042</small>
+            <div class="reply"><b>35 totes</b> are still on the way. You’ve received 85 of the 120 ordered.</div>
+            <div class="ref"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3H14L19 8V21H5ZM14 3V9H19M8 13H16M8 17H14"/></svg> Purchase order #1042</div>
+        </div>
+        <svg class="rays" viewBox="0 0 60 60" aria-hidden="true"><path d="M9 30 16 6M23 39 47 17M30 53 54 48"/></svg>
+        <figcaption>Example conversation · Fictional order data</figcaption>
+    </figure>
+</section>
+<section id="how" class="tint"><div class="wrap pad">
+    <span class="eyebrow">How it works</span><h2>From a draft to a live assistant.</h2>
+    <div class="steps">
+        <article><i>01</i><h3>Configure</h3><p>Choose a Claude model, give your agent instructions and set usage limits.</p></article>
+        <article><i>02</i><h3>Connect</h3><p>Give it a way to look up an order, check inventory or find an answer in your documentation.</p></article>
+        <article><i>03</i><h3>Publish</h3><p>Test a private draft, then publish and enable it for your website or backend.</p></article>
+    </div>
+</div></section>
+<section id="features" class="wrap pad">
+    <span class="eyebrow">Inside Blabbo</span><h2>You decide what your agent can do.</h2>
+    <div class="features">
+        <article><h3>Answers with citations <small>Early access</small></h3><p>Add websites, uploaded documents or pasted text. Choose the sources visitors can use and check the passages behind a reply.</p></article>
+        <article><h3>Tools for live data</h3><p>Connect an HTTP endpoint or an MCP server. Select the tools each agent can use and enforce access in your application.</p></article>
+        <article><h3>Control over releases</h3><p>Change instructions, allowed sites, models and message limits. Preview a draft while visitors keep using the published version.</p></article>
+        <article><h3>Conversation diagnostics</h3><p>Inspect the history used for a follow-up, tool errors, latency and token usage. See estimated costs when pricing is available.</p></article>
+    </div>
+    <aside class="demo"><img src="~/images/blabbo.png" width="76" height="76" alt="" /><div><h3>Blabbo Help runs on Blabbo.</h3>
+    <p>Try asking “How do I add chat to my website?” or “Can I connect my own API?”</p></div>
+    <a class="button outline" data-open-help href="/help/user-manual.md">Read the manual</a></aside>
+</section>
+<section id="developers" class="night"><div class="wrap pad split">
+    <div><span class="eyebrow">For developers</span><h2>Choose how chat fits your app.</h2>
+    <p>Paste the widget snippet on an allowed site, or keep your own interface and stream answers through your backend.</p>
+    <a href="https://github.com/max-szczurek/blabbo/blob/main/docs/hosted-integrations.md">Read the integration guide →</a></div>
+    <div class="samples">
+        <div class="line" hidden><button aria-pressed="true">Widget</button><button aria-pressed="false">Hosted API</button><button id="copy">Copy</button></div>
+        <pre><code><span>&lt;script</span>
+  src="<em>https://blabbo.dev/widget/v1/blabbo.js</em>"
+  data-agent-id="<em>YOUR_AGENT_ID</em>"
+  async<span>&gt;&lt;/script&gt;</span></code></pre>
+        <pre><code><span>curl</span> -N "https://blabbo.dev/api/hosted-integrations/v1/${INTEGRATION_ID}/turns" \
+  -H "Authorization: Bearer ${BLABBO_KEY}" \
+  -H "X-Blabbo-User: ${USER_ID}" \
+  -H "X-Blabbo-Workspace: ${WORKSPACE_ID}" \
+  -H 'Content-Type: application/json' \
+  --data '{"messages":[{"role":"user","text":"Which parts are in stock?"}]}'</code></pre>
+        <p role="status"></p>
+    </div>
+</div></section>
+<section id="faq" class="wrap pad faq">
+    <div><span class="eyebrow">Hosting &amp; costs</span><h2>Your agent.<br />Your API key.</h2>
+    <p>Use Blabbo here or host it yourself. Claude usage is billed to your Anthropic account. Hosting, tools and knowledge services can have separate costs.</p>
+    <a href="https://github.com/max-szczurek/blabbo/blob/main/docs/operations.md">Self-hosting guide →</a></div>
+    <div>
+    @foreach (var (question, answer) in new[] {
+        ("What is Blabbo?", "Blabbo is an open-source platform for building and managing Claude agents for web applications."),
+        ("Do I need to write code?", "Configure and test your agent in the browser. To embed it, add a script to your site. Custom interfaces and tools require development work."),
+        ("Which models can I use?", "Blabbo supports Claude models from Anthropic, including Haiku, Sonnet and Opus. Add your own Anthropic API key in Settings."),
+        ("Can I use my own documents?", "Knowledge is in early access for selected accounts. Sources start private. You approve specific versions for visitors before publishing."),
+        ("Can an agent access my database?", "Expose specific operations through your own HTTP API or MCP server. Your backend should authenticate the caller and enforce permissions."),
+        ("Where does chat history live?", "Blabbo stores widget conversations. Hosted integrations can use Blabbo-managed history or keep messages in your application. Blabbo still records usage and diagnostic metadata."),
+        ("Can I self-host?", "Yes. The source code and deployment guidance are available on GitHub under the AGPL-3.0 license.")
+    }) { <details><summary>@question</summary><p>@answer</p></details> }
     </div>
 </section>
+<section class="tint closing"><h2>Build your first agent.</h2><div class="buttons"><a class="button" href="@start">@label →</a><a href="/help/user-manual.md">Explore the manual</a></div></section>

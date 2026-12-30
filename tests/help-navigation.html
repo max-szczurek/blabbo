@@ -37,6 +37,7 @@ window.fetch = async url => url.endsWith('/help/view') ? new Response(null,{stat
  {"key":"skills.edit","label":"Choose a skill","href":"/#edit-skills","terms":"edit a skill"},
  {"key":"bad","label":"Bad","href":"//example.org","terms":"redirect"}
 ]'></script>
+<a data-open-help href="/help/user-manual.md">Read the manual</a>
 <script src="/widget/v1/blabbo.js" data-agent-id="help" data-help-view="viewer" data-page-session="true"></script>
 <script src="/widget/v1/blabbo.js" data-agent-id="customer" data-page-session="true"></script>
 <script>
@@ -61,6 +62,10 @@ async function ask(root, text) {
 async function run() {
   await until(() => roots.help && roots.customer, 'loaders');
   const root = roots.help;
+  const demoLink = document.querySelector('[data-open-help]');
+  check(demoLink.textContent === 'Try Blabbo Help', 'demo unavailable');
+  demoLink.click();
+  check(root.querySelector('.open') && !roots.customer.querySelector('iframe'), 'wrong demo widget');
   const draft = document.querySelector('textarea');
   draft.value = 'Unsaved';
   draft.dispatchEvent(new Event('input',{bubbles:true}));
