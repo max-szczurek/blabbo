@@ -82,6 +82,9 @@ public sealed record AgentLimits
 {
     public int TurnsPerSessionPerHour { get; init; } = 30;
     public int TurnsPerIpPerHour { get; init; } = 60;
+    public int WarnAt { get; init; } = 80;
+    public int TokenWarningBudget { get; init; }
+    public bool HostedDailyMonitorOnly { get; init; }
     public int TurnsPerDay { get; init; } = 500;
     public int MaxMessageChars { get; init; } = 4000;
     public Blabbo.Core.Runtime.AttachmentPolicy Attachments { get; init; } = new();
@@ -93,6 +96,7 @@ public sealed record AgentLimits
         var e = new List<string>();
         if (TurnsPerSessionPerHour is < 1 or > 120) e.Add("Turns per session per hour must be 1-120.");
         if (TurnsPerIpPerHour is < 1 or > 300) e.Add("Turns per IP per hour must be 1-300.");
+        if (WarnAt is <1 or >100 || TokenWarningBudget<0) e.Add("Check the notification percentage and token budget.");
         if (TurnsPerDay is < 1 or > 5000) e.Add("Turns per day must be 1-5000.");
         if (Attachments?.IsValid() != true) e.Add("Check the attachment formats, size, file count and retention limits.");
         if (MaxMessageChars is < 100 or > 8000) e.Add("Message length must be 100-8000 characters.");

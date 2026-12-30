@@ -26,7 +26,7 @@ public sealed class HostedExecutionService(
     SlidingWindowLimiter limits,
     TimeProvider time,
     KnowledgeResponseService knowledge,
-    ILogger<HostedExecutionService> logger, ITraceSink? diagnostics = null)
+    ILogger<HostedExecutionService> logger, ITraceSink? diagnostics = null, IAgentSignals? signals = null)
 {
     public const int MaxMessages = 40;
     public const int MaxContextLength = 32_000;
@@ -62,9 +62,11 @@ public sealed class HostedExecutionService(
         var phase = "usage reservation";
         try
         {
-            if (!limits.TryAcquire($"host-session:{agent.Id}:{workspace}:{user}", settings.TurnsPerSessionPerHour, TimeSpan.FromHours(1))
-                || !limits.TryAcquire($"host-user:{agent.Id}:{user}", settings.TurnsPerIpPerHour, TimeSpan.FromHours(1))
-                || !await usage.TryReserveTurnAsync(agent.AccountId, agent.Id, settings.TurnsPerDay, ct))
+            if (!limits.TryAcquire($"host-session:{agent.Id}:{workspace}:{user}", settings.TurnsPerSessionPerHour, TimeSpan.FromHours(1),
+                    n=>signals?.Report(agent.Id,"session-hour",n,settings.TurnsPerSessionPerHour,settings.WarnAt))
+                || !limits.TryAcquire($"host-user:{agent.Id}:{user}", settings.TurnsPerIpPerHour, TimeSpan.FromHours(1),
+                    n=>signals?.Report(agent.Id,"user-hour",n,settings.TurnsPerIpPerHour,settings.WarnAt))
+                || !await usage.TryReserveTurnAsync(agent.AccountId, agent.Id, settings.HostedDailyMonitorOnly ? int.MaxValue : settings.TurnsPerDay, ct))
             {
                 trace?.Outcome("rate_limited");
                 await usage.RecordRejectedAsync(agent.AccountId, agent.Id, ct);
@@ -298,6 +300,7 @@ public sealed class HostedExecutionService(
         }
         catch (ClaudeApiException ex)
         {
+            if (ex.IsBusy) signals?.Report(agent.Id,"provider-busy",1,1,100);
             trace?.Outcome(ex.IsBusy ? "busy" : "upstream_error");
             if (ex.IsAuth) await credentials.MarkInvalidAsync(agent.AccountId, "messages_" + ex.StatusCode, cancellationToken);
             logger.LogWarning("Hosted Claude execution failed with HTTP {Status}.", ex.StatusCode);

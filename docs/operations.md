@@ -189,3 +189,11 @@ The deployment-wide retrieval ledger is charged before the upstream call and sur
 ## Conversational knowledge retrieval
 
 Published knowledge agents use conversation context by default. Monitor rewrite latency, token usage and retrieval quality. To disable the protected host window, contextual rewriting, list references and expanded evidence selection globally, set `Blabbo__Knowledge__ConversationMemory=false` and restart. Remove the override to restore the default. The former per-agent follow-up allowlist is ignored. This switch does not change library access or visitor approvals. See the [benchmark notes](benchmarks/knowledge-followups/README.md).
+
+## Agent capacity alerts
+
+The agent editor sets the warning percentage (80 by default), daily token notification budget (zero disables), and hosted daily enforcement. Hosted monitor-only mode still records every turn against the shared agent total. Public widget turns continue enforcing their daily cap against that total. Use separate agents if the two surfaces need separate allowances. Hourly protections remain enforced. A hosted user is the signed user ID rather than a network address.
+
+Set AgentAlerts__Webhook to a trusted operator-managed HTTPS receiver. Keep this endpoint in secret configuration. Without it the service logs warnings only. The payload contains agent ID, resource, current value, capacity, threshold percentage and UTC timestamp. Use the receiver to route messages to authorized recipients. No prompt, shopper identity, workspace secret or provider credential is sent. Redirects are disabled.
+
+Hourly capacity observations run per instance. SQL daily totals are checked every minute. Daily token totals use UsageDaily input and output tokens. Provider busy signals are reactive. They do not estimate unused vendor quota. The second threshold is always 100%. AgentAlerts__CooldownMinutes controls suppression per instance, agent, resource and threshold (60 minutes by default). Ongoing conditions may remind after cooldown. Delivery uses a bounded in-memory queue with three attempts. Restart can repeat or lose notifications. Deduplicate on the receiver when running multiple instances.

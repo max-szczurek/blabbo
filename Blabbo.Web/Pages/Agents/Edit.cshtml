@@ -178,6 +178,9 @@
         <div class="cols">
             <div><label asp-for="Input.TurnsPerSessionPerHour">Turns per visitor per hour (1-120)</label><input asp-for="Input.TurnsPerSessionPerHour" type="number" /></div>
             <div><label asp-for="Input.TurnsPerIpPerHour">Turns per IP per hour (1-300)</label><input asp-for="Input.TurnsPerIpPerHour" type="number" /></div>
+            <div><label asp-for="Input.WarnAt">Alert at % of allowance</label><input asp-for="Input.WarnAt" min="1" max="100" /></div>
+            <div><label asp-for="Input.TokenWarningBudget">Daily token alert budget (0 disables)</label><input asp-for="Input.TokenWarningBudget" min="0" /></div>
+            <div><label><input asp-for="Input.HostedDailyMonitorOnly" /> Hosted executions can exceed the daily turn allowance. Keep alerts and hourly protections.</label></div>
             <div><label asp-for="Input.TurnsPerDay">Turns per day (1-5000)</label><input asp-for="Input.TurnsPerDay" type="number" /></div>
             <div><label asp-for="Input.MaxMessageChars">Max message length (100-8000)</label><input asp-for="Input.MaxMessageChars" type="number" /></div>
         </div>

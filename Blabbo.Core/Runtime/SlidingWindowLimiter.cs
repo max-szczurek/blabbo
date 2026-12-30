@@ -8,7 +8,7 @@ public sealed class SlidingWindowLimiter(TimeProvider time)
     private readonly ConcurrentDictionary<string, Queue<DateTimeOffset>> _hits = new();
     private DateTimeOffset _lastSweep = DateTimeOffset.MinValue;
 
-    public bool TryAcquire(string key, int max, TimeSpan window)
+    public bool TryAcquire(string key, int max, TimeSpan window, Action<int>? observed = null)
     {
         var now = time.GetUtcNow();
         Sweep(now);
@@ -16,6 +16,7 @@ public sealed class SlidingWindowLimiter(TimeProvider time)
         lock (q)
         {
             while (q.Count > 0 && now - q.Peek() >= window) q.Dequeue();
+            observed?.Invoke(Math.Min(q.Count+1,max));
             if (q.Count >= max) return false;
             q.Enqueue(now);
             return true;

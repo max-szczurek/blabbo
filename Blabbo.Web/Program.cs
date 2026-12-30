@@ -18,6 +18,10 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
+builder.Services.AddSingleton<AgentAlerts>();
+builder.Services.AddSingleton<IAgentSignals>(sp=>sp.GetRequiredService<AgentAlerts>());
+builder.Services.AddHostedService(sp=>sp.GetRequiredService<AgentAlerts>());
+builder.Services.AddHostedService<DailyAgentMonitor>();
 // The framework's request-start event includes query strings, including emailed account tokens.
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 
