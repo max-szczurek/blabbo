@@ -14,6 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../docs/hosted-integrations.md;../docs/management.md;../docs/management-mcp.md;../docs/operations.md" LogicalName="Blabbo.Guides.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../docs/management.openapi.json" LogicalName="Blabbo.Management.json" />
     <EmbeddedResource Include="../docs/user-manual.md" LogicalName="Blabbo.UserManual.md" />
     <EmbeddedResource Include="Pages/Shared/_PrivacyArticle.cshtml" LogicalName="Blabbo.Privacy.html" />

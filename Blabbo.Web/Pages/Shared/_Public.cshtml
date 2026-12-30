@@ -2,6 +2,7 @@
 @inject Blabbo.Web.Services.ICurrentAccountAccessor CurrentAccount
 @inject Blabbo.Core.Knowledge.KnowledgeOptions Knowledge
 @{
+    var canonical = "https://blabbo.dev" + (ViewData["Canonical"] as string ?? "/welcome");
     var signedIn = User.Identity?.IsAuthenticated == true;
     var start = signedIn ? "/" : "/Account/Email";
     var label = signedIn ? "Open workspace" : "Get started";
@@ -16,6 +17,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>@ViewData["Title"] · Blabbo</title>
     <meta name="description" content="@ViewData["Description"]" />
+    <link rel="canonical" href="@canonical" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Blabbo" />
+    <meta property="og:title" content="@ViewData["Title"] · Blabbo" />
+    <meta property="og:description" content="@ViewData["Description"]" />
+    <meta property="og:url" content="@canonical" />
+    <meta property="og:image" content="https://blabbo.dev/images/blabbo-social.png" />
+    <meta property="og:image:alt" content="Blabbo stock assistant answering a question about a sample order" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="~/favicon.png" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/public.css" asp-append-version="true" />
     <script defer src="~/js/public.js" asp-append-version="true"></script>
@@ -27,7 +37,7 @@
     <a href="/welcome" class="wordmark"><img src="~/images/blabbo.png" width="36" height="36" alt="" />Blabbo</a>
     <nav id="menu" aria-label="Main">
         <a href="/welcome#features">Features</a><a href="/welcome#how">How it works</a>
-        <a href="/welcome#developers">Developers</a><a href="/welcome#faq">FAQ</a>
+        <a href="/welcome#developers">Developers</a><a href="/docs">Docs</a>
         <a href="https://github.com/max-szczurek/blabbo">GitHub ↗</a>
     </nav>
     <div class="actions">
@@ -40,8 +50,8 @@
 <footer class="wrap">
     <div><a href="/welcome" class="wordmark"><img src="~/images/blabbo.png" width="32" height="32" alt="" />Blabbo</a>
     <p>Open-source AI agents for web apps.</p></div>
-    <div><strong>Product</strong><a href="/welcome#features">Features</a><a href="/welcome#how">How it works</a><a href="@start">@label</a></div>
-    <div><strong>Developers</strong><a href="/help/user-manual.md">User manual</a><a href="https://github.com/max-szczurek/blabbo/blob/main/docs/management.md">Management API</a><a href="https://github.com/max-szczurek/blabbo/blob/main/docs/management-mcp.md">MCP server</a><a href="https://github.com/max-szczurek/blabbo">GitHub ↗</a></div>
+    <div><strong>Product</strong><a href="/welcome#features">Features</a><a href="/welcome#how">How it works</a><a href="/welcome#faq">FAQ</a><a href="@start">@label</a></div>
+    <div><strong>Developers</strong><a href="/docs">User manual</a><a href="/docs/api">Management API</a><a href="/docs/mcp">MCP server</a><a href="https://github.com/max-szczurek/blabbo">GitHub ↗</a></div>
     <div><strong>Legal</strong><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div>
 </footer>
 <partial name="_SiteHelp" />

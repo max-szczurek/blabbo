@@ -31,6 +31,7 @@ if (csb.IntegratedSecurity && !OperatingSystem.IsWindows())
 builder.Services.AddRazorPages(o =>
 {
     o.Conventions.AllowAnonymousToPage("/Welcome");
+    o.Conventions.AllowAnonymousToPage("/Docs");
     o.Conventions.AllowAnonymousToPage("/Privacy");
     o.Conventions.AllowAnonymousToPage("/Terms");
     o.Conventions.AllowAnonymousToPage("/Account/Login");
@@ -317,6 +318,16 @@ app.MapGet("/help/user-manual.md", () =>
     .AllowAnonymous();
 
 var buildRevision = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+app.MapGet("/robots.txt", () => Results.Text("User-agent: *\nAllow: /\nSitemap: https://blabbo.dev/sitemap.xml\n"))
+    .AllowAnonymous();
+app.MapGet("/sitemap.xml", () =>
+{
+    var paths = new[] { "/welcome", "/privacy", "/terms" }
+        .Concat(Blabbo.Web.Pages.DocsModel.Guides.Select(g => g.Path));
+    return Results.Text("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">" +
+        string.Concat(paths.Select(p => $"<url><loc>https://blabbo.dev{p}</loc></url>")) + "</urlset>", "application/xml");
+}).AllowAnonymous();
+
 app.MapGet("/health", async (HttpContext context, BlabboDbContext db, HelpManualWorker manual, CancellationToken ct) =>
 {
     if (context.RequestServices.GetService<HostedAgentWarmup>() is { Finished: false })

@@ -69,6 +69,29 @@ public class DevLoginTests
     }
 
     [TestMethod]
+    public async Task PublicGuides_RenderOnlyBundledDocuments()
+    {
+        TestDb.RequireSql();
+        await using var f = Staging("reader@blabbo.test");
+        var client = f.NewClient();
+        var sitemap = System.Xml.Linq.XDocument.Parse(await client.GetStringAsync("/sitemap.xml"));
+        var links = sitemap.Descendants().Where(x => x.Name.LocalName == "loc").Select(x => x.Value).ToList();
+        foreach (var guide in Blabbo.Web.Pages.DocsModel.Guides)
+        {
+            var html = await client.GetStringAsync(guide.Path);
+            StringAssert.Contains(html, "class=\"guide\"");
+            StringAssert.Contains(html, "<h1");
+            StringAssert.Contains(html, $"rel=\"canonical\" href=\"https://blabbo.dev{guide.Path}\"");
+            CollectionAssert.Contains(links, "https://blabbo.dev" + guide.Path);
+        }
+        var manual = await client.GetStringAsync("/docs");
+        StringAssert.Contains(manual, "id=\"embed-chat-on-a-website\"");
+        StringAssert.Contains(manual, "href=\"/docs/hosted\"");
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync("/docs/appsettings.json")).StatusCode);
+        StringAssert.Contains(await client.GetStringAsync("/robots.txt"), "sitemap.xml");
+    }
+
+    [TestMethod]
     public async Task Production_DevLoginReturns404EvenWithSecret()
     {
         TestDb.RequireSql();
