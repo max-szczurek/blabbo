@@ -15,6 +15,8 @@ public sealed record KnowledgeTurn(Agent Agent, string Text, VisitorSession? Ses
     string? PreviewOwner = null, HostedKnowledgeAccess? Hosted = null, IReadOnlyList<ExecutionMessage>? HostMessages = null,
     Guid? ThreadId = null, string? Continuation = null)
 {
+    internal KnowledgeReplay? Replay { get; init; }
+    internal bool UseHistory => !IsPreview || Replay != null;
     internal ResponseTrace? Trace { get; init; }
     public bool IsPreview => Session?.Mode == "Preview";
 }
@@ -93,13 +95,16 @@ public sealed class KnowledgeRetrieval
 
         var query = request.Text.Trim();
         if (query.Length == 0) return new(true, false, [], []);
-        var expanded = !request.IsPreview && options.ConversationMemory;
+        var expanded = request.UseHistory && options.ConversationMemory;
         var detail = request.Trace == null ? null : request.Trace.Inspection = new KnowledgeInspection
         {
             Budget = expanded ? KnowledgeExcerpt.EvidenceBudget : CharacterBudget,
-            Route = request.IsPreview ? "Draft preview · standalone question" : "Visitor question"
+            Route = request.Replay != null ? "Owner replay" : request.IsPreview ? "Draft preview · standalone question" : "Visitor question"
         };
-        var history = expanded ? await HistoryAsync(request, ct) : [];
+        if (request.Replay is { } replay && !await IsCurrentAsync(request, replay.Reads, ct))
+            return new(true, true, [], []);
+        var history = !expanded ? [] : request.Replay is { } run
+            ? ConversationWindow.Bound(run.History) : await HistoryAsync(request, ct);
         detail?.Context(history, [], false, false);
         var position = expanded ? AnswerReferences.Position(query) : null;
         string? reference = null;

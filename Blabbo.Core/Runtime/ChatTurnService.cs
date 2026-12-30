@@ -17,7 +17,7 @@ public sealed record WidgetEvent(string Name, JsonObject Data)
 }
 public sealed record TurnRequest(Agent Agent, VisitorSession Session, Conversation Conversation, string Text, string? ModelFamily, string? ClientIp, HostedMcpTurn? HostedMcp = null, string? PageContext = null,
     Guid[]? AttachmentIds = null, AttachmentOverride? AttachmentOverride = null, string? PreviewOwnerUserId = null,
-    HostedKnowledgeAccess? HostedKnowledge = null, bool StreamKnowledgeSections = false, bool IncludeUsage = false, bool KnowledgeTest = false, bool CaptureQuery = false);
+    HostedKnowledgeAccess? HostedKnowledge = null, bool StreamKnowledgeSections = false, bool IncludeUsage = false, bool KnowledgeTest = false, bool CaptureQuery = false, KnowledgeReplay? Replay = null);
 public sealed record TurnRejection(int Status, string Code, string Message);
 
 public sealed class TurnHandle(Guid turnId, ChannelReader<WidgetEvent> events, CancellationTokenSource cts)
@@ -79,6 +79,10 @@ public sealed class ChatTurnService(
     public async Task<PrepareResult> PrepareAsync(TurnRequest r, CancellationToken ct)
     {
         var limits = AgentLimits.FromJson(r.Agent.LimitsJson);
+        if (r.Replay != null && (!r.KnowledgeTest || r.Session.Mode != "Preview" ||
+            r.PreviewOwnerUserId == null || r.HostedKnowledge != null || r.HostedMcp != null ||
+            r.Replay.ConversationId != r.Conversation.Id || diagnostics?.Enabled != true))
+            return Reject(400, "invalid_replay", "Replay requires an isolated owner preview.");
         var text = (r.Text ?? "").Trim();
         if (text.Length == 0) return Reject(400, "empty_message", "Type a message first.");
         if (text.Length > limits.MaxMessageChars) return Reject(400, "message_too_long", $"Messages are limited to {limits.MaxMessageChars} characters.");
@@ -131,11 +135,14 @@ public sealed class ChatTurnService(
                 file.ExpiresUtc = time.GetUtcNow().UtcDateTime.AddDays(policy.RetentionDays);
             }
 
-            await conversations.AppendAsync(r.Conversation, new ConversationMessage
+            if (r.Replay == null)
             {
-                TurnId = turnId, Role = "user", DisplayText = text,
-                ContentJson = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }).ToJsonString(),
-            }, ct);
+                await conversations.AppendAsync(r.Conversation, new ConversationMessage
+                {
+                    TurnId = turnId, Role = "user", DisplayText = text,
+                    ContentJson = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }).ToJsonString(),
+                }, ct);
+            }
 
             var channel = Channel.CreateUnbounded<WidgetEvent>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
             var cts = new CancellationTokenSource();
@@ -253,7 +260,7 @@ public sealed class ChatTurnService(
             {
                 await using var knowledgeScope = scopes.CreateAsyncScope();
                 var knowledge = knowledgeScope.ServiceProvider.GetRequiredService<KnowledgeResponseService>();
-                var access = new KnowledgeTurn(r.Agent, r.Text, r.Session, r.Conversation, r.PreviewOwnerUserId, r.HostedKnowledge) { Trace = trace };
+                var access = new KnowledgeTurn(r.Agent, r.Text, r.Session, r.Conversation, r.PreviewOwnerUserId, r.HostedKnowledge) { Trace = trace, Replay = r.Replay };
                 void Progress(string stage)
                 {
                     if (r.HostedKnowledge is null)
@@ -276,6 +283,12 @@ public sealed class ChatTurnService(
                     trace?.Knowledge(answer);
                     if (answer.Sources.Count > 0) Progress("verifying");
                     toolCalls += answer.ToolCalls;
+                    if (r.Replay is { } replay)
+                    {
+                        trace!.Data.Citations = answer.Sources.Count;
+                        replay.Append(r.Text, answer);
+                        return;
+                    }
                     var content = new JsonObject { ["type"] = "text", ["text"] = answer.Text };
                     if (answer.Continuation != null) content["answerReference"] = answer.Continuation;
                     var message = await conversations.AppendAsync(r.Conversation, new ConversationMessage
@@ -535,7 +548,8 @@ public sealed class ChatTurnService(
                 await conversations.EndTurnAsync(r.Conversation, turnId, CancellationToken.None);
             }
             catch (Exception e) { logger.LogError(e, "Turn cleanup failed for {Turn}", turnId); }
-            trace?.Finish(toolCalls);
+            trace?.Finish(toolCalls, persist: r.Replay == null);
+            if (r.Replay != null) r.Replay.Report = trace?.Data;
             registry.Remove(r.Conversation.Id, handle);
             output.TryWrite(new WidgetEvent("done", new JsonObject()));
             output.TryComplete();

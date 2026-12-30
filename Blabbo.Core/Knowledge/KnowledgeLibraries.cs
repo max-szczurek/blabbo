@@ -580,7 +580,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         var verified = new List<KnowledgeHit>();
         foreach (var hit in hits)
         {
-            var sources = !forVisitors ? library.Sources.AsEnumerable()
+            var sources = !forVisitors && hit.SourceId == null ? library.Sources.AsEnumerable()
                 : library.Sources.Where(s => s.Id == hit.SourceId);
             if (hit.DocumentId is { } id)
             {
@@ -589,7 +589,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
                     verified.Add(hit with
                     {
                         SourceUrl = KnowledgeWebsite.ParsePublicUrl(document.PublicDocumentUrl)?.AbsoluteUri ?? "",
-                        DocumentName = document.DocumentName,
+                        DocumentName = document.DocumentName, SourceId = document.Id,
                         Read = reads.GetValueOrDefault(document.Id)
                     });
             }

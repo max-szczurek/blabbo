@@ -15,7 +15,8 @@ public sealed record TracePanel(TurnDiagnostic Row, bool Open)
 
     // Same historical assumptions as the three-mode benchmark. Never extrapolate
     // unknown model prices or treat missing usage as zero.
-    public decimal? Estimate => Report is { Calls.Count: > 0 } d &&
+    public decimal? Estimate => EstimateFor(Report);
+    public static decimal? EstimateFor(TraceReport? report) => report is { Calls.Count: > 0 } d &&
         d.Calls.All(c => c.Complete && c.Model == "claude-haiku-5-5" && c.Write1h == 0)
         ? d.Calls.Sum(c => .10m*c.Input + .50m*c.Output + .01m*c.Read + .125m*c.Write5m) / 1_000_000
             + d.Searches * .001m : null;

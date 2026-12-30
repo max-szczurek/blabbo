@@ -265,3 +265,11 @@ textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .trace-advice div + div {margin-top:.8rem; border-top:1px solid var(--line); padding-top:.8rem}
 .trace-advice p {margin:.25rem 0; color:var(--muted)}
 .trace-advice a {font-size:.92rem; font-weight:600}
+
+.replay-form nav {display:flex; flex-wrap:wrap; gap:1rem}
+.replay-form [aria-current=page] {font-weight:700; text-decoration:underline}
+.replay-form summary {cursor:pointer}
+.replay-form[aria-busy=true] button {opacity:.55; pointer-events:none}
+.replay-form li, .replay-answer {white-space:pre-wrap; overflow-wrap:anywhere}
+.replay-pair {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:1rem}
+.replay-pair .card {min-width:0; overflow-wrap:anywhere; margin:0}

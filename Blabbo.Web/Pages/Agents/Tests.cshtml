@@ -1,0 +1,140 @@
+@page "/Agents/Tests/{id:guid}"
+@model Blabbo.Web.Pages.Agents.TestsModel
+@{
+    ViewData["Title"] = "Knowledge tests";
+    var id = Model.Root.Id;
+    var test = Model.Test;
+}
+<div class="row-between">
+    <h1>Knowledge tests · @Model.Root.Name</h1>
+    <a href="/Agents/Transcripts/@id">Conversations</a>
+</div>
+@if (test == null)
+{
+    <p>Open a conversation and choose <strong>Compare &amp; test</strong> beside a question to create a test.</p>
+    @if (Model.Cases.Count == 0) { <p class="card wide">No saved tests yet.</p> }
+    @foreach (var item in Model.Cases)
+    {
+        <div class="card wide row-between">
+            <a asp-route-id="@id" asp-route-testId="@item.Id" asp-page="/Agents/Tests">@item.Name</a>
+            <span>@(item.Last == null ? "Not run" : $"{item.Last.Status} · {item.Last.RanUtc:u}")</span>
+            <details><summary>Delete</summary>
+            <p>Remove this test and its saved result?</p>
+            <form method="post" asp-page-handler="Delete" asp-route-id="@id" asp-route-testId="@item.Id">
+                <button class="secondary" type="submit">Delete test</button>
+            </form>
+            </details>
+        </div>
+    }
+}
+else
+{
+    var through = test.Steps[^1].Turn;
+    var target = Model.Target.DraftOfId != null ? "Draft" : "Saved settings";
+    <p><a href="/Agents/Tests/@id">Saved tests</a> · <a href="/Agents/Edit/@id#knowledge">Review knowledge</a></p>
+    @if (Model.Problem != null) { <p class="error" role="alert">@Model.Problem</p> }
+    <form method="post" asp-route-id="@id" class="card wide replay-form">
+        @if (Model.Saved is { } saved)
+        {
+            <input type="hidden" name="testId" value="@saved.Id" />
+            <input type="hidden" asp-for="Expect" value="@test.Expect" />
+            <h2>@test.Name</h2>
+            <p>Final reply · @(test.Expect == "cited" ? "Cited answer" : "Documentation fallback")
+                @if (test.Phrase != null) { <span> · Must include <q>@test.Phrase</q></span> }
+            </p>
+            @foreach (var source in test.Required)
+            {
+                <p>Required citation · @Model.Sources.GetValueOrDefault(source, "Source no longer assigned")</p>
+            }
+        }
+        else
+        {
+            <h2>Choose questions</h2>
+            <input type="hidden" name="chat" value="@test.Conversation" />
+            <input type="hidden" name="through" value="@through" />
+            <input type="hidden" name="count" value="@test.Steps.Length" />
+            <nav aria-label="Question range">
+                @for (int n = 1; n <= Model.Available; n++)
+                {
+                    <a asp-page="/Agents/Tests" asp-route-id="@id" asp-route-chat="@test.Conversation" asp-route-through="@through"
+                       asp-route-count="@n" aria-current="@(n == test.Steps.Length ? "page" : null)">@(n == 1 ? "This question" : $"Last {n}")</a>
+                }
+            </nav>
+        }
+        <ol>@foreach (var step in test.Steps) { <li>@step.Question</li> }</ol>
+        @if (Model.Saved == null)
+        {
+            <label>Expected final reply
+                <select asp-for="Expect">
+                    <option value="cited">Cited answer</option>
+                    <option value="abstain">Documentation fallback without citations</option>
+                </select>
+            </label>
+            <label>Required phrase for a cited answer (optional, ignores case)
+                <input asp-for="Phrase" maxlength="200" />
+            </label>
+            <details>
+                <summary>Required citations · choose up to 10 sources</summary>
+                @if (Model.Sources.Count == 0) { <p>No sources assigned.</p> }
+                @foreach (var source in Model.Sources)
+                {
+                    <label class="check"><input type="checkbox" name="Required" value="@source.Key" checked="@Model.Required.Contains(source.Key)" /> @source.Value</label>
+                }
+            </details>
+            <label>Test name (only needed to save)<input asp-for="Name" maxlength="100" /></label>
+            <p class="muted">Save only sample questions. Saving keeps an encrypted copy of the questions, checks and baseline metrics until you delete the test or agent, even if the conversation expires.</p>
+            <button type="submit" name="action" value="save" class="secondary">Save test</button>
+        }
+        <p><strong>@target · @test.Steps.Length @(test.Steps.Length == 1 ? "turn" : "turns")</strong>. Runs in a private preview with all assigned sources, including private material. Uses your normal model and search limits. No tools, attachments or publishing. Visitor conversations stay unchanged. Each turn uses fresh replies from this run.</p>
+        <button name="action" value="run" type="submit">Run comparison</button>
+        <span role="status"></span>
+    </form>
+    @if (Model.Result is { } result)
+    {
+        <section class="card wide" id="comparison">
+            <h2>@result.Status · @(Model.Replies.Count == 0 ? "Last completed run" : "Comparison")</h2>
+            <p class="muted">@result.RanUtc.ToString("u") · Revision @result.Revision</p>
+            @foreach (var reason in result.Failures.Concat(result.Changes)) { <p>@reason</p> }
+            @if (result.Revision != Convert.ToHexString(Model.Target.ConcurrencyStamp))
+            {
+                <p class="trace-warning">The agent configuration changed since this run. Run again before publishing.</p>
+            }
+            <p>Checks apply to the final reply. Review flags show lost citations or increases over 25% in latency or estimated cost. Estimates use the response inspector’s pricing. Missing values are unavailable.</p>
+            @if (Model.Replies.Count == 0) { <p>Run again to see fresh answers. Test results keep metrics only.</p> }
+        </section>
+    }
+    @for (int i = 0; i < test.Steps.Length; i++)
+    {
+        var step = test.Steps[i];
+        var original = Model.Originals.GetValueOrDefault(step.Turn);
+        <h3>@(i+1). @step.Question</h3>
+        <div class="replay-pair">
+        @for (int side = 0; side < 2; side++)
+        {
+            var metrics = side == 0 ? step.Baseline : Model.Result?.Metrics[i];
+            var fresh = Model.Replies.ElementAtOrDefault(i);
+            var citations = side == 0 ? original?.Citations : fresh?.Sources;
+            <section class="card">
+                <h3>@(side == 0 ? "Original" : Model.Replies.Count > 0 ? target : "Test result")</h3>
+                @if (metrics != null)
+                {
+                    <p>@TracePanel.Explain(metrics.Outcome).Title · @metrics.Intent</p>
+                    <dl class="trace-grid">
+                        <div><dt>Sources selected</dt><dd>@metrics.Sources</dd></div>
+                        <div><dt>Citations</dt><dd>@metrics.Citations</dd></div>
+                        <div><dt>Time</dt><dd>@metrics.Milliseconds.ToString("N0") ms</dd></div>
+                        <div><dt>Input + output tokens</dt><dd>@metrics.Tokens.ToString("N0")</dd></div>
+                        <div><dt>Estimated cost</dt><dd>@(metrics.Cost is decimal usd ? $"USD {usd:F6}" : "Unavailable")</dd></div>
+                    </dl>
+                }
+                <p class="replay-answer">@(side == 0 ? original?.Text ?? "Original answer unavailable." : fresh?.DisplayText ?? "Run comparison to see the answer.")</p>
+                @if (citations?.Count > 0)
+                {
+                    <ol>@foreach (var citation in citations) { <li>@citation.Title @citation.Url</li> }</ol>
+                }
+            </section>
+        }
+        </div>
+    }
+    <script src="~/js/replay.js" asp-append-version="true" defer></script>
+}
