@@ -52,3 +52,9 @@ Call `get_knowledge` with agentId. Review the library, source, version and statu
 ~~~
 
 Read again to verify draftApproval and visitorAccess separately. False removes the draft approval for this agent. Publication and enabling are separate reviews. If the revision or source changed, stop and review the latest state. Use `update_knowledge` only for a complete selection, including every retained assignment and approval. The deprecated `set_source_visibility` tool remains for v1 compatibility. False immediately withdraws the source across agents. True never approves.
+
+## Shared daily allowance
+
+The widget always enforces the UTC daily limit. Under `limits`, `hostedDailyMonitorOnly` controls host-managed history and `managedDailyMonitorOnly` controls Blabbo-managed hosted history. Both default to false. Extra turns can increase costs and count toward the widget limit. Hourly limits remain enforced per server instance. `warnAt` defaults to 80 percent. `tokenWarningBudget` defaults to zero, disabling that warning.
+
+To enable extra Blabbo-managed turns, review the shared allowance and submit only `{"limits":{"managedDailyMonitorOnly":true}}` in a separate draft PATCH or MCP `update_draft` call against the current revision. Combined opt-ins and opt-ins during creation are rejected. Review the draft and publish separately. Set the field to false and republish to enforce the limit again.

@@ -19,7 +19,7 @@ internal sealed class ManagementCatalog(EndpointDataSource endpoints)
         get_agent GET /agents/{id} Read draft and published settings and the current etag. Instructions are write-only.
         compare_agent_versions GET /agents/{id}/changes Compare draft settings. Review bindings and knowledge separately.
         create_agent POST /agents Create a disabled draft. Supply body.name.
-        update_draft PATCH /agents/{id}/draft Save only the supplied settings to the private draft. Arrays replace. Does not publish.
+        update_draft PATCH /agents/{id}/draft Save only the supplied settings to the private draft. Arrays replace. Use limits.warnAt, tokenWarningBudget, hostedDailyMonitorOnly (host history) and managedDailyMonitorOnly (Blabbo history) under limits. Enable managedDailyMonitorOnly alone after review. Extra turns can cost more and exhaust widget capacity. Does not publish.
         publish_agent POST /agents/{id}/publish Publish the entire reviewed draft, including knowledge approvals and tools. Preserves enabled state.
         discard_draft POST /agents/{id}/discard Discard all unpublished edits.
         duplicate_agent POST /agents/{id}/duplicate Duplicate an agent.

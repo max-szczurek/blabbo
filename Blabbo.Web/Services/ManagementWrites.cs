@@ -98,7 +98,12 @@ internal static class ManagementWrites
                 {
                     using var doc = JsonDocument.Parse(body.GetBuffer().AsMemory(0, (int)body.Length),
                         new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
-                    input = AgentSettingsPatch.Apply(working == null ? new AgentInput() : AgentService.ToInput(working), doc.RootElement);
+                    var current = working == null ? new AgentInput() : AgentService.ToInput(working);
+                    input = AgentSettingsPatch.Apply(current, doc.RootElement);
+                    if (input.Limits.ManagedDailyMonitorOnly && !current.Limits.ManagedDailyMonitorOnly &&
+                        (working == null || doc.RootElement.EnumerateObject().Count() != 1 ||
+                         doc.RootElement.GetProperty("limits").EnumerateObject().Count() != 1))
+                        return Error(400, "review_managed_overage_separately");
                 }
                 catch (JsonException) { return Error(400, "invalid_settings"); }
                 result = working == null ? await drafts.CreateAsync(owner, input, ct)

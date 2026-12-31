@@ -1094,7 +1094,7 @@ public sealed partial class ManagementWriteTests
         Assert.AreEqual(original, await Request(200, auth, cookie, own.Id, inspect: true));
         await Decide(proposal.GetProperty("id").GetGuid(), true, 200);
         var saved = JsonDocument.Parse(await Request(200, auth, cookie, own.Id, inspect: true)).RootElement.GetProperty("settings");
-        Assert.AreEqual(36, saved.GetArrayLength());
+        Assert.AreEqual(40, saved.GetArrayLength());
         foreach (var change in changes.EnumerateArray())
         {
             var label = change.GetProperty("field").GetString();
@@ -1104,6 +1104,15 @@ public sealed partial class ManagementWriteTests
         Assert.AreEqual("private instruction", (await db.Agents.AsNoTracking().SingleAsync(x => x.Id == own.Id)).SystemPrompt);
         gateway.Script = (_, _) => Propose("""{"limits.attachments.maxFiles":9,"origins":["https://example.org"]}""");
         StringAssert.Contains(await Request(200, auth, cookie, own.Id), "No changes saved");
+        gateway.Script = (_, _) => Propose("""{"limits.managedDailyMonitorOnly":true,"limits.warnAt":75}""");
+        StringAssert.Contains(await Request(200, auth, cookie, own.Id), "No changes saved");
+        gateway.Script = (_, _) => Propose("""{"limits.managedDailyMonitorOnly":true}""");
+        await Request(200, auth, cookie, own.Id);
+        var policy = JsonDocument.Parse(await Request(200, auth, cookie)).RootElement.GetProperty("proposal");
+        StringAssert.Contains(policy.GetProperty("changes")[0].GetProperty("field").GetString()!, "shared widget allowance");
+        Assert.IsFalse(AgentLimits.FromJson((await db.Agents.AsNoTracking().SingleAsync(x => x.Id == draft.Id)).LimitsJson).ManagedDailyMonitorOnly);
+        await Decide(policy.GetProperty("id").GetGuid(), true, 200);
+        Assert.IsTrue(AgentLimits.FromJson((await db.Agents.AsNoTracking().SingleAsync(x => x.Id == draft.Id)).LimitsJson).ManagedDailyMonitorOnly);
         var calls = gateway.Requests.Count;
         a.Status = "Suspended";
         await db.SaveChangesAsync();

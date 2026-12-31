@@ -101,6 +101,9 @@ internal sealed class AgentDiagnostics
             if (used >= limits.TurnsPerDay && agent == working) fixes["model"] = "Review the exhausted daily turn budget.";
             if (agent == root)
                 Add("Limits", $"{label}: {used}/{limits.TurnsPerDay} daily turns used (UTC). " +
+                    $"Host history is {(limits.HostedDailyMonitorOnly ? "monitor only" : "capped")}. " +
+                    $"Blabbo-managed history is {(limits.ManagedDailyMonitorOnly ? "monitor only" : "capped")}. " +
+                    "Hosted turns count toward the widget cap. Hourly limits apply per server instance. " +
                     (used >= limits.TurnsPerDay ? "Daily limit reached. Wait for midnight UTC or review the daily cap." :
                     $"Hourly caps are {limits.TurnsPerSessionPerHour} per session and {limits.TurnsPerIpPerHour} per IP. Hourly usage was not checked."));
             if (!knowledge) continue;

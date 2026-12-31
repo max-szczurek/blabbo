@@ -20,6 +20,14 @@ public sealed class AgentAlerts(IConfiguration config, ILogger<AgentAlerts> logg
         int.TryParse(config["AgentAlerts:"+key],out var n) ? Math.Clamp(n,1,max) : fallback;
     public TimeSpan QuietPeriod => TimeSpan.FromMinutes(Setting("RecoveryMinutes",5,1440));
 
+    private readonly HashSet<Guid> pilots = (config["AgentAlerts:ExpandedAgentIds"] ?? "").Split(',')
+        .Select(s => Guid.TryParse(s, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToHashSet();
+
+    public void ReportExpanded(Guid agent, string resource, long value, long capacity, int warning)
+    {
+        if (pilots.Contains(agent)) Report(agent, resource, value, capacity, warning);
+    }
+
     public void Report(Guid agent,string resource,long value,long capacity,int warning)
     {
         if (resource=="rejection-burst")
@@ -83,6 +91,45 @@ public sealed class AgentAlerts(IConfiguration config, ILogger<AgentAlerts> logg
         return signal;
     }
 
+    // Advance history in the same transaction as the revision fence. A daily
+    // scanner reading the same counter again is not another occurrence.
+    private static bool Track(BlabboDbContext db, Dictionary<Guid,AgentIncident> active, Guid owner,
+        AgentAlertState state, Signal signal, Signal? transition)
+    {
+        var now = signal.Utc.UtcDateTime;
+        var current = state.IncidentId is Guid id ? active.GetValueOrDefault(id) : null;
+        if (current != null && (current.AccountId != owner || current.AgentId != signal.Agent ||
+            current.Resource != signal.Resource)) return false;
+        if (transition is { Level: 0 })
+        {
+            if (current == null) return false;
+            current.RecoveredUtc = now;
+            state.IncidentId = null;
+            return true;
+        }
+        if (transition != null)
+        {
+            var burst = signal.Resource == "rejection-burst";
+            var incident = new AgentIncident
+            {
+                AccountId = owner, AgentId = signal.Agent, Resource = signal.Resource,
+                Level = transition.Level, Capacity = transition.Capacity, Peak = transition.Value,
+                FirstUtc = burst ? JsonSerializer.Deserialize<DateTime[]>(state.Events)!.Min() : now,
+                LastUtc = state.LastUtc, Occurrences = burst ? transition.Value : 1
+            };
+            db.Add(incident);
+            active.Add(incident.Id, incident);
+            state.IncidentId = incident.Id;
+            return true;
+        }
+        if (current == null || signal.Level == 0 || state.Level == 0 ||
+            signal.Resource is "daily-turns" or "daily-tokens") return false;
+        current.LastUtc = state.LastUtc;
+        current.Peak = Math.Max(current.Peak, signal.Value);
+        current.Occurrences++;
+        return true;
+    }
+
     // Persist before emitting. A competing worker losing a revision race must
     // re-read the winner's state and re-evaluate this batch.
     public async Task<List<Signal>> Record(IReadOnlyList<Signal> batch,CancellationToken ct)
@@ -94,6 +141,19 @@ public sealed class AgentAlerts(IConfiguration config, ILogger<AgentAlerts> logg
             var ids=batch.Select(x=>x.Agent).Distinct().ToArray();
             var states=await db.Set<AgentAlertState>().Where(x=>ids.Contains(x.AgentId))
                 .ToDictionaryAsync(x=>(x.AgentId,x.Resource),ct);
+            var selected = ids.Where(pilots.Contains).ToArray();
+            var owners = new Dictionary<Guid, Guid>();
+            var active = new Dictionary<Guid, AgentIncident>();
+            if (selected.Length > 0)
+            {
+                owners = await db.Agents.AsNoTracking().Where(a => selected.Contains(a.Id) && a.DeletedUtc == null)
+                    .ToDictionaryAsync(a => a.Id, a => a.AccountId, ct);
+                var open = states.Values.Where(s => owners.ContainsKey(s.AgentId) && s.IncidentId.HasValue)
+                    .Select(s => s.IncidentId!.Value).ToArray();
+                if (open.Length > 0)
+                    active = await db.Set<AgentIncident>().Where(i => open.Contains(i.Id) && selected.Contains(i.AgentId))
+                        .ToDictionaryAsync(i => i.Id, ct);
+            }
             var emitted=new List<Signal>();
             foreach (var signal in batch)
             {
@@ -106,8 +166,13 @@ public sealed class AgentAlerts(IConfiguration config, ILogger<AgentAlerts> logg
                     states.Add(key,state);
                 }
                 var before=(state.Level,state.LastUtc,state.Events);
-                if (Observe(state,signal) is { } notification) emitted.Add(notification);
-                if (before!=(state.Level,state.LastUtc,state.Events)) state.Revision=Guid.NewGuid();
+                var notification = Observe(state,signal);
+                if (notification != null) emitted.Add(notification);
+                var changed = before != (state.Level,state.LastUtc,state.Events);
+                var tracked = owners.TryGetValue(signal.Agent, out var account) &&
+                    (signal.Resource == "rejection-burst" ? changed : signal.Utc.UtcDateTime >= before.LastUtc) &&
+                    Track(db, active, account, state, signal, notification);
+                if (changed || tracked) state.Revision=Guid.NewGuid();
             }
             try
             {
@@ -181,7 +246,7 @@ public sealed class DailyAgentMonitor(IServiceScopeFactory scopes, AgentAlerts a
                 var day=DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
                 var rows=from u in db.UsageDailies.AsNoTracking()
                          join a in db.Agents on u.AgentId equals a.Id
-                         where u.DateUtc==day && a.AccountId==u.AccountId
+                         where u.DateUtc==day && a.AccountId==u.AccountId && a.DeletedUtc==null
                          select new { a.Id,a.LimitsJson,u.Turns,u.InputTokens,u.OutputTokens };
                 await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(ct))
                 {
@@ -189,6 +254,8 @@ public sealed class DailyAgentMonitor(IServiceScopeFactory scopes, AgentAlerts a
                     alerts.Report(row.Id,"daily-turns",row.Turns,limits.TurnsPerDay,limits.WarnAt);
                     alerts.Report(row.Id,"daily-tokens",row.InputTokens+row.OutputTokens,limits.TokenWarningBudget,limits.WarnAt);
                 }
+                var expiry = clock.GetUtcNow().UtcDateTime.AddDays(-30);
+                await db.Set<AgentIncident>().Where(i => i.LastUtc < expiry).Take(500).ExecuteDeleteAsync(ct);
                 var cutoff=clock.GetUtcNow().UtcDateTime-alerts.QuietPeriod;
                 var incidents=db.Set<AgentAlertState>().AsNoTracking()
                     .Where(x=>x.Resource=="provider-busy" && x.Level>0 && x.LastUtc<=cutoff)

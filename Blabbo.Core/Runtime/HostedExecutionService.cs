@@ -48,6 +48,7 @@ public sealed class HostedExecutionService(
             traceId ?? Guid.CreateVersion7(), "Host-managed") : null;
         var meter = new TurnUsage(receipt =>
         {
+            if (receipt.Busy) signals?.ReportExpanded(agent.Id, "provider-busy", 1, 1, 100);
             trace?.Record(receipt);
             if (includeUsage) pending.Enqueue(receipt);
         });

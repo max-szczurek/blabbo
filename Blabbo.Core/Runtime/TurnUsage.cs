@@ -5,6 +5,7 @@ public sealed record ModelUsageReceipt(int Round, string? Model, int Input, int 
     int Write5m, int Write1h, bool Complete, bool Retried)
 {
     // Internal only. Keep the hosted usage event contract unchanged.
+    internal bool Busy { get; init; }
     internal string? Stop { get; init; }
 }
 
