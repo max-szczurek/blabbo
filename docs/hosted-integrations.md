@@ -183,3 +183,32 @@ For legacy stored chats, set `Blabbo__HostedChat__HistoryMode=ReadOnly` after mo
 The widget always enforces the UTC daily limit. Under `limits`, `hostedDailyMonitorOnly` controls host-managed history and `managedDailyMonitorOnly` controls Blabbo-managed hosted history. Both default to false. Extra turns can increase costs and count toward the widget limit. Hourly limits remain enforced per server instance. `warnAt` defaults to 80 percent. `tokenWarningBudget` defaults to zero, disabling that warning.
 
 To enable extra Blabbo-managed turns, review the shared allowance and submit only `{"limits":{"managedDailyMonitorOnly":true}}` in a separate draft PATCH or MCP `update_draft` call against the current revision. Combined opt-ins and opt-ins during creation are rejected. Review the draft and publish separately. Set the field to false and republish to enforce the limit again.
+
+## Visitor feedback
+
+An enrolled agent's owner can turn this on in Analytics. Both hosted integration modes support optional ratings. Keep the integration key and the user and workspace headers on your backend. Bind each returned reference to the signed-in user, workspace, integration and displayed reply. Verify membership again on every vote. Never trust client-supplied identity headers.
+
+| History mode | Stream to read | Reference |
+| --- | --- | --- |
+| Host application | `POST /turns` | Read `feedbackId` on the final `done` event. Store it alongside your local reply ID. |
+| Blabbo | `POST /conversations/{id}/turns` | Read `feedbackId` on the final `done` event. Keep the reference for the matching reply in your application. |
+
+All paths above are relative to `/api/hosted-integrations/v1/{integrationId}`. The optional field can be absent. Hide rating controls then. Never substitute a trace ID. The older single-host routes do not issue these references.
+
+Show a notice before submission. Ratings and optional comments are visible to the workspace owner, expire 30 days after the reply, and should contain no private details. Limit comments to 500 characters. Use the same endpoint for both modes, with the original authenticated user and workspace.
+
+```sh
+# Host application history, with a comment
+curl -i -X POST "https://blabbo.dev/api/hosted-integrations/v1/$INTEGRATION_ID/feedback/$FEEDBACK_ID" \
+  -H "Authorization: Bearer $INTEGRATION_KEY" \
+  -H "X-Blabbo-User: $HOST_USER_UUID" -H "X-Blabbo-Workspace: $HOST_WORKSPACE_UUID" \
+  -H 'Content-Type: application/json' -d '{"rating":"down","comment":"Please include the return window."}'
+
+# Blabbo-managed history, using the reference from that conversation's done event
+curl -i -X POST "https://blabbo.dev/api/hosted-integrations/v1/$INTEGRATION_ID/feedback/$FEEDBACK_ID" \
+  -H "Authorization: Bearer $INTEGRATION_KEY" \
+  -H "X-Blabbo-User: $HOST_USER_UUID" -H "X-Blabbo-Workspace: $HOST_WORKSPACE_UUID" \
+  -H 'Content-Type: application/json' -d '{"rating":"up"}'
+```
+
+Send only `rating` and an optional `comment`. A new vote replaces the previous vote. An omitted or null comment leaves existing text unchanged, an empty string clears it, and `{"rating":"remove"}` clears both. No transcript, tool token or page context is needed. A successful write returns 204. Handle 400 for malformed input, 401 for invalid authentication, 404 for unavailable or expired references, 413 for oversized requests and 429 for rapid submissions. Avoid automatic retries on 429. The request body is limited to 4 KiB.

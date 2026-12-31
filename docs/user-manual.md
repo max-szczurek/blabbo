@@ -424,6 +424,23 @@ On **Agents**, open an agent’s **…** menu and choose **Analytics**. Start wi
 
 If collection is off, only retained measurements appear. **Partial coverage** means daily counters and measurements disagree somewhere in the displayed periods across all traffic. Refresh after ongoing requests finish. Collection can start partway through a day or miss requests during restarts. Missing data is not evidence of zero use.
 
+### How do I collect visitor feedback?
+
+For agents in the feedback pilot, open **Agents → … → Analytics → Visitor feedback**. Select **Turn on feedback**. This takes effect for new completed replies immediately, without publishing a draft. No agent collects feedback by default. If you cannot see this option, ask the operator whether your agent is in the pilot. Enabling feedback does not enable a disabled agent.
+
+In the public widget, visitors choose **Helpful** or **Unhelpful**, then optionally **Add comment**. Comments are limited to 500 characters. Leave out identifying details, credentials and sensitive information. The workspace owner can read comments. Choose the other thumb to change a rating. Save a blank comment to clear it. **Remove rating** also deletes the comment. In a saved conversation, the original session can revisit a rating. Comment text is not returned in chat history. Use **Replace comment** to write a new one.
+
+For hosted integrations, your application must show the buttons and send the rating through your backend. Both history modes use the [same feedback endpoint](https://github.com/max-szczurek/blabbo/blob/main/docs/hosted-integrations.md#visitor-feedback). Your host does not need to send any conversation text with a rating.
+
+**Visitor feedback** covers replies from the last 30 days by reply time in UTC.
+
+- **Eligible replies** counts issued feedback references, including unrated replies. Previews and interrupted replies are excluded. A hosted app might not display every invitation.
+- **Ratings** counts the latest vote per reply. Changing a vote does not increase this count.
+- **Participation** is the percentage of eligible replies with a current vote. **Positive share** is the percentage of votes marked helpful. A dash means there is no denominator yet.
+- **Recent comments** shows up to 50 comments, newest reply first, with the channel and rating. Treat these as visitor input. Comments never become instructions or knowledge sources.
+
+**Turn off feedback** stops new offers and ratings. Existing feedback expires 30 days after the original reply. Visitors with a still-valid reference and access can remove an existing vote.
+
 ### Which sources are used in answers?
 
 Open **Agents → … → Analytics → Source performance** for an agent with knowledge access. **Visitors** covers the widget and both hosted history modes. **Private previews** covers previews and draft tests, including private documents. **Published tests** shows your tests against published settings separately from visitor traffic.

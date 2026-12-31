@@ -223,6 +223,9 @@ public static class HostedChatEndpoints
                             _ => null
                         };
                         if (item is null || ended) continue;
+                        if (item.Type == "done" && VisitorFeedback.Completed(message.Data))
+                            item = item with { FeedbackId = await context.RequestServices.GetRequiredService<VisitorFeedback>()
+                                .OfferAsync(context, conversation.Id) };
                         await emit(item, token);
                         ended = item.Type is "done" or "error";
                     }

@@ -40,6 +40,7 @@ public static class WidgetEndpoints
         app.MapPost("/api/widget/v1/agents/{agentId:guid}/sessions", CreateSessionAsync).AllowAnonymous();
 
         var api = app.MapGroup("/api/widget/v1").RequireAuthorization(VisitorAuth.Policy);
+        VisitorFeedback.Map(api);
         AccountHelp.Map(api);
         api.MapGet("/conversations", ListConversationsAsync);
         api.MapPost("/conversations", CreateConversationAsync);
@@ -207,7 +208,12 @@ public static class WidgetEndpoints
     {
         var c = await conversations.GetOwnedAsync(ctx.Session(), id, ct);
         if (c == null) return Results.NotFound();
-        return Results.Json(new { messages = await conversations.MessagesAsync(c, ct), pendingApprovals = await approvals.PendingAsync(c, ct) }, Json);
+        var messages = await conversations.MessagesAsync(c, ct);
+        var pendingApprovals = await approvals.PendingAsync(c, ct);
+        var feedback = await ctx.RequestServices.GetRequiredService<VisitorFeedback>().RestoreAsync(ctx, id, ct);
+        if (feedback.Count == 0) return Results.Json(new { messages, pendingApprovals }, Json);
+        ctx.Response.Headers.CacheControl = "no-store";
+        return Results.Json(new { messages, pendingApprovals, feedback }, Json);
     }
 
     private static async Task<IResult> CancelAsync(Guid id, HttpContext ctx, IConversationService conversations, ActiveTurnRegistry registry, CancellationToken ct)
@@ -232,7 +238,7 @@ public static class WidgetEndpoints
             PreviewOwnerUserId: ctx.PreviewOwner(), StreamKnowledgeSections: body?.StreamKnowledgeSections == true), ct);
         if (prepared.Rejection is { } rej) return ErrorJson(rej.Status, rej.Code, rej.Message);
 
-        return await StreamAsync(prepared.Handle!, ctx);
+        return await StreamAsync(prepared.Handle!, ctx, conversation.Id);
     }
 
     private static async Task<IResult> ApprovalAsync(
@@ -248,10 +254,10 @@ public static class WidgetEndpoints
         var prepared = await turns.PrepareApprovalAsync(new TurnRequest(agent, session, conversation, "", null, ctx.Connection.RemoteIpAddress?.ToString()), toolExecutionId, body?.Approve ?? false, ct);
         if (prepared.Rejection is { } rej)
             return rej.Code == "already_decided" ? Results.Json(new { status = rej.Message, code = rej.Code }, Json) : ErrorJson(rej.Status, rej.Code, rej.Message);
-        return await StreamAsync(prepared.Handle!, ctx);
+        return await StreamAsync(prepared.Handle!, ctx, conversation.Id);
     }
 
-    private static async Task<IResult> StreamAsync(TurnHandle handle, HttpContext ctx)
+    private static async Task<IResult> StreamAsync(TurnHandle handle, HttpContext ctx, Guid conversationId)
     {
         ctx.Response.Headers["X-Blabbo-Trace-Id"] = handle.TraceId.ToString();
         ctx.RequestAborted.Register(handle.Cancel);
@@ -284,7 +290,13 @@ public static class WidgetEndpoints
                 continue;
             }
             while (reader.TryRead(out var ev))
+            {
+                if (alive && ev.Name == "message.completed" && VisitorFeedback.Completed(ev.Data)
+                    && ev.Data["messageId"] is JsonValue value && value.TryGetValue<Guid>(out var messageId)
+                    && await ctx.RequestServices.GetRequiredService<VisitorFeedback>().OfferAsync(ctx, conversationId, messageId) is Guid id)
+                    ev.Data["feedbackId"] = id;
                 await WriteAsync($"event: {ev.Name}\ndata: {ev.Data.ToJsonString()}\n\n");
+            }
         }
         await handle.Completion;
         return Results.Empty;

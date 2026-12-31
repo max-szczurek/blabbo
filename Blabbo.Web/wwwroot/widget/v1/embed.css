@@ -171,3 +171,11 @@ body { font: 14px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans
 .plan-change { border-left: 3px solid var(--border); padding: 4px 8px; }
 .plan-change[data-action=Reopen], .plan-change[data-action=Add] { border-color: var(--primary); }
 .plan-panel.revision button:first-of-type { background: var(--primary); color: var(--on-primary); font-weight: 600; }
+
+.feedback { align-self: flex-start; max-width: 100%; color: var(--muted); font-size: 13px; }
+.feedback-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.feedback button { cursor: pointer; padding: 5px 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--fg); }
+.feedback button[aria-pressed=true] { border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); background: var(--inset); }
+.feedback button:disabled { cursor: wait; opacity: .7; }
+.feedback-editor textarea { display: block; width: 100%; resize: vertical; padding: 8px; background: var(--bg); color: var(--fg); border-radius: 8px; border: 1px solid var(--border); margin-bottom: 6px; }
+.feedback-editor button + button { margin-left: 6px; }
