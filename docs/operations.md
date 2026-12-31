@@ -196,4 +196,26 @@ The agent editor sets the warning percentage (80 by default), daily token notifi
 
 Set AgentAlerts__Webhook to a trusted operator-managed HTTPS receiver. Keep this endpoint in secret configuration. Without it the service logs warnings only. The payload contains agent ID, resource, current value, capacity, threshold percentage and UTC timestamp. Use the receiver to route messages to authorized recipients. No prompt, shopper identity, workspace secret or provider credential is sent. Redirects are disabled.
 
-Hourly capacity observations run per instance. SQL daily totals are checked every minute. Daily token totals use UsageDaily input and output tokens. Provider busy signals are reactive. They do not estimate unused vendor quota. The second threshold is always 100%. AgentAlerts__CooldownMinutes controls suppression per instance, agent, resource and threshold (60 minutes by default). Ongoing conditions may remind after cooldown. Delivery uses a bounded in-memory queue with three attempts. Restart can repeat or lose notifications. Deduplicate on the receiver when running multiple instances.
+Migration 0037 stores one alert-state row per agent and resource. Daily turn and token totals are scanned once per minute. Only a higher threshold produces a notification in the same UTC day. A first observation at 100% only produces the 100% notification. Session and user limits still run per worker. Hourly alert state resets after one hour without a threshold observation.
+
+| App setting | Default | Purpose |
+| --- | ---: | --- |
+| `AgentAlerts__RejectionThreshold` | 5 | New rejected turns needed to open an incident (1–10000) |
+| `AgentAlerts__RejectionWindowMinutes` | 5 | Rolling interval per agent (1–1440 minutes) |
+| `AgentAlerts__RecoveryMinutes` | 5 | Quiet interval after the last provider busy response (1–1440 minutes) |
+
+A rejection alert can fire again after the count falls below threshold and new rejections cross it again. Historical daily rejection totals are never replayed. Provider throttling opens one incident per agent and sends a recovery signal (level zero) after the quiet interval on the next scan. Recovery means no new busy responses were observed. No synthetic traffic is sent.
+
+The former cooldown setting is no longer used. The service commits alert state before delivery to suppress duplicates after restart. Input and webhook queues are bounded and in memory. Abrupt shutdown may lose unprocessed events or pending deliveries. HTTPS delivery has three attempts. Monitor delivery warnings.
+
+### Azure Monitor
+
+The queries in `scripts/monitoring` use the production App Service resource ID in place of `{site}`. Use stateful log alerts with automatic resolution, evaluated every five minutes. Azure controls email recovery timing separately from the webhook quiet interval.
+
+| Rule | Severity | Window and dimensions |
+| --- | --- | --- |
+| warning | 2 | 10 minutes, query range override P1D, split by agent, resource and threshold |
+| provider | 2 | Five minutes, app-wide provider throttling, automatic resolution |
+| critical | 1 | 10 minutes, 20 combined failed requests or failures in five distinct minutes |
+
+Use row count greater than zero for all three rules. The critical rule counts raw operational events across agents. The warning rule ignores the legacy daily rejection reminder and deduplicates daily allowance logs across the UTC day. The provider rule uses request failure logs to keep the incident open during continued throttling. A substantial incident can trigger both a provider warning and a critical alert.

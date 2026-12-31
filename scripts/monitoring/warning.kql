@@ -1,0 +1,13 @@
+AppServiceConsoleLogs
+| where _ResourceId =~ '{site}' and TimeGenerated >= startofday(now())
+| where ResultDescription contains ' reached ' or ResultDescription contains 'notification delivery failed'
+    or ResultDescription contains 'alert queue full'
+| extend agent = extract(@"Agent ([a-fA-F0-9-]+) ",1,ResultDescription),
+    metric = extract(@" ([a-z-]+) reached ",1,ResultDescription),
+    threshold = extract(@" reached ([0-9]+)%",1,ResultDescription)
+| where metric !in ('daily-rejections','provider-busy')
+| extend resource=iff(isempty(metric),'notification-health',metric),
+    bucket=iff(metric in ('daily-turns','daily-tokens'),startofday(TimeGenerated),TimeGenerated)
+| summarize TimeGenerated=min(TimeGenerated) by agent,resource,threshold,bucket
+| where TimeGenerated > ago(10m)
+| project TimeGenerated, agent=iff(isempty(agent),'service',agent), resource, threshold=iff(isempty(threshold),'error',threshold)
