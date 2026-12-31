@@ -36,12 +36,23 @@ public class AccountEmailTests
         StringAssert.Contains(root.GetProperty("content")[0].GetProperty("value").GetString()!,
             "https://staging.example.test/Account/Complete?purpose=register&token=test-token");
 
+        foreach (var (status,expected) in new[] {
+            (HttpStatusCode.TooManyRequests, EmailSubmission.Retry),
+            (HttpStatusCode.ServiceUnavailable, EmailSubmission.Retry),
+            (HttpStatusCode.Forbidden, EmailSubmission.Failed)
+        })
+        {
+            handler.Status = status;
+            Assert.AreEqual(expected,await mail.SubmitAsync("user@example.test","test","test",null,null,default));
+        }
+
         config["BLABBO_PUBLIC_BASE_URL"] = "http://staging.example.test";
         Assert.IsFalse(mail.Available);
     }
 
     private sealed class CaptureRequest : HttpMessageHandler
     {
+        public HttpStatusCode Status { get; set; } = HttpStatusCode.Accepted;
         public string? Url { get; private set; }
         public string? Authorization { get; private set; }
         public string? Body { get; private set; }
@@ -51,7 +62,7 @@ public class AccountEmailTests
             Url = request.RequestUri?.AbsoluteUri;
             Authorization = request.Headers.Authorization?.ToString();
             Body = await request.Content!.ReadAsStringAsync(cancellationToken);
-            return new HttpResponseMessage(HttpStatusCode.Accepted);
+            return new HttpResponseMessage(Status);
         }
     }
 }

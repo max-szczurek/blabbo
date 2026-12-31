@@ -18,6 +18,10 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
+builder.Services.AddSingleton<OwnerAlertOptions>();
+builder.Services.AddScoped<OwnerAlerts>();
+builder.Services.AddScoped<OwnerAlertQueue>();
+builder.Services.AddHostedService<OwnerAlertWorker>();
 builder.Services.AddSingleton<AgentAlerts>();
 builder.Services.AddSingleton<IAgentSignals>(sp=>sp.GetRequiredService<AgentAlerts>());
 builder.Services.AddHostedService(sp=>sp.GetRequiredService<AgentAlerts>());

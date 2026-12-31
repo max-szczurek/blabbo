@@ -77,7 +77,10 @@
                 }
             </div>
         }
-        <h2>Today’s shared allowance</h2>
+        <div class="row-between">
+            <h2>Today’s shared allowance</h2>
+            @if (Model.ShowAlerts) { <a href="/Agents/Alerts/@Model.Id">Email alerts</a> }
+        </div>
         <div class="analytics-pair">
             <section class="metric">
                 <strong>@used.ToString("N0") / @Model.Limits.TurnsPerDay.ToString("N0") turns</strong>
