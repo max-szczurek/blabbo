@@ -24,6 +24,7 @@ public class WidgetTests
     {
         public string Email = TestDb.NewTestEmail();
         public string Secret = WebHelpers.NewSecret();
+        public MetricSink Metrics = new();
         public FakeClaudeGateway Claude = new();
         public AppFactory Factory = null!;
         public HttpClient Owner = null!;
@@ -46,6 +47,7 @@ public class WidgetTests
                 services.AddSingleton<IAnthropicModelsClient>(new FakeModelsClient());
                 services.RemoveAll<IClaudeGateway>();
                 services.AddSingleton<IClaudeGateway>(e.Claude);
+                services.AddSingleton<ITurnMetrics>(e.Metrics);
             });
 
             e.Owner = e.Factory.NewClient();
@@ -193,6 +195,7 @@ public class WidgetTests
 
         var done = events.Single(e => e.Name == "message.completed");
         Assert.AreEqual("cancelled", done.Data["stopReason"]!.GetValue<string>());
+        Assert.AreEqual("cancelled", env.Metrics.Rows.Single().Outcome);
         Assert.IsTrue(env.Claude.UpstreamCancelled, "upstream request was cancelled");
         CollectionAssert.AreEqual(new[] { "user:first", "assistant:Hel[incomplete]" }, await MessageTextsAsync(c, conv));
 
@@ -332,6 +335,8 @@ public class WidgetTests
         Assert.AreEqual(HttpStatusCode.TooManyRequests, daily.StatusCode);
         StringAssert.Contains(await daily.Content.ReadAsStringAsync(), "daily_limit");
         Assert.AreEqual(40, env.Claude.Requests.Count);
+        Assert.AreEqual(40, env.Metrics.Rows.Sum(r => r.Accepted));
+        Assert.AreEqual(2, env.Metrics.Rows.Sum(r => r.QuotaRejected));
 
         var third = await env.SessionAsync();
         var tooLong = await TurnAsync(third, await NewConversationAsync(third), new string('a', 4001));
@@ -365,6 +370,8 @@ public class WidgetTests
         var events = await ReadAllAsync(retry);
         Assert.AreEqual("message.completed", events[^2].Name);
         Assert.AreEqual("done", events[^1].Name);
+        Assert.AreEqual(2, env.Metrics.Rows.Sum(r => r.Accepted));
+        Assert.AreEqual("turn_in_progress", env.Metrics.Rows.Single(r => r.Accepted == 0).Outcome);
         CollectionAssert.AreEqual(new[] { "user:slow", "assistant:Hello", "user:now ok", "assistant:fine" },
             await MessageTextsAsync(c, conv));
     }
@@ -406,6 +413,8 @@ public class WidgetTests
         var err = events.Single(e => e.Name == "error");
         Assert.AreEqual("agent_unavailable", err.Data["code"]!.GetValue<string>());
         Assert.IsFalse(err.ToString()!.Contains("401"));
+        Assert.AreEqual("agent_unavailable", env.Metrics.Rows.Single().Outcome);
+        Assert.AreEqual(1, env.Metrics.Rows.Single().Accepted);
 
         using var scope = env.Factory.Services.CreateScope();
         var cred = await scope.ServiceProvider.GetRequiredService<IAnthropicCredentialService>().GetActiveAsync(env.AccountId);

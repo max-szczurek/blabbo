@@ -29,20 +29,20 @@ public static class HostedExecutionEndpoints
         var hosted = ctx.Hosted();
         var messages = body.Messages;
         if (body.ThreadId == Guid.Empty || body.Continuation != null &&
-            (body.ThreadId == null || body.Continuation.Length > 16384)) return Results.BadRequest();
+            (body.ThreadId == null || body.Continuation.Length > 16384)) return hosted.InvalidTurn(ctx, "host", Results.BadRequest());
         if (messages is not { Length: > 0 and <= HostedExecutionService.MaxMessages } ||
             messages.Any(m => m is null || m.Role is not ("user" or "assistant") || string.IsNullOrWhiteSpace(m.Text)
                 || m.Text.Length > HostedExecutionService.MaxContextLength) ||
             messages.Sum(m => m.Text.Length) > HostedExecutionService.MaxContextLength ||
             messages[^1].Role != "user" ||
             messages[^1].Text.Length > AgentLimits.FromJson(hosted.Agent.LimitsJson).MaxMessageChars)
-            return Results.BadRequest();
+            return hosted.InvalidTurn(ctx, "host", Results.BadRequest());
 
         if (!HostedPageContext.TryRead(body.PageContext, hosted.Integration?.PageContextEnabled == true, out var pageContext))
-            return Results.BadRequest(new { error = "Invalid page context." });
+            return hosted.InvalidTurn(ctx, "host", Results.BadRequest(new { error = "Invalid page context." }));
 
         var (tools, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(ctx, ct, body.AllowedMcpTools);
-        if (error is not null) return error;
+        if (error is not null) return hosted.InvalidTurn(ctx, "host", error);
         var traceId = Guid.CreateVersion7();
         ctx.Response.Headers["X-Blabbo-Trace-Id"] = traceId.ToString();
         return await StreamAsync(ctx, (emit, cancellation) =>

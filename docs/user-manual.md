@@ -460,6 +460,14 @@ Consume `text/event-stream`. Ignore keep-alive comment lines. Treat `status` as 
 
 Open **Agents → More actions → Conversations** (formerly Transcripts). Pick a conversation to see stored messages and **Tool executions** with the exposed tool name, status, time, duration and available input or result details. Preview conversations have a badge. Cross-check errors against the agent's published settings and tool service logs. Host-owned histories are retained by the host application. For managed history, access depends on the conversation scope. A fresh widget chat or clearing browser storage may open a new session without deleting prior server-side data.
 
+### How turns are counted
+
+A turn counts against the daily limit once Blabbo reserves it. If the model fails or you stop the response afterward, that reservation still counts. A rejection before reservation, such as sending another message while a response is in progress, uses no turn. A model retry or resuming a tool approval can use more tokens without consuming another turn.
+
+For selected agents, Blabbo measures usage and timing separately for the widget, Blabbo-managed hosted history and host-managed history. Preview, owner tests, saved regression runs and Blabbo Help activity are labeled separately from visitor questions. Published tests can consume the published agent’s allowance. Draft tests use the draft’s counters. Daily limits reset at midnight UTC.
+
+These measurements can run with response diagnostics turned off. They contain counts, outcomes and timing ranges. They exclude chat text, external user identifiers and tool contents. The daily usage counters continue to determine quota even if measurements are delayed or missing.
+
 ### Inspect response diagnostics
 
 Open a conversation and expand **Response diagnostics** below a reply. For example, ask “Can you summarize the privacy policy?” and follow with “In twice as many words.” Check whether the second request says **Expand previous answer**, whether a prior answer was included and whether the answer cited a source. First text measures time from execution start to the first answer text or verified section, excluding admission checks and network delivery. The timeline shows elapsed time per stage. A retry can explain extra latency or token usage. Citations show evidence was used and do not guarantee correctness.

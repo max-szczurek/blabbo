@@ -195,6 +195,14 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
 
         await db.Agents.Where(a => a.DraftOfId == agentId && a.AccountId == accountId && a.DeletedUtc == null)
             .ExecuteUpdateAsync(update => update.SetProperty(a => a.DeletedUtc, now), ct);
+        // These aggregate tables exist only in the SQL Server migration.
+        if (db.Database.IsSqlServer())
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                DELETE dbo.TurnMetricReceipt WHERE AccountId={accountId} AND RootId={agentId};
+                DELETE dbo.TurnMetricDaily WHERE AccountId={accountId} AND RootId={agentId};
+                """, ct);
+        }
         await db.RegressionCases.Where(t => t.AccountId == accountId && t.AgentId == agentId).ExecuteDeleteAsync(ct);
         await db.HelpWorkflows.Where(w => w.AccountId == accountId && w.AgentId == agentId).ExecuteDeleteAsync(ct);
         await db.AgentKnowledgeLibraries.Where(a => a.AccountId == accountId

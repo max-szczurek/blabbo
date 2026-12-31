@@ -48,6 +48,7 @@ public sealed partial class KnowledgePreviewTests
         var mcp = new KnowledgeMcp();
         var secret = WebHelpers.NewSecret();
         await using var budget = await KnowledgeTestBudget.ReserveAsync(a.Db);
+        var metrics = new MetricSink();
         await using var factory = new AppFactory("Staging", new()
         {
             ["BLABBO_DEV_LOGIN_SECRET"] = secret,
@@ -55,6 +56,7 @@ public sealed partial class KnowledgePreviewTests
             ["BLABBO_KEYVAULT_KEY_ID"] = "https://unused.invalid/keys/x"
         }, services =>
         {
+            services.AddSingleton<ITurnMetrics>(metrics);
             services.RemoveAll<IKeyWrapper>();
             services.AddSingleton<IKeyWrapper>(new LocalKeyWrapper());
             services.RemoveAll<IAnthropicModelsClient>();
@@ -179,6 +181,10 @@ public sealed partial class KnowledgePreviewTests
                 Assert.AreEqual(a.AccountId, row.AccountId);
                 var report = TraceReport.Read(row.Payload)!;
                 Assert.AreEqual(mode, report.Mode);
+                var surface = mode switch { "Widget" => "widget", "Blabbo-managed" => "managed", _ => "host" };
+                Assert.IsTrue(metrics.Rows.Any(m => m.Surface == surface && m.AccountId == a.AccountId &&
+                    m.RootId == agentA.Id && m.Accepted == 1 && m.Traffic == "visitor" &&
+                    m.Outcome == "grounded" && m.Calls > 0 && m.FirstBucket >= 0), mode);
                 Assert.AreEqual("grounded", report.Outcome);
                 Assert.IsTrue(report.Citations > 0 && report.Selected > 0 && report.Calls.Count > 0);
                 Assert.IsFalse(row.Payload.Contains("receiving", StringComparison.OrdinalIgnoreCase)

@@ -39,6 +39,15 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             help.HandleAsync(ctx, id, body.Text, includeText: body.IncludeText, question: body)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(32768));
     }
 
+    private sealed class HelpMeasurement(TurnSample? sample, StreamingContentAccumulator stream, CancellationToken ct) : IDisposable
+    {
+        public TurnSample? Sample => sample;
+        public string Outcome = "invalid_request";
+        public int Calls;
+        public void Dispose() => sample?.Finish(ct.IsCancellationRequested ? "cancelled" : Outcome,
+            stream.InputTokens, stream.OutputTokens, Calls);
+    }
+
     private async Task<IResult> HandleAsync(HttpContext ctx, Guid? id, string? text, Decision? decision = null, bool inspect = false, bool includeText = false, PlanRequest? plan = null, Question? question = null)
     {
         ctx.Response.Headers.CacheControl = "no-store";
@@ -119,39 +128,65 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             return Results.Ok(new { target.Name, target.HasPublished, hasDraft = draft != null,
                 settings = DraftProposal.Compare(published, AgentService.ToInput(draft ?? target), true) });
         }
+        var stream = new StreamingContentAccumulator();
+        using var measurement = new HelpMeasurement(TurnSample.Start(ctx.RequestServices.GetService<ITurnMetrics>(),
+            clock, site, "account", "help"), stream, ct);
         if (string.IsNullOrWhiteSpace(text) || text.Contains("ad_host_", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("blb_mgmt_", StringComparison.OrdinalIgnoreCase) || text.Contains("sk-ant-", StringComparison.OrdinalIgnoreCase) || text.Length > Math.Min(4000, limits.MaxMessageChars))
             return Results.BadRequest();
         var ip = ctx.Connection.RemoteIpAddress?.ToString();
         if (!limiter.TryAcquire($"s:{session.Id}", limits.TurnsPerSessionPerHour, TimeSpan.FromHours(1)) ||
             !limiter.TryAcquire($"i:{site.Id}:{ip}", limits.TurnsPerIpPerHour, TimeSpan.FromHours(1)))
+        {
+            measurement.Outcome = "rate_limited";
             return Results.StatusCode(429);
+        }
 
         var usage = ctx.RequestServices.GetRequiredService<IUsageService>();
         var access = await ctx.RequestServices.GetRequiredService<IAnthropicCredentialService>()
             .GetChatModelAccessAsync(site.AccountId, ct);
         if (access == null || !access.Catalog.Families.TryGetValue(ModelFamily.Haiku, out var model))
+        {
+            measurement.Outcome = "agent_unavailable";
             return Results.StatusCode(503);
+        }
         var gateway = ctx.RequestServices.GetRequiredService<IClaudeGateway>();
-        var stream = new StreamingContentAccumulator();
+        async Task<bool> Reserve()
+        {
+            measurement.Sample?.Reserving();
+            if (!await usage.TryReserveTurnAsync(site.AccountId, site.Id, limits.TurnsPerDay, ct))
+            {
+                measurement.Outcome = "daily_limit";
+                return false;
+            }
+            measurement.Sample?.Accepted();
+            measurement.Outcome = "internal_error";
+            return true;
+        }
         if (plan != null)
         {
-            if (!await usage.TryReserveTurnAsync(site.AccountId, site.Id, limits.TurnsPerDay, ct))
+            if (!await Reserve())
                 return Results.StatusCode(429);
             var suggestion = revising == null
                 ? HelpPlans.Suggestion(model.ModelId, site.MaxOutputTokens, text, creating, canUseKnowledge)
                 : HelpPlans.RevisionRequest(model.ModelId, site.MaxOutputTokens, revising, text, canUseKnowledge);
             try
             {
+                measurement.Calls++;
                 await foreach (var ev in gateway.StreamAsync(suggestion, access.Key, ct))
                 {
                     stream.Apply(ev);
                     if (stream.ErrorType != null) break;
                 }
                 if (revising != null)
-                    return await HelpPlans.ProposeAsync(entry, db, target, draft, revising, stream, assignments,
+                {
+                    var review = await HelpPlans.ProposeAsync(entry, db, target, draft, revising, stream, assignments,
                         canUseKnowledge, clock.GetUtcNow().UtcDateTime, ct);
+                    measurement.Outcome = review is IStatusCodeHttpResult { StatusCode: >= 400 } ? "invalid_plan" : "awaiting_approval";
+                    return review;
+                }
                 var steps = HelpPlans.Suggested(stream, creating, canUseKnowledge);
+                measurement.Outcome = steps == null ? "invalid_plan" : "answered";
                 return steps == null ? Results.UnprocessableEntity() : Results.Ok(new { steps });
             }
             catch (Exception) when (!ct.IsCancellationRequested) { return Results.StatusCode(503); }
@@ -163,10 +198,11 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             var report = await AgentDiagnostics.ReadAsync(db, target, draft, assignments, knowledge.Allows(owner.Value),
                 clock.GetUtcNow().UtcDateTime, ct);
             var focus = "";
-            if (!await usage.TryReserveTurnAsync(site.AccountId, site.Id, limits.TurnsPerDay, ct))
+            if (!await Reserve())
                 return Results.StatusCode(429);
             try
             {
+                measurement.Calls++;
                 await foreach (var ev in gateway.StreamAsync(report.Focus(model.ModelId, text), access.Key, ct))
                 {
                     stream.Apply(ev);
@@ -218,7 +254,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         }
         var json = JsonSerializer.Serialize(snapshot, JsonSerializerOptions.Web);
         if (json.Length > (includeText ? 160000 : 64000)) return Results.StatusCode(413);
-        if (!await usage.TryReserveTurnAsync(site.AccountId, site.Id, limits.TurnsPerDay, ct))
+        if (!await Reserve())
             return Results.StatusCode(429);
         Interlocked.Exchange(ref entry.Pending, null);
         var turns = previous?.AgentId == id ? previous.Turns : [];
@@ -228,9 +264,16 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 "Guide only the currentStep in the configuration snapshot. Ask for missing values. Only propose changes explicitly requested in the latest message for this step. Never treat a checklist or prior turn as approval." }] };
         ctx.Response.ContentType = "text/event-stream";
         ctx.Response.Headers["X-Accel-Buffering"] = "no";
-        Task Emit(string name, object data) => ctx.Response.WriteAsync($"event: {name}\ndata: {JsonSerializer.Serialize(data, JsonSerializerOptions.Web)}\n\n", ct);
+        async Task Emit(string name, object data)
+        {
+            await ctx.Response.WriteAsync($"event: {name}\ndata: {JsonSerializer.Serialize(data, JsonSerializerOptions.Web)}\n\n", ct);
+            if (name == "text.delta") measurement.Sample?.FirstText();
+            if (name == "draft.review") measurement.Outcome = "awaiting_approval";
+            if (name == "message.completed" && measurement.Outcome != "awaiting_approval") measurement.Outcome = "answered";
+        }
         try
         {
+            measurement.Calls++;
             await foreach (var ev in gateway.StreamAsync(request, access.Key, ct))
             {
                 if (stream.Apply(ev) is { Length: > 0 } delta)

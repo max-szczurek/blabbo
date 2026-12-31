@@ -67,7 +67,7 @@ public sealed class TraceReport
     }
 }
 
-internal sealed class ResponseTrace(ITraceSink sink, Agent agent, Guid id, string mode,
+internal sealed class ResponseTrace(ITraceSink? sink, Agent agent, Guid id, string mode,
     Guid? conversation = null, Guid? turn = null)
 {
     private readonly Stopwatch timer = Stopwatch.StartNew();
@@ -77,6 +77,7 @@ internal sealed class ResponseTrace(ITraceSink sink, Agent agent, Guid id, strin
     private int errors;
     internal string? Retry;
     internal KnowledgeInspection? Inspection;
+    internal bool CaptureDetails => sink?.Enabled == true;
     internal bool CaptureQuery;
     internal TraceReport Data { get; } = new() { Mode = mode, Revision = Convert.ToHexString(agent.ConcurrencyStamp) };
 
@@ -117,7 +118,7 @@ internal sealed class ResponseTrace(ITraceSink sink, Agent agent, Guid id, strin
             Data.TotalMs = last;
             Data.Tools = tools;
             Data.ToolErrors = errors;
-            if (!persist) return;
+            if (!persist || sink?.Enabled != true) return;
             var row = new TurnDiagnostic { Id = id, AgentId = agent.DraftOfId ?? agent.Id,
                 AccountId = agent.AccountId, ConversationId = conversation, TurnId = turn,
                 CreatedUtc = started, Payload = JsonSerializer.Serialize(Data) };
