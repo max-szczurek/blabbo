@@ -20,6 +20,11 @@ public sealed class DiagnosticWriter(IDataProtectionProvider protection, IServic
 
     public void SubmitKnowledge(TurnDiagnostic row, KnowledgeInspection inspection)
     {
+        if (!config.GetValue("Blabbo:Analytics:SourcePerformance", true) || !config.GetValue("Blabbo:Analytics:Enabled", true))
+        {
+            inspection.Retrieved = inspection.Selected = null;
+            inspection.Cited = null;
+        }
         try { row.ProtectedKnowledge = Protector(row).Protect(JsonSerializer.Serialize(inspection)); }
         catch (Exception) { log.LogWarning("Skipped knowledge detail for trace {Id}", row.Id); }
         Submit(row);

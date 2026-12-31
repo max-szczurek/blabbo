@@ -162,6 +162,7 @@ public sealed class KnowledgeRetrieval
         if (detail != null && trace?.CaptureQuery == true && !request.IsPreview && request.Hosted == null)
             detail.Query = query;
         trace?.Stage("Search knowledge");
+        var returned = detail == null ? null : new List<KnowledgeHit>();
         var passages = new List<IReadOnlyList<KnowledgeHit>>();
         var previewReads = new List<KnowledgeRead>();
         var unavailable = false;
@@ -185,6 +186,7 @@ public sealed class KnowledgeRetrieval
                     request.Agent.DraftOfId ?? request.Agent.Id, request.Agent.Id, query, timeout.Token, forVisitors: !request.IsPreview);
                 if (request.IsPreview) previewReads.Add(read);
                 if (trace != null) trace.Data.Hits += hits.Count;
+                returned?.AddRange(hits);
                 passages.Add(hits.Take(expanded ? KnowledgeExcerpt.FetchCount : PassageLimit).ToList());
             }
             catch (Exception ex) when (ex is KeyNotFoundException or KnowledgeInputException)
@@ -201,7 +203,7 @@ public sealed class KnowledgeRetrieval
         }
         trace?.Stage("Select and verify evidence");
         var merged = expanded ? KnowledgeExcerpt.SelectEvidence(passages, query) : Merge(passages);
-        detail?.Evidence(passages.SelectMany(x => x), merged);
+        detail?.Evidence(returned!, merged);
         // Verify every passage that will enter the answer request, even if the model never cites it.
         if (!request.IsPreview && merged.Any(hit => hit.Read is null)) return new(true, true, [], []);
         var reads = request.IsPreview ? previewReads.ToArray() : merged.Select(hit => hit.Read!).Concat(dependencies).Distinct().ToArray();

@@ -1,0 +1,40 @@
+@page "/Agents/SourcePerformance/{id:guid}"
+@model Blabbo.Web.Pages.Agents.SourcePerformanceModel
+@{
+    ViewData["Title"] = "Source performance";
+}
+<div class="analytics gaps">
+    <header class="row-between">
+        <div><a href="/Agents/Analytics/@Model.Id">Analytics · @Model.Name</a><h1>Source performance</h1></div>
+        <a href="/Agents/Edit/@Model.Id?section=knowledge#knowledge">Manage knowledge</a>
+    </header>
+    <nav class="gap-actions" aria-label="Traffic">
+        @foreach (var (key, label) in new[] { ("visitors","Visitors"), ("preview","Private previews"), ("published","Published tests") })
+        {
+            <a asp-page="/Agents/SourcePerformance" asp-route-id="@Model.Id" asp-route-traffic="@key"
+               aria-current="@(Model.Traffic == key ? "page" : null)">@label</a>
+        }
+    </nav>
+    <p>@Model.Sample matching search reports among the latest 500 diagnostics across all traffic in the last @Model.Days days (UTC).</p>
+    @if (!Model.Recording) { <p role="status">Diagnostic recording is off. Only retained reports appear.</p> }
+    @if (Model.Unknown > 0) { <p role="status">Unknown attribution or incomplete outcome for @Model.Unknown reports. These are excluded and review suggestions are paused.</p> }
+    <p class="muted">@(Model.Traffic == "preview" ? "Includes current private sources assigned to the draft or, without a draft, the saved agent." : "Only current approvals on the enabled, published agent count.")
+        Each turn counts once per source, even with multiple passages or retries.</p>
+    @if (Model.Rows.Count == 0)
+    {
+        <p class="metric">No observations for current sources in this view. Try another traffic tab or check source readiness and approvals.</p>
+    }
+    @foreach (var row in Model.Rows)
+    {
+        <section class="metric">
+            <h2>@row.Name</h2>
+            <div class="analytics-grid">
+                <div>Retrieved<strong>@row.Retrieved</strong>returned by search</div>
+                <div>Selected<strong>@row.Selected</strong>chosen as evidence</div>
+                <div>Cited<strong>@row.Cited</strong>referenced in the answer</div>
+            </div>
+            @if (row.Rare) { <p>Rarely cited · Review this source for overlap or missing details.</p> }
+        </section>
+    }
+    <p class="muted">A review suggestion requires at least 20 selections spanning seven days and citations in fewer than 10% of those turns. Citations alone cannot measure accuracy. Blabbo never changes your sources from this report.</p>
+</div>

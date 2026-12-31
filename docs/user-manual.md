@@ -424,6 +424,20 @@ On **Agents**, open an agent’s **…** menu and choose **Analytics**. Start wi
 
 If collection is off, only retained measurements appear. **Partial coverage** means daily counters and measurements disagree somewhere in the displayed periods across all traffic. Refresh after ongoing requests finish. Collection can start partway through a day or miss requests during restarts. Missing data is not evidence of zero use.
 
+### Which sources are used in answers?
+
+Open **Agents → … → Analytics → Source performance** for an agent with knowledge access. **Visitors** covers the widget and both hosted history modes. **Private previews** covers previews and draft tests, including private documents. **Published tests** shows your tests against published settings separately from visitor traffic.
+
+Each number counts turns. Several passages from the same source or a focused retry still count once.
+
+- **Retrieved** means search returned a verified passage. If this number is low, check whether the document is ready, assigned and approved for the relevant audience.
+- **Selected** means Blabbo chose a passage as evidence. Similar documents can compete for limited space.
+- **Cited** means a verified citation to the source appeared in the answer. An answer can cite several sources. Check the actual answer before judging accuracy.
+
+The report samples the latest 500 accessible diagnostics across all traffic within the displayed retention window. It shows only observed, current source versions. The visitor and published test views require an enabled published agent and current visitor approval. The private view uses current draft assignments or the saved agent when there is no draft. A replacement starts fresh. Matching filenames are distinguished by a short identifier. Missing rows do not prove a document went unused.
+
+Older reports without source details, ambiguous matches and incomplete outcomes are excluded as unknown. Blabbo pauses review suggestions if the selected view includes unknowns. Otherwise **Rarely cited** means at least 20 selections spanning seven or more days and citations in fewer than 10% of those turns. Use **Manage knowledge** to investigate overlap or outdated information. The report never changes approvals, removes a source or publishes your agent.
+
 ### Which questions could my agent not answer?
 
 Open **Agents → … → Analytics → Knowledge gaps** for an account with knowledge enabled. **Visitors** shows public widget and hosted activity. Switch to **Previews and tests** to troubleshoot your own questions separately. The page uses the latest 500 accessible diagnostic reports across modes within the retention period. The selected view can contain fewer reports. This sample can differ from the longer-term totals in Analytics.

@@ -196,6 +196,14 @@ public sealed partial class KnowledgePreviewTests
                 StringAssert.Contains(html, "Exact search wording was not recorded");
                 StringAssert.Contains(html, "Approved / docs.example.com/approved");
                 Assert.IsNotNull(row.ProtectedKnowledge);
+                var inspection = factory.Services.GetRequiredService<Blabbo.Web.Services.DiagnosticWriter>().Open(row)!;
+                Assert.AreEqual(sharedSource.Id, inspection.Retrieved!.Single().SourceId);
+                Assert.AreEqual(sharedSource.Id, inspection.Selected!.Single().SourceId);
+                Assert.AreEqual(sharedSource.Id, inspection.Cited!.Single());
+                Assert.IsFalse(row.Payload.Contains(sharedSource.Id.ToString()));
+                var performance = await ownerA.GetStringAsync($"/Agents/SourcePerformance/{agentA.Id}");
+                StringAssert.Contains(performance, "Approved / docs.example.com/approved");
+                Assert.IsFalse(performance.Contains(unapproved.SeedUrl));
                 Assert.IsFalse(row.ProtectedKnowledge.Contains("receiving"));
                 Assert.IsFalse(html.Contains("docs.example.com/approved/internal"));
                 Assert.IsFalse(html.Contains(PublishedSearch.PrivatePassage));

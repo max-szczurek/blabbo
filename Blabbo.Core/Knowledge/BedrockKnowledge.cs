@@ -43,6 +43,8 @@ public sealed class KnowledgeOptions
 public sealed record KnowledgeHit(string Text, string SourceUrl, Guid? DocumentId = null, string? DocumentName = null,
     Guid? SourceId = null)
 {
+    // Private preview attribution must never become a visitor access credential.
+    internal KnowledgeRead? PreviewSource { get; init; }
     internal KnowledgeRead? Read { get; init; }
 }
 public sealed record KnowledgeSync(string State, long Indexed, long Failed);

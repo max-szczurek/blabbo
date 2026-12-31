@@ -10,6 +10,7 @@
     <header class="row-between">
         <div><a href="/Agents/Edit/@Model.Id">@Model.Name</a><h1>Analytics</h1></div>
         @if (Model.ShowGaps) { <a href="/Agents/Gaps/@Model.Id">Knowledge gaps</a> }
+        @if (Model.ShowPerformance) { <a href="/Agents/SourcePerformance/@Model.Id">Source performance</a> }
         <a href="/Agents/Transcripts/@Model.Id">Conversations &amp; diagnostics</a>
     </header>
     <form method="get" class="analytics-filters">
