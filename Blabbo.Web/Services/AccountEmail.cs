@@ -4,10 +4,14 @@ using System.Text.Encodings.Web;
 
 namespace Blabbo.Web.Services;
 
+public enum EmailSubmission { Accepted, Retry, Failed, Unknown }
+
 public interface IAccountEmail
 {
     bool Available { get; }
     Task<bool> SendAsync(string to, string subject, string message, string? path, string? action, CancellationToken ct);
+    async Task<EmailSubmission> SubmitAsync(string to, string subject, string message, string? path, string? action, CancellationToken ct)
+        => await SendAsync(to,subject,message,path,action,ct) ? EmailSubmission.Accepted : EmailSubmission.Retry;
 }
 
 public sealed class SendGridAccountEmail(
@@ -23,8 +27,11 @@ public sealed class SendGridAccountEmail(
         && !string.IsNullOrWhiteSpace(config.BlabboValue("BLABBO_SENDGRID_FROM_NAME"));
 
     public async Task<bool> SendAsync(string to, string subject, string message, string? path, string? action, CancellationToken ct)
+        => await SubmitAsync(to,subject,message,path,action,ct) == EmailSubmission.Accepted;
+
+    public async Task<EmailSubmission> SubmitAsync(string to, string subject, string message, string? path, string? action, CancellationToken ct)
     {
-        if (!Available) return false;
+        if (!Available) return EmailSubmission.Failed;
         var url = path == null ? null : new Uri(PublicUrl!, path).AbsoluteUri;
         var encode = HtmlEncoder.Default;
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.sendgrid.com/v3/mail/send");
@@ -54,8 +61,9 @@ public sealed class SendGridAccountEmail(
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (response.IsSuccessStatusCode) return true;
+            if (response.IsSuccessStatusCode) return EmailSubmission.Accepted;
             logger.LogWarning("SendGrid rejected an account email with HTTP {StatusCode}.", (int)response.StatusCode);
+            return (int)response.StatusCode is 429 or >= 500 ? EmailSubmission.Retry : EmailSubmission.Failed;
         }
         catch (HttpRequestException ex)
         {
@@ -65,6 +73,6 @@ public sealed class SendGridAccountEmail(
         {
             logger.LogWarning("SendGrid account email timed out.");
         }
-        return false;
+        return EmailSubmission.Unknown;
     }
 }

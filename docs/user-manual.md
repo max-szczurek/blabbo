@@ -424,6 +424,16 @@ On **Agents**, open an agent’s **…** menu and choose **Analytics**. Start wi
 
 If collection is off, only retained measurements appear. **Partial coverage** means daily counters and measurements disagree somewhere in the displayed periods across all traffic. Refresh after ongoing requests finish. Collection can start partway through a day or miss requests during restarts. Missing data is not evidence of zero use.
 
+### How do I get email alerts for an agent?
+
+Where enabled, open **Agents → … → Analytics → Email alerts**. Alerts start off for each agent. Review the verified account email shown on the page. Choose incidents such as daily turns, daily tokens, hourly usage, repeated rejections or a busy provider. Select **Save and enable alerts**. The daily token warning also needs a positive token warning budget in the agent’s published limits.
+
+Select **Send test email** to check delivery. You can request one test per agent every 15 minutes. Refresh the page to check recent activity. **Accepted** means SendGrid accepted the request. Check your inbox and spam folder to confirm delivery. **Queued** may include retries. **Failed** means sending failed. **Unknown** means the result was uncertain and Blabbo stopped automatic retries to avoid duplicate emails.
+
+Blabbo normally sends one alert per incident type per hour. Increased severity can trigger a second alert. A busy provider indicates pressure, without estimating quota remaining. Emails link back to Analytics and omit chat text. Sign in as the owner to view details.
+
+**Mute** keeps your selections. **Resume saved alerts** starts with new incidents. **Unsubscribe** removes the subscription for this agent. Changes invalidate previously queued messages, but cannot recall email already submitted. If your verified address changes, review the recipient and save again. If delivery is paused, existing subscribers can still mute or unsubscribe.
+
 ### How do daily limits work across chat modes?
 
 In **Embed and limits**, set the warning percentage (80% by default). The optional daily token warning counts input and output tokens together. Zero turns that warning off. These warnings never stop a reply. A provider busy signal means the provider reported pressure. It cannot tell you how much provider quota remains.

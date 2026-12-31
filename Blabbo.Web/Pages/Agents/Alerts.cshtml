@@ -1,0 +1,54 @@
+@page "/Agents/Alerts/{id:guid}"
+@model Blabbo.Web.Pages.Agents.AlertsModel
+@using Blabbo.Web.Services
+@{
+    ViewData["Title"] = "Email alerts";
+    var pref = Model.Preference;
+    var selected = pref?.Resources.Split(',') ?? [];
+}
+<a href="/Agents/Analytics/@Model.Id">Analytics · @Model.Name</a>
+<h1>Email alerts</h1>
+@if (Model.Notice != null) { <p class="notice" role="status">@Model.Notice</p> }
+<section class="card wide">
+    <h2>@(pref == null ? "Off" : pref.Muted ? "Muted" : pref.RecipientHash != Model.Reviewed ? "Review required" : "Subscribed")</h2>
+    @if (!Model.Available) { <p>Sending is unavailable for this agent. You can still mute or unsubscribe.</p> }
+    @if (Model.Email == null) { <p>Verify your account email before subscribing.</p> }
+    else { <p>Recipient · <strong>@Model.Email</strong></p> }
+    <form method="post">
+        <input type="hidden" name="revision" value="@(pref?.Revision ?? Guid.Empty)" />
+        <input type="hidden" name="reviewed" value="@Model.Reviewed" />
+        @if (Model.Available && Model.Email != null)
+        {
+            <fieldset>
+                <legend>Choose incidents for this agent</legend>
+                @foreach (var pair in OwnerAlertOptions.Types)
+                {
+                    <label class="check"><input type="checkbox" name="resources" checked="@selected.Contains(pair.Key)" value="@pair.Key" /> @pair.Value</label>
+                }
+            </fieldset>
+            <p>Send one email per type per hour unless severity increases. Emails omit chat content. Saving enables alerts and cancels pending alerts under your old settings.</p>
+            <button name="operation" value="save">Save and enable alerts</button>
+            @if (pref != null && pref.RecipientHash == Model.Reviewed)
+            {
+                @if (pref.Muted) { <button name="operation" value="resume">Resume saved alerts</button> }
+                else { <button name="operation" value="test">Send test email</button> }
+            }
+        }
+        @if (pref != null)
+        {
+            @if (!pref.Muted) { <button name="operation" value="mute">Mute</button> }
+            <button class="link danger" name="operation" value="unsubscribe">Unsubscribe</button>
+        }
+    </form>
+</section>
+@if (Model.Recent.Count > 0)
+{
+    <section class="card wide">
+        <h2>Recent activity</h2>
+        <p>Refresh to check status. Accepted means SendGrid accepted the email. Inbox delivery is unconfirmed. Unknown means delivery could not be verified. Cooldown suppresses repeated alerts.</p>
+        @foreach (var row in Model.Recent)
+        {
+            <p>@row.CreatedUtc.ToString("MMM d HH:mm") UTC · @(OwnerAlertOptions.Types.GetValueOrDefault(row.Resource,"Test")) · @row.Status · Attempts @row.Attempts</p>
+        }
+    </section>
+}

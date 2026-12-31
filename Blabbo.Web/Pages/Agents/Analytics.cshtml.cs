@@ -11,7 +11,7 @@ namespace Blabbo.Web.Pages.Agents;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AnalyticsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IConfiguration config,
-    ITurnMetrics metrics, DiagnosticWriter diagnostics, TimeProvider clock, ILogger<AnalyticsModel> log) : PageModel
+    OwnerAlertOptions alerts, ITurnMetrics metrics, DiagnosticWriter diagnostics, TimeProvider clock, ILogger<AnalyticsModel> log) : PageModel
 {
     public static readonly Dictionary<string,string> TrafficOptions = new()
     {
@@ -30,6 +30,7 @@ public sealed class AnalyticsModel(BlabboDbContext db, ICurrentAccountAccessor a
     public DateTime Now { get; } = clock.GetUtcNow().UtcDateTime;
     public DateOnly Today => DateOnly.FromDateTime(Now);
     public DateOnly Start => Today.AddDays(1-Days);
+    public bool ShowAlerts { get; private set; }
     public bool Collecting => metrics.Collect(Id);
     public bool Unavailable { get; private set; }
     public DateOnly? LatestDay { get; private set; }
@@ -58,6 +59,8 @@ public sealed class AnalyticsModel(BlabboDbContext db, ICurrentAccountAccessor a
         Limits = AgentLimits.FromJson(agent.LimitsJson);
         try
         {
+            ShowAlerts = alerts.Dispatch && alerts.Agents.Contains(id) ||
+                await db.Set<OwnerAlertPreference>().AnyAsync(p => p.AccountId == owner && p.AgentId == id,ct);
             Usage = await db.UsageDailies.AsNoTracking().SingleOrDefaultAsync(u =>
                 u.AccountId == owner && u.AgentId == id && u.DateUtc == Today, ct);
             var expiry = Now.AddDays(-30);

@@ -201,6 +201,8 @@ public sealed partial class AgentService(BlabboDbContext db, TimeProvider time) 
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 DELETE i FROM dbo.AgentIncident i JOIN dbo.Agent a ON i.AccountId=a.AccountId AND i.AgentId=a.Id
                     WHERE a.AccountId={accountId} AND (a.Id={agentId} OR a.DraftOfId={agentId});
+                DELETE dbo.OwnerAlertDelivery WHERE AccountId={accountId} AND AgentId={agentId};
+                DELETE dbo.OwnerAlertPreference WHERE AccountId={accountId} AND AgentId={agentId};
                 DELETE dbo.TurnMetricReceipt WHERE AccountId={accountId} AND RootId={agentId};
                 DELETE dbo.TurnMetricDaily WHERE AccountId={accountId} AND RootId={agentId};
                 """, ct);

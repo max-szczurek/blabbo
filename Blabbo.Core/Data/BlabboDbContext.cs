@@ -340,6 +340,20 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
             e.Property(x => x.CreatedUtc).HasColumnType("datetime2(3)");
         });
 
+        builder.Entity<OwnerAlertPreference>(e =>
+        {
+            e.ToTable("OwnerAlertPreference");
+            e.HasKey(x => x.AgentId);
+            e.Property(x => x.Revision).IsConcurrencyToken();
+            e.Property(x => x.LastTestUtc).IsConcurrencyToken();
+        });
+        builder.Entity<OwnerAlertDelivery>(e =>
+        {
+            e.ToTable("OwnerAlertDelivery");
+            e.Property(x => x.Stamp).IsRowVersion();
+            e.Property(x => x.Status).HasMaxLength(24).IsUnicode(false);
+        });
+
         builder.Entity<AgentIncident>(e =>
         {
             e.ToTable("AgentIncident");
