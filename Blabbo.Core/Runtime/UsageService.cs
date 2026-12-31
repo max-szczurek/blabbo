@@ -11,7 +11,7 @@ public interface IUsageService
     Task AddTokensAsync(Guid agentId, long input, long output, int webSearches, int toolCalls, CancellationToken ct = default);
 }
 
-public sealed class UsageService(BlabboDbContext db, TimeProvider time) : IUsageService
+public sealed class UsageService(BlabboDbContext db, TimeProvider time, IAgentSignals? signals = null) : IUsageService
 {
     private DateTime Today => time.GetUtcNow().UtcDateTime.Date;
 
@@ -36,8 +36,11 @@ public sealed class UsageService(BlabboDbContext db, TimeProvider time) : IUsage
         return false;
     }
 
-    public Task RecordRejectedAsync(Guid accountId, Guid agentId, CancellationToken ct = default) =>
-        UpsertRejectedAsync(accountId, agentId, ct);
+    public async Task RecordRejectedAsync(Guid accountId, Guid agentId, CancellationToken ct = default)
+    {
+        await UpsertRejectedAsync(accountId, agentId, ct);
+        signals?.Report(agentId, "rejection-burst", 1, 1, 100);
+    }
 
     public async Task AddTokensAsync(Guid agentId, long input, long output, int webSearches, int toolCalls, CancellationToken ct = default)
     {

@@ -340,6 +340,16 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
             e.Property(x => x.CreatedUtc).HasColumnType("datetime2(3)");
         });
 
+        builder.Entity<AgentAlertState>(e =>
+        {
+            e.ToTable("AgentAlertState");
+            e.HasKey(x => new { x.AgentId, x.Resource });
+            e.Property(x => x.Resource).HasMaxLength(48);
+            e.Property(x => x.Revision).IsConcurrencyToken();
+            e.HasIndex(x => new { x.Resource, x.Level, x.LastUtc });
+            e.HasOne<Agent>().WithMany().HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.Cascade);
+        });
+
         builder.Entity<UsageDaily>(e =>
         {
             e.ToTable("UsageDaily");

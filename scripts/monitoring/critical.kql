@@ -1,0 +1,9 @@
+AppServiceConsoleLogs
+| where _ResourceId =~ '{site}' and TimeGenerated > ago(10m)
+| where ResultDescription contains 'Hosted Claude execution failed with HTTP 429'
+    or ResultDescription contains 'Hosted Claude execution failed with HTTP 529'
+    or ResultDescription contains 'Blabbo rejected turn for agent '
+    or ResultDescription contains 'Blabbo widget provider busy for agent '
+| summarize failures=count() by minute=bin(TimeGenerated,1m)
+| summarize failures=sum(failures), activeMinutes=count(), TimeGenerated=max(minute)
+| where failures >= 20 or activeMinutes >= 5

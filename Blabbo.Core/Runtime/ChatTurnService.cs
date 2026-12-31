@@ -69,7 +69,7 @@ public sealed class ChatTurnService(
     ActiveTurnRegistry registry,
     ManagedAttachments attachments,
     TimeProvider time,
-    ILogger<ChatTurnService> logger, ITraceSink? diagnostics = null) : IChatTurnService
+    ILogger<ChatTurnService> logger, ITraceSink? diagnostics = null, IAgentSignals? signals = null) : IChatTurnService
 {
     public const int MaxIterations = 8;
     public const int MaxToolCallsPerTurn = 10;
@@ -520,6 +520,11 @@ public sealed class ChatTurnService(
         {
             if (acc != null && !persistedPartial && acc.DisplayText().Length > 0)
                 await PersistAssistantAsync(r, turnId, model, acc, incomplete: true);
+            if (e.IsBusy)
+            {
+                logger.LogWarning("Blabbo widget provider busy for agent {Agent}", r.Agent.Id);
+                signals?.Report(r.Agent.Id, "provider-busy", 1, 1, 100);
+            }
             logger.LogWarning("Claude call failed for agent {Agent}: {Status} {Type}", r.Agent.Id, e.StatusCode, e.ErrorType);
             if (e.IsWebSearchDisabled)
             {
