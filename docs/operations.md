@@ -252,3 +252,13 @@ WHERE AccountId=@account AND RootId=@root AND DateUtc=@day;
 ```
 
 Compare the change in gaps with the pre-run snapshot. Zero gaps mean agreement with UsageDaily for those counters. Missing first observation, any nonzero gap, a partial rollout day, a worker crash or a dropped-sample warning means coverage may be incomplete. Validation failures without a corresponding quota write cannot be reconstructed. In-flight requests and turns spanning midnight can temporarily or permanently differ because existing token accounting uses the completion day and measurement uses reservation day. Inspect both days. Never backfill by charging a turn. If discrepancies persist, stop collection and inspect the worker logs before expanding the pilot.
+
+### Owner analytics (Phase 4A.2)
+
+The agent menu and authenticated page are enabled by default. Set `Blabbo__Analytics__Enabled=false` and restart to hide both independently of collection. Re-enable by removing this setting. This release adds no migration, worker, provider calls or data collection. Measurement and expanded incident history still require their independent agent lists. Leave those lists unchanged outside pilot verification.
+
+Reads use the signed-in account and active agent, up to 90 UTC dates in TurnMetricDaily, usage for the root and related drafts, eight recent root incidents and at most 500 retained diagnostic summaries. No protected knowledge, source names or message bodies are needed. Diagnostic samples lack a reliable traffic dimension, so their cost and conversation figures are explicitly separate from filtered totals. Pricing uses the same historical assumptions as the response inspector.
+
+For live verification, wait for the new worker to load both pilot lists before sending a measured sequence. Compare daily totals and gaps using the queries above. Expect partial coverage for mismatches even when filtering to a single mode. Check the limits and trace links, a second account and a signed-out session. If dashboard queries fail, hide the page, monitor SQL latency and leave quota enforcement unchanged.
+
+PR #95 verification on 2026-12-31 (revision `d951445`, deployment 53012132671) recorded one daily warning at 65% and one at 100%. Both paths blocked at three turns. After managed opt-in a hosted turn succeeded and the widget remained blocked. Four accepted turns, five rejections and a one-turn startup collection gap (229 input and 5 output tokens) were reconciled. The disposable agent and integration were removed, temporary keys revoked and both pilot settings restored.
