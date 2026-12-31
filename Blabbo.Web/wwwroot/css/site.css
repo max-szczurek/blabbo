@@ -286,3 +286,8 @@ textarea.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .analytics .metric small { color: var(--muted); }
 .analytics progress { width: 100%; accent-color: var(--accent); }
 .analytics .metric .row-between { border-top: 1px solid var(--line); padding: .6rem 0; }
+
+.gaps .metric, .gaps .gap-actions { margin-block: .75rem; }
+.gap-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.gap-actions [aria-current="page"] { color: var(--fg); font-weight: 700; border-bottom: 2px solid var(--accent); }
+.gaps summary { cursor: pointer; }

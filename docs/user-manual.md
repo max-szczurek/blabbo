@@ -424,6 +424,19 @@ On **Agents**, open an agent’s **…** menu and choose **Analytics**. Start wi
 
 If collection is off, only retained measurements appear. **Partial coverage** means daily counters and measurements disagree somewhere in the displayed periods across all traffic. Refresh after ongoing requests finish. Collection can start partway through a day or miss requests during restarts. Missing data is not evidence of zero use.
 
+### Which questions could my agent not answer?
+
+Open **Agents → … → Analytics → Knowledge gaps** for an account with knowledge enabled. **Visitors** shows public widget and hosted activity. Switch to **Previews and tests** to troubleshoot your own questions separately. The page uses the latest 500 accessible diagnostic reports across modes within the retention period. The selected view can contain fewer reports. This sample can differ from the longer-term totals in Analytics.
+
+- **No matching evidence** means the retrieval step found no usable supporting material. Check the agent’s assigned libraries, source readiness and visitor approvals before adding documentation.
+- **No usable citation** means the agent could not substantiate its answer from the selected evidence. Look for missing detail or conflicting wording.
+- **Clarification needed** means the agent asked for more context. Review the preceding messages before deciding whether to change a document.
+- **Operational problems** include search outages, timeouts and exhausted limits. These are separate from documentation gaps. Host-managed history provides reason counts only because the host keeps the questions.
+
+Open **Recent examples** to compare repeats. Blabbo groups matching questions within a reason and review status, ignoring case, extra whitespace and trailing question marks. Clarifications stay within the same conversation. **View sample** opens the trace. When diagnostic recording is enabled, **Compare & test** opens the test workspace. **Manage knowledge** opens the agent’s Knowledge section.
+
+Use **Mark reviewed** after investigating or **Dismiss** for questions outside your scope. Open **Reviewed and dismissed** and select **Reopen** to return an item to the list. These actions apply to the displayed occurrences only. Future occurrences start open. Reviews expire with the underlying diagnostics and never change documents, approvals or the published agent. Blabbo reads current message text when you open the page and keeps no extra copy.
+
 ### How do I get email alerts for an agent?
 
 Where enabled, open **Agents → … → Analytics → Email alerts**. Alerts start off for each agent. Review the verified account email shown on the page. Choose incidents such as daily turns, daily tokens, hourly usage, repeated rejections or a busy provider. Select **Save and enable alerts**. The daily token warning also needs a positive token warning budget in the agent’s published limits.
