@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Blabbo.Core.Data;
+using Blabbo.Core.Knowledge;
 using Blabbo.Core.Runtime;
 using Blabbo.Core.Services;
 using Blabbo.Web.Services;
@@ -11,7 +12,7 @@ namespace Blabbo.Web.Pages.Agents;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AnalyticsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IConfiguration config,
-    OwnerAlertOptions alerts, ITurnMetrics metrics, DiagnosticWriter diagnostics, TimeProvider clock, ILogger<AnalyticsModel> log) : PageModel
+    KnowledgeOptions knowledge, OwnerAlertOptions alerts, ITurnMetrics metrics, DiagnosticWriter diagnostics, TimeProvider clock, ILogger<AnalyticsModel> log) : PageModel
 {
     public static readonly Dictionary<string,string> TrafficOptions = new()
     {
@@ -30,6 +31,7 @@ public sealed class AnalyticsModel(BlabboDbContext db, ICurrentAccountAccessor a
     public DateTime Now { get; } = clock.GetUtcNow().UtcDateTime;
     public DateOnly Today => DateOnly.FromDateTime(Now);
     public DateOnly Start => Today.AddDays(1-Days);
+    public bool ShowGaps { get; private set; }
     public bool ShowAlerts { get; private set; }
     public bool Collecting => metrics.Collect(Id);
     public bool Unavailable { get; private set; }
@@ -56,6 +58,7 @@ public sealed class AnalyticsModel(BlabboDbContext db, ICurrentAccountAccessor a
         if (agent == null) return NotFound();
         Id = id;
         Name = agent.Name;
+        ShowGaps = knowledge.Allows(owner);
         Limits = AgentLimits.FromJson(agent.LimitsJson);
         try
         {

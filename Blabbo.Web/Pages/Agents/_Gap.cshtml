@@ -1,0 +1,40 @@
+@model Blabbo.Web.Pages.Agents.GapsModel.Card
+@{
+    var latest = Model.Group.Latest;
+    static string Excerpt(string value) => value.Length > 240 ? value[..240] + "…" : value;
+}
+<article class="metric">
+    <div class="row-between">
+        <b>@Model.Group.Reason @(Model.Group.Review switch { 1 => "· Reviewed", 2 => "· Dismissed", _ => "" })</b>
+        <small>@Model.Group.Items.Length @(Model.Group.Items.Length == 1 ? "occurrence" : "occurrences") · Last @latest.Time.ToString("MMM d, HH:mm") UTC</small>
+    </div>
+    <h3>@Excerpt(latest.Text)</h3>
+    @if (Model.Group.Items.Length > 1)
+    {
+        <details>
+            <summary>Recent examples</summary>
+            @foreach (var item in Model.Group.Items.Skip(1).Take(2))
+            {
+                <p><a href="/Agents/Transcripts/@Model.Id?trace=@item.Trace">@item.Time.ToString("MMM d, HH:mm") · @item.Mode</a> @Excerpt(item.Text)</p>
+            }
+        </details>
+    }
+    <div class="row-between">
+        <div class="gap-actions">
+            <a href="/Agents/Transcripts/@Model.Id?trace=@latest.Trace">View sample · @latest.Mode</a>
+            @if (Model.Recording)
+            {
+                <a asp-page="/Agents/Tests" asp-route-id="@Model.Id" asp-route-chat="@latest.Chat" asp-route-through="@latest.Turn">Compare &amp; test</a>
+            }
+        </div>
+        <form method="post" asp-page="/Agents/Gaps" asp-route-id="@Model.Id" asp-route-tests="@Model.Tests" class="gap-actions">
+            <input type="hidden" name="key" value="@Model.Group.Key" />
+            @if (Model.Group.Review == null)
+            {
+                <button name="operation" value="review">Mark reviewed</button>
+                <button name="operation" value="dismiss" class="link">Dismiss</button>
+            }
+            else { <button name="operation" value="reopen">Reopen</button> }
+        </form>
+    </div>
+</article>

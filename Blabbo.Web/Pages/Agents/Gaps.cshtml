@@ -1,0 +1,53 @@
+@page "/Agents/Gaps/{id:guid}"
+@model Blabbo.Web.Pages.Agents.GapsModel
+@{
+    ViewData["Title"] = "Knowledge gaps";
+    var open = Model.Groups.Where(g => g.Review == null).ToList();
+    var reviewed = Model.Groups.Where(g => g.Review != null).ToList();
+}
+<div class="analytics gaps">
+    <header class="row-between">
+        <div><a href="/Agents/Analytics/@Model.Id">Analytics · @Model.Name</a><h1>Knowledge gaps</h1></div>
+        <a href="/Agents/Edit/@Model.Id?section=knowledge#knowledge">Manage knowledge</a>
+    </header>
+    <nav class="gap-actions" aria-label="Traffic">
+        <a asp-page="/Agents/Gaps" asp-route-id="@Model.Id" aria-current="@(!Model.Tests ? "page" : null)">Visitors</a>
+        <a asp-page="/Agents/Gaps" asp-route-id="@Model.Id" asp-route-tests="true" aria-current="@(Model.Tests ? "page" : null)">Previews and tests</a>
+    </nav>
+    <p class="muted">@Model.Sample matching reports among the latest 500 retained diagnostics over @Model.Days days. Times in UTC. Examples expire with diagnostics.</p>
+    @if (!Model.Recording) { <p role="status">Diagnostic recording is off. Only retained reports appear.</p> }
+    @if (!Model.Grouping) { <p>Grouping is off. Each question appears separately.</p> }
+    @if (Model.Notice != null) { <p class="notice" role="status">@Model.Notice</p> }
+    <div class="analytics-grid">
+        @foreach (var reason in new[]{"No matching evidence","No usable citation","Clarification needed"})
+        {
+            <div class="metric">@reason<strong>@open.Where(g => g.Reason == reason).Sum(g => g.Items.Length)</strong>open occurrences</div>
+        }
+    </div>
+    <h2>Questions to review (@open.Count)</h2>
+    <p>Check the sample before changing documentation. Clarification can resolve ambiguity without a new source. Review and dismissal apply only to the listed occurrences. New questions appear here again.</p>
+    @if (open.Count == 0) { <p class="callout">No open questions with available text in this sample.</p> }
+    @foreach (var group in open) { <partial name="_Gap" model="new GapsModel.Card(Model.Id, Model.Tests, Model.Recording, group)" /> }
+    @if (Model.Missing > 0) { <p>@Model.Missing reports with unavailable questions were excluded.</p> }
+    <div class="analytics-pair">
+        <section class="metric">
+            <h2>Operational problems</h2>
+            <p>Excluded from knowledge gaps. Check capacity and service health first.</p>
+            @if (!Model.Problems.Any()) { <span>None recorded</span> }
+            @foreach (var item in Model.Problems) { <div class="row-between">@item.Key <b>@item.Value</b></div> }
+        </section>
+        @if (!Model.Tests)
+        {
+            <section class="metric">
+                <h2>Host-managed history</h2>
+                <p>Counts only. Questions stay with the host.</p>
+                @if (!Model.Host.Any()) { <span>None recorded</span> }
+                @foreach (var item in Model.Host) { <div class="row-between">@item.Key <b>@item.Value</b></div> }
+            </section>
+        }
+    </div>
+    <details class="metric">
+        <summary>Reviewed and dismissed (@reviewed.Count)</summary>
+        @foreach (var group in reviewed) { <partial name="_Gap" model="new GapsModel.Card(Model.Id, Model.Tests, Model.Recording, group)" /> }
+    </details>
+</div>
