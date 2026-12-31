@@ -96,7 +96,7 @@ public sealed class KnowledgeRetrieval
         var query = request.Text.Trim();
         if (query.Length == 0) return new(true, false, [], []);
         var expanded = request.UseHistory && options.ConversationMemory;
-        var detail = request.Trace == null ? null : request.Trace.Inspection = new KnowledgeInspection
+        var detail = request.Trace?.CaptureDetails != true ? null : request.Trace.Inspection = new KnowledgeInspection
         {
             Budget = expanded ? KnowledgeExcerpt.EvidenceBudget : CharacterBudget,
             Route = request.Replay != null ? "Owner replay" : request.IsPreview ? "Draft preview · standalone question" : "Visitor question"

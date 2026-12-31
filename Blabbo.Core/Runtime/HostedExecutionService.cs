@@ -26,7 +26,7 @@ public sealed class HostedExecutionService(
     SlidingWindowLimiter limits,
     TimeProvider time,
     KnowledgeResponseService knowledge,
-    ILogger<HostedExecutionService> logger, ITraceSink? diagnostics = null, IAgentSignals? signals = null)
+    ILogger<HostedExecutionService> logger, ITraceSink? diagnostics = null, IAgentSignals? signals = null, ITurnMetrics? metrics = null)
 {
     public const int MaxMessages = 40;
     public const int MaxContextLength = 32_000;
@@ -43,7 +43,8 @@ public sealed class HostedExecutionService(
         var settings = AgentLimits.FromJson(agent.LimitsJson);
         var toolCalls = 0;
         var pending = new Queue<ModelUsageReceipt>();
-        var trace = diagnostics?.Enabled == true ? new ResponseTrace(diagnostics, agent,
+        var sample = TurnSample.Start(metrics, time, agent, "host", "visitor");
+        var trace = diagnostics?.Enabled == true || sample != null ? new ResponseTrace(diagnostics, agent,
             traceId ?? Guid.CreateVersion7(), "Host-managed") : null;
         var meter = new TurnUsage(receipt =>
         {
@@ -62,6 +63,7 @@ public sealed class HostedExecutionService(
         var phase = "usage reservation";
         try
         {
+            sample?.Reserving();
             if (!limits.TryAcquire($"host-session:{agent.Id}:{workspace}:{user}", settings.TurnsPerSessionPerHour, TimeSpan.FromHours(1),
                     n=>signals?.Report(agent.Id,"session-hour",n,settings.TurnsPerSessionPerHour,settings.WarnAt))
                 || !limits.TryAcquire($"host-user:{agent.Id}:{user}", settings.TurnsPerIpPerHour, TimeSpan.FromHours(1),
@@ -69,11 +71,13 @@ public sealed class HostedExecutionService(
                 || !await usage.TryReserveTurnAsync(agent.AccountId, agent.Id, settings.HostedDailyMonitorOnly ? int.MaxValue : settings.TurnsPerDay, ct))
             {
                 trace?.Outcome("rate_limited");
+                sample?.QuotaRejected();
                 await usage.RecordRejectedAsync(agent.AccountId, agent.Id, ct);
                 await emit(new("error", "The assistant reached its usage limit. Try again later."), ct);
                 return;
             }
             reserved = true;
+            sample?.Accepted();
             logger.LogInformation("Hosted execution reserved usage in {ElapsedMs} ms.", stage.ElapsedMilliseconds);
 
             await emit(new("status", "Preparing the assistant…"), ct);
@@ -113,6 +117,7 @@ public sealed class HostedExecutionService(
                     trace?.Knowledge(answer);
                     if (trace != null) trace.Data.Citations = answer.Sources.Count;
                     trace?.FirstText();
+                    sample?.FirstText();
                     toolCalls += answer.ToolCalls;
                     foreach (var citation in answer.Sources)
                         await emit(new("citation", Citation: citation), ct);
@@ -213,6 +218,7 @@ public sealed class HostedExecutionService(
                             if (!hasText)
                             {
                                 trace?.FirstText();
+                                sample?.FirstText();
                                 hasText = true;
                                 logger.LogInformation("Hosted execution received first text in {ElapsedMs} ms.", elapsed.ElapsedMilliseconds);
                             }
@@ -291,7 +297,7 @@ public sealed class HostedExecutionService(
             trace?.Outcome("iteration_limit");
             await emit(new("error", "The assistant reached the tool limit for this turn."), ct);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { trace?.Outcome("cancelled"); }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
             trace?.Outcome("timeout");
@@ -316,6 +322,7 @@ public sealed class HostedExecutionService(
         finally
         {
             trace?.Finish(toolCalls);
+            sample?.Finish(trace!.Data, meter);
             if (reserved)
             {
                 using var accounting = new CancellationTokenSource(TimeSpan.FromSeconds(5));

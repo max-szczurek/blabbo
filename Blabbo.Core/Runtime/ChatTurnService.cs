@@ -69,14 +69,39 @@ public sealed class ChatTurnService(
     ActiveTurnRegistry registry,
     ManagedAttachments attachments,
     TimeProvider time,
-    ILogger<ChatTurnService> logger, ITraceSink? diagnostics = null, IAgentSignals? signals = null) : IChatTurnService
+    ILogger<ChatTurnService> logger, ITraceSink? diagnostics = null, IAgentSignals? signals = null, ITurnMetrics? metrics = null) : IChatTurnService
 {
     public const int MaxIterations = 8;
     public const int MaxToolCallsPerTurn = 10;
     public const int MaxParallelTools = 4;
     public static readonly TimeSpan TurnDeadline = TimeSpan.FromSeconds(120);
 
-    public async Task<PrepareResult> PrepareAsync(TurnRequest r, CancellationToken ct)
+    public Task<PrepareResult> PrepareAsync(TurnRequest r, CancellationToken ct) =>
+        PrepareMeasuredAsync(r, null, false, ct);
+
+    public Task<PrepareResult> PrepareApprovalAsync(TurnRequest r, Guid toolExecutionId, bool approve, CancellationToken ct) =>
+        PrepareMeasuredAsync(r, toolExecutionId, approve, ct);
+
+    private async Task<PrepareResult> PrepareMeasuredAsync(TurnRequest r, Guid? tool, bool approve, CancellationToken ct)
+    {
+        var sample = TurnSample.ForChat(metrics, time, r, tool.HasValue);
+        try
+        {
+            var result = tool is Guid id
+                ? await ResumeAsync(r, id, approve, sample, ct)
+                : await BeginAsync(r, sample, ct);
+            // Ownership transfers to the detached execution only on successful preparation.
+            if (result.Rejection != null) sample?.Finish(result.Rejection.Code);
+            return result;
+        }
+        catch
+        {
+            sample?.Finish(ct.IsCancellationRequested ? "cancelled" : "internal_error");
+            throw;
+        }
+    }
+
+    private async Task<PrepareResult> BeginAsync(TurnRequest r, TurnSample? sample, CancellationToken ct)
     {
         var limits = AgentLimits.FromJson(r.Agent.LimitsJson);
         if (r.Replay != null && (!r.KnowledgeTest || r.Session.Mode != "Preview" ||
@@ -105,15 +130,19 @@ public sealed class ChatTurnService(
             if (!limiter.TryAcquire($"s:{r.Session.Id}", limits.TurnsPerSessionPerHour, TimeSpan.FromHours(1))
                 || !limiter.TryAcquire($"i:{r.Agent.Id}:{ip}", limits.TurnsPerIpPerHour, TimeSpan.FromHours(1)))
             {
+                sample?.QuotaRejected();
                 await usage.RecordRejectedAsync(r.Agent.AccountId, r.Agent.Id, ct);
                 return Reject(429, "rate_limited", "You're sending messages too quickly. Please try again later.");
             }
+            sample?.Reserving();
             if (!await usage.TryReserveTurnAsync(r.Agent.AccountId, r.Agent.Id, limits.TurnsPerDay, ct))
             {
+                sample?.QuotaRejected();
                 await usage.RecordRejectedAsync(r.Agent.AccountId, r.Agent.Id, ct);
                 return Reject(429, "daily_limit", "This assistant has reached its daily limit. Please try again tomorrow.");
             }
 
+            sample?.Accepted();
             var access = await credentials.GetChatModelAccessAsync(r.Agent.AccountId, ct);
             var model = ResolveModel(r.Agent, r.ModelFamily, access?.Catalog);
             if (model == null || access == null) return Reject(503, "agent_unavailable", "This assistant is temporarily unavailable.");
@@ -149,7 +178,7 @@ public sealed class ChatTurnService(
             var handle = new TurnHandle(turnId, channel.Reader, cts);
             registry.Add(r.Conversation.Id, handle);
             ok = true;
-            handle.Completion = Task.Run(() => ExecuteAsync(r, access.Key, model, turnId, channel.Writer, cts, handle, files: files), CancellationToken.None);
+            handle.Completion = Task.Run(() => ExecuteAsync(r, access.Key, model, turnId, channel.Writer, cts, handle, sample, files: files), CancellationToken.None);
             return new PrepareResult(null, handle);
         }
         finally
@@ -158,7 +187,7 @@ public sealed class ChatTurnService(
         }
     }
 
-    public async Task<PrepareResult> PrepareApprovalAsync(TurnRequest r, Guid toolExecutionId, bool approve, CancellationToken ct)
+    private async Task<PrepareResult> ResumeAsync(TurnRequest r, Guid toolExecutionId, bool approve, TurnSample? sample, CancellationToken ct)
     {
         if (r.Agent.Status != "Enabled" && r.Session.Mode != "Preview") return Reject(404, "agent_unavailable", "This assistant is not available.");
         var row = await approvals.FindAsync(r.Conversation, toolExecutionId, ct);
@@ -187,7 +216,7 @@ public sealed class ChatTurnService(
             var handle = new TurnHandle(turnId, channel.Reader, cts);
             registry.Add(r.Conversation.Id, handle);
             ok = true;
-            handle.Completion = Task.Run(() => ExecuteAsync(r, access.Key, model, turnId, channel.Writer, cts, handle, new ResumeInfo(claim)), CancellationToken.None);
+            handle.Completion = Task.Run(() => ExecuteAsync(r, access.Key, model, turnId, channel.Writer, cts, handle, sample, new ResumeInfo(claim)), CancellationToken.None);
             return new PrepareResult(null, handle);
         }
         finally
@@ -201,7 +230,7 @@ public sealed class ChatTurnService(
 
     private async Task ExecuteAsync(
         TurnRequest r, string apiKey, ResolvedModel model, Guid turnId,
-        ChannelWriter<WidgetEvent> output, CancellationTokenSource cts, TurnHandle handle, ResumeInfo? resume = null, ManagedAttachmentTurn? files = null)
+        ChannelWriter<WidgetEvent> output, CancellationTokenSource cts, TurnHandle handle, TurnSample? sample, ResumeInfo? resume = null, ManagedAttachmentTurn? files = null)
     {
         using var deadline = new CancellationTokenSource(TurnDeadline);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, deadline.Token);
@@ -212,7 +241,7 @@ public sealed class ChatTurnService(
         {
             lock (output) output.TryWrite(new WidgetEvent("usage", new()) { HostedUsage = receipt });
         }
-        var trace = diagnostics?.Enabled == true ? new ResponseTrace(diagnostics, r.Agent, handle.TraceId,
+        var trace = diagnostics?.Enabled == true || sample != null ? new ResponseTrace(diagnostics, r.Agent, handle.TraceId,
             r.HostedKnowledge != null ? "Blabbo-managed" : r.Session.Mode == "Preview" ? "Preview" : "Widget",
             r.Conversation.Id, turnId) : null;
         if (trace != null && r.KnowledgeTest)
@@ -231,7 +260,11 @@ public sealed class ChatTurnService(
         {
             lock (output)
             {
-                if (name is "text.delta" or "knowledge.section") trace?.FirstText();
+                if (name is "text.delta" or "knowledge.section")
+                {
+                    trace?.FirstText();
+                    sample?.FirstText();
+                }
                 if (name == "tool.failed") trace?.ToolError();
                 if (name == "citation" && trace != null) trace.Data.Citations++;
                 output.TryWrite(new WidgetEvent(name, data));
@@ -509,6 +542,7 @@ public sealed class ChatTurnService(
         }
         catch (OperationCanceledException)
         {
+            trace?.Outcome("cancelled");
             if (acc != null && !persistedPartial && acc.DisplayText().Length > 0)
                 await PersistAssistantAsync(r, turnId, model, acc, incomplete: true);
             if (deadline.IsCancellationRequested && !cts.IsCancellationRequested)
@@ -554,6 +588,7 @@ public sealed class ChatTurnService(
             }
             catch (Exception e) { logger.LogError(e, "Turn cleanup failed for {Turn}", turnId); }
             trace?.Finish(toolCalls, persist: r.Replay == null);
+            sample?.Finish(trace!.Data, meter);
             if (r.Replay != null) r.Replay.Report = trace?.Data;
             registry.Remove(r.Conversation.Id, handle);
             output.TryWrite(new WidgetEvent("done", new JsonObject()));

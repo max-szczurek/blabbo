@@ -50,6 +50,68 @@ public class HostedUsageTests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
+    public async Task MetricsWithoutDiagnosticsCountRetryAndDisconnectOnce(bool disconnect)
+    {
+        using var db = new BlabboDbContext(new DbContextOptionsBuilder<BlabboDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        using var stop = new CancellationTokenSource();
+        var access = new Access();
+        var sink = new MetricSink();
+        var calls = 0;
+        var provider = new FakeClaudeGateway { Script = (_, _) => calls++ == 0
+            ? throw new ClaudeApiException(404, "not_found_error", "model")
+            : FakeClaudeGateway.Text("Hello") };
+        var clock = TimeProvider.System;
+        var service = new HostedExecutionService(provider, null!, access, new SkillService(db, clock),
+            access, new(clock), clock, null!, NullLogger<HostedExecutionService>.Instance, metrics: sink);
+        await service.RunAsync(new Agent(), Guid.NewGuid(), Guid.NewGuid(),
+            new HostedMcpTurn(null, Guid.NewGuid(), null, null), [new("user", "test")],
+            (ev, ct) =>
+            {
+                if (disconnect && ev.Type == "delta") stop.Cancel();
+                ct.ThrowIfCancellationRequested();
+                return Task.CompletedTask;
+            }, stop.Token);
+        var sample = sink.Rows.Single();
+        Assert.AreEqual(disconnect ? "cancelled" : "answered", sample.Outcome);
+        Assert.AreEqual(1, sample.Accepted);
+        Assert.AreEqual(2, sample.Calls);
+        Assert.AreEqual(1, sample.Retries);
+        Assert.AreEqual(access.Input, sample.InputTokens);
+        Assert.AreEqual(access.Output, sample.OutputTokens);
+    }
+
+    private sealed class Midnight : TimeProvider
+    {
+        public DateTimeOffset Now = new(2026, 12, 31, 23, 59, 59, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [TestMethod]
+    public void ReplayIsSeparateAndRetainsReservationDay()
+    {
+        var clock = new Midnight();
+        var sink = new MetricSink();
+        var draft = new Agent { DraftOfId = Guid.NewGuid() };
+        var request = new TurnRequest(draft, new() { Mode = "Preview" }, new(), "private", null, null,
+            KnowledgeTest: true, Replay: new(Guid.NewGuid()));
+        var sample = TurnSample.ForChat(sink, clock, request, false)!;
+        sample.Reserving();
+        clock.Now = clock.Now.AddMinutes(1);
+        sample.Accepted();
+        sample.Finish("grounded");
+        sample.Finish("cancelled");
+        var row = sink.Rows.Single();
+        Assert.AreEqual("regression", row.Traffic);
+        Assert.AreEqual(draft.DraftOfId, row.RootId);
+        Assert.AreEqual(draft.Id, row.AgentId);
+        Assert.AreEqual(new DateTime(2026, 12, 31), row.DateUtc);
+        Assert.AreEqual("grounded", row.Outcome);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
     public async Task HostOptInMetersEachRoundWithoutChangingAccounting(bool optIn)
     {
         using var db = new BlabboDbContext(new DbContextOptionsBuilder<BlabboDbContext>()

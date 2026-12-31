@@ -14,6 +14,14 @@ namespace Blabbo.Web.Widget;
 internal sealed record HostedCaller(Agent Agent, Guid User, Guid Workspace, Uri? LegacyMcpUrl = null,
     HostedIntegration? Integration = null, Guid? KeyId = null)
 {
+    // Only attribute validation failures after host authentication. Never store the submitted body.
+    public IResult InvalidTurn(HttpContext context, string surface, IResult result)
+    {
+        TurnSample.Start(context.RequestServices.GetService<ITurnMetrics>(), TimeProvider.System,
+            Agent, surface, "visitor")?.Finish("invalid_request");
+        return result;
+    }
+
     public HostedKnowledgeAccess KnowledgeAccess(string historyMode) => new(User, Workspace, Integration?.Id, KeyId, historyMode, Integration?.UpdatedUtc);
 }
 
@@ -173,11 +181,12 @@ public static class HostedChatEndpoints
         if (conversation is null) return Results.NotFound();
 
         var hosted = context.Hosted();
-        if (hosted.Integration is null && body.AttachmentIds is { Length: > 0 }) return Results.BadRequest();
+        if (hosted.Integration is null && body.AttachmentIds is { Length: > 0 })
+            return hosted.InvalidTurn(context, "managed", Results.BadRequest());
         if (!HostedPageContext.TryRead(body.PageContext, hosted.Integration?.PageContextEnabled == true, out var pageContext))
-            return Results.BadRequest(new { error = "Invalid page context." });
+            return hosted.InvalidTurn(context, "managed", Results.BadRequest(new { error = "Invalid page context." }));
         var (toolContext, error) = await HostedIntegrationEndpoints.ResolveToolsAsync(context, ct, body.AllowedMcpTools);
-        if (error is not null) return error;
+        if (error is not null) return hosted.InvalidTurn(context, "managed", error);
         var prepared = await turns.PrepareAsync(new TurnRequest(hosted.Agent, session, conversation, body.Text ?? "",
             null, session.ExternalUserId, toolContext, pageContext, body.AttachmentIds, body.AttachmentPolicy,
             HostedKnowledge: hosted.KnowledgeAccess(HostedIntegration.ManagedHistory),

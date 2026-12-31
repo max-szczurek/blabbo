@@ -121,6 +121,8 @@ public sealed partial class ManagementWriteTests
         var meter = new HelpMeter();
         services.AddSingleton<IClaudeGateway>(gateway);
         services.AddSingleton<IUsageService>(meter);
+        var measurements = new MetricSink();
+        services.AddSingleton<ITurnMetrics>(measurements);
         var scheme = IdentityConstants.ApplicationScheme;
         services.AddAuthentication(scheme).AddCookie(scheme)
             .AddScheme<AuthenticationSchemeOptions, VisitorTokenHandler>(VisitorAuth.Scheme, null);
@@ -195,6 +197,10 @@ public sealed partial class ManagementWriteTests
         Assert.AreEqual(3, gateway.Requests.Last().Messages.Count);
         await Request(429, auth, cookie, own.Id);
         Assert.IsTrue(meter.Tokens > 0);
+        Assert.AreEqual(2, measurements.Rows.Sum(m => m.Accepted));
+        Assert.AreEqual(meter.Tokens, measurements.Rows.Sum(m => m.InputTokens + m.OutputTokens));
+        Assert.AreEqual("daily_limit", measurements.Rows.Last().Outcome);
+        Assert.IsTrue(measurements.Rows.All(m => m.AgentId == site.Id && m.AccountId == b.Id && m.Traffic == "help"));
         Assert.AreEqual(0, await db.Conversations.CountAsync());
         // Exercise real streamed tool input, cookie authentication, revision checks and SQL writes.
         meter.Turns = -20;

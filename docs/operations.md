@@ -219,3 +219,32 @@ The queries in `scripts/monitoring` use the production App Service resource ID i
 | critical | 1 | 10 minutes, 20 combined failed requests or failures in five distinct minutes |
 
 Use row count greater than zero for all three rules. The critical rule counts raw operational events across agents. The warning rule ignores the legacy daily rejection reminder and deduplicates daily allowance logs across the UTC day. The provider rule uses request failure logs to keep the incident open during continued throttling. A substantial incident can trigger both a provider warning and a critical alert.
+
+## Turn measurement pilot
+
+Migration 0038 adds a separate measurement store. Set `Blabbo__Metrics__AgentIds` to a comma-separated list of root agent GUIDs and restart. The default is empty. Only list synthetic pilot agents during validation. Remove the setting and restart to stop collection. Expiry continues hourly. Roll back the application if needed and leave the additive schema installed.
+
+- The runtime counts authenticated or session-bound turn attempts, including validation failures after resolving the agent. Authentication failures, missing conversations, generic HTTP limits and other requests outside turn handling are excluded.
+- Surface values are `widget`, `managed` (Blabbo history), `host` (host history) and `account` (private Help). Filter by `Traffic='visitor'` for customer activity. Other categories are `preview`, `draft-test`, `published-test`, `regression`, `continuation` (tool decision) and `help` (including the configured site Help agent). Private Help is attributed to the site agent, never the inspected customer agent.
+- Sum Accepted across **all** categories for reservations. QuotaRejected counts only rejections that call the accounting service. Other denials appear by outcome with Accepted zero. Calls includes retries. A continued tool action adds tokens but no new reservation. Grounded means a verified citation was returned, not that the answer was correct. The eligible knowledge denominator includes grounded, no_evidence and uncited. Keep clarify, awaiting_approval, cancelled and errors separate.
+- Timing uses elapsed milliseconds from turn handling to first generated text and completion. Buckets are inclusive upper bounds, 0 means above 120 seconds, and -1 means no text. Timings describe server work, not confirmed receipt by a browser. The first observed time is the earliest sample, not proof of complete coverage.
+- Writes use a bounded 1,024-entry process queue and transactions of up to 128 items, with three attempts. There are no extra provider calls. SQL deduplicates request IDs for 48 hours and rejects older submissions. Daily buckets cover the last 90 UTC days. Deleting a root agent clears its measurements. No public metrics endpoint is enabled.
+
+### Check a pilot
+
+Record daily counters before the run. Use an isolated agent with no competing requests. Send known turns in all three modes, a preview, and a saved test. Include a blocked request. Wait for completion and queue drain. Bind the verified account, root agent and UTC day in these operator queries.
+
+```sql
+SELECT AgentId,Revision,Surface,Traffic,Outcome,SUM(Requests) Requests,
+       SUM(Accepted) Accepted,SUM(QuotaRejected) QuotaRejected,SUM(Calls) Calls,
+       SUM(Retries) Retries,SUM(InputTokens) InputTokens,SUM(OutputTokens) OutputTokens
+FROM dbo.TurnMetricDaily
+WHERE AccountId=@account AND RootId=@root AND DateUtc=@day
+GROUP BY AgentId,Revision,Surface,Traffic,Outcome;
+
+SELECT AgentId,FirstSeenUtc,TurnGap,RejectionGap,InputGap,OutputGap
+FROM dbo.TurnMetricCoverage
+WHERE AccountId=@account AND RootId=@root AND DateUtc=@day;
+```
+
+Compare the change in gaps with the pre-run snapshot. Zero gaps mean agreement with UsageDaily for those counters. Missing first observation, any nonzero gap, a partial rollout day, a worker crash or a dropped-sample warning means coverage may be incomplete. Validation failures without a corresponding quota write cannot be reconstructed. In-flight requests and turns spanning midnight can temporarily or permanently differ because existing token accounting uses the completion day and measurement uses reservation day. Inspect both days. Never backfill by charging a turn. If discrepancies persist, stop collection and inspect the worker logs before expanding the pilot.
