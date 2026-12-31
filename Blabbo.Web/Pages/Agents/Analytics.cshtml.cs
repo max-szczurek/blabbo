@@ -12,7 +12,7 @@ namespace Blabbo.Web.Pages.Agents;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AnalyticsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IConfiguration config,
-    KnowledgeOptions knowledge, OwnerAlertOptions alerts, ITurnMetrics metrics, DiagnosticWriter diagnostics, TimeProvider clock, ILogger<AnalyticsModel> log) : PageModel
+    KnowledgeOptions knowledge, Blabbo.Web.Widget.VisitorFeedback feedback, OwnerAlertOptions alerts, ITurnMetrics metrics, DiagnosticWriter diagnostics, TimeProvider clock, ILogger<AnalyticsModel> log) : PageModel
 {
     public static readonly Dictionary<string,string> TrafficOptions = new()
     {
@@ -31,6 +31,7 @@ public sealed class AnalyticsModel(BlabboDbContext db, ICurrentAccountAccessor a
     public DateTime Now { get; } = clock.GetUtcNow().UtcDateTime;
     public DateOnly Today => DateOnly.FromDateTime(Now);
     public DateOnly Start => Today.AddDays(1-Days);
+    public bool ShowFeedback => feedback.Pilot(Id);
     public bool ShowGaps { get; private set; }
     public bool ShowPerformance => ShowGaps && config.GetValue("Blabbo:Analytics:SourcePerformance", true);
     public bool ShowAlerts { get; private set; }

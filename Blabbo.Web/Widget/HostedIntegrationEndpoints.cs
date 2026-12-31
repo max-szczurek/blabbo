@@ -20,6 +20,7 @@ public static class HostedIntegrationEndpoints
             .AddEndpointFilter((invocation, next) => RequireMode(invocation, next, "Host"));
         group.MapGet("/attachment-policy", (HttpContext ctx) =>
             Results.Ok((AgentLimits.FromJson(ctx.Hosted().Agent.LimitsJson).Attachments ?? new()).Narrow(null)));
+        VisitorFeedback.Map(group);
         HostedChatEndpoints.MapManagedHistory(group);
     }
 

@@ -337,6 +337,81 @@
     window.parent.postMessage(msg, state.hostOrigin);
   }
 
+  function feedbackBar(id, previous) {
+    var box = el('div', 'feedback');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'Rate this reply');
+    var actions = el('div', 'feedback-actions');
+    var notice = el('span', '', 'Was this helpful?');
+    notice.setAttribute('role', 'status');
+    var rating = previous?.rating === 1 ? 'up' : previous?.rating === -1 ? 'down' : null;
+    var saved = '', hasComment = !!previous?.hasComment;
+    function action(label, fn) {
+      var button = el('button', '', label);
+      button.type = 'button';
+      button.onclick = fn;
+      return button;
+    }
+    var up = action('👍', function () { save('up', null); });
+    var down = action('👎', function () { save('down', null); });
+    up.setAttribute('aria-label', 'Helpful');
+    down.setAttribute('aria-label', 'Unhelpful');
+    var edit = action('Add comment', function () {
+      editor.hidden = false;
+      comment.placeholder = hasComment && !saved ? 'Replace your comment or save blank to clear it' : '';
+      comment.value = saved;
+      comment.focus();
+    });
+    var remove = action('Remove rating', function () { save('remove', ''); });
+    var editor = el('div', 'feedback-editor');
+    var comment = el('textarea');
+    comment.setAttribute('aria-label', 'Optional feedback comment');
+    comment.maxLength = 500;
+    comment.rows = 3;
+    var submit = action('Save comment', function () { save(rating, comment.value.trim()); });
+    var cancel = action('Cancel', function () { editor.hidden = true; edit.focus(); });
+    editor.append(el('p', '', 'The workspace owner can read your comment for up to 30 days. Leave out private details and passwords. Limit 500 characters.'),
+      comment, submit, cancel);
+    actions.append(notice, up, down, edit, remove);
+    box.append(actions, editor);
+    var privacy = el('a', '', 'Privacy');
+    privacy.href = '/privacy';
+    privacy.target = '_blank';
+    privacy.rel = 'noopener noreferrer';
+    actions.appendChild(privacy);
+    els.msgs.appendChild(box);
+
+    function display() {
+      up.setAttribute('aria-pressed', String(rating === 'up'));
+      down.setAttribute('aria-pressed', String(rating === 'down'));
+      remove.hidden = edit.hidden = !rating;
+      edit.textContent = hasComment && !saved ? 'Replace comment' : saved ? 'Edit comment' : 'Add comment';
+      editor.hidden = true;
+    }
+    display();
+    async function save(value, text) {
+      var buttons = box.querySelectorAll('button,textarea');
+      buttons.forEach(function (b) { b.disabled = true; });
+      notice.textContent = 'Saving…';
+      try {
+        var res = await api('/feedback/' + encodeURIComponent(id), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rating: value, comment: text })
+        }, true);
+        if (!res.ok) {
+          notice.textContent = res.status === 429 ? 'Please wait a minute.' : 'Feedback unavailable.';
+          return;
+        }
+        rating = value === 'remove' ? null : value;
+        if (text !== null) { saved = text; hasComment = !!text; }
+        comment.value = '';
+        display();
+        notice.textContent = rating ? 'Feedback saved' : 'Feedback removed';
+      } catch (_) { notice.textContent = 'Could not confirm. Try again.'; }
+      finally { buttons.forEach(function (b) { b.disabled = false; }); }
+    }
+  }
+
   function authHeaders(extra) {
     var h = extra || {};
     if (helpView) h.Authorization = 'Help ' + reference;
@@ -1501,10 +1576,12 @@
         d.messages.forEach(function (m) {
           (m.attachments || []).forEach(function (file) { knownFiles.set(file.id, file); });
         });
+        var ratings = new Map((d.feedback || []).map(function (r) { return [r.id, r]; }));
         d.messages.forEach(function (m) {
           var sources = null;
           (m.citations || []).forEach(function (c) { sources = sources || {}; sources[c.index] = displayCitation(c); });
           addMsg(m.role, m.text, { incomplete: m.incomplete, sources: sources, attachments: m.attachments });
+          if (m.role === 'assistant' && ratings.has(m.id)) feedbackBar(m.id, ratings.get(m.id));
         });
         (d.pendingApprovals || []).forEach(function (a) { approvalCard(a); });
       });
@@ -1741,6 +1818,7 @@
     els.msgs.appendChild(progress);
     beginReply(progress);
     var review = null;
+    var feedbackId = null;
     var botEl = null, raw = '', raf = 0, stopped = false, chip = null, toolChip = null, sources = {}, nSources = 0;
     // Early sections contain only checked text and source numbers. Never mix
     // them into the final transcript or make their links interactive.
@@ -1791,6 +1869,7 @@
         var block = sourcesBlock(Object.keys(sources).map(function (k) { return sources[k]; }).sort(function (a, b) { return a.index - b.index; }));
         if (block) els.msgs.appendChild(block);
       }
+      if (feedbackId && botEl && !preview && !privateMode && !opts?.incomplete) feedbackBar(feedbackId);
       if (privateMode && review && !opts?.incomplete) draftReview(review);
       if (privateMode && botEl && !opts?.incomplete) {
         var turns = privateHistory?.agentId === picker.value ? privateHistory.turns : [];
@@ -1863,6 +1942,7 @@
           note(data.status === 'Expired' ? 'That request expired.' : 'Request declined.');
         } else if (name === 'message.completed') {
           awaitingCompletion = false;
+          feedbackId = data.feedbackId;
           if (data.stopReason === 'cancelled') stopped = true;
           else if (data.stopReason !== 'awaiting_approval') toHost({ type: 'agentdock:unread' });
         } else if (name === 'error') {

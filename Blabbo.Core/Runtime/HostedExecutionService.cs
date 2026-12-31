@@ -14,7 +14,8 @@ public sealed record ExecutionMessage(string Role, string Text);
 public sealed record ExecutionEvent(string Type, string? Text = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CitationSource? Citation = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Continuation = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ModelUsageReceipt? Usage = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ModelUsageReceipt? Usage = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? FeedbackId = null);
 
 /// <summary>Runs one host-owned turn with in-memory conversation state and aggregate usage accounting.</summary>
 public sealed class HostedExecutionService(

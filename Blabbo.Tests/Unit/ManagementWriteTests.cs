@@ -57,6 +57,8 @@ public sealed partial class ManagementWriteTests
         services.AddSingleton(new AttachmentBlobs(null));
         services.AddScoped<ManagedAttachments>();
         services.AddManagementMcp();
+        services.AddDataProtection();
+        services.AddSingleton<Blabbo.Web.Widget.VisitorFeedback>();
         services.AddScoped<ManagementKeys>();
         services.AddScoped<ManagementAgents>();
         services.AddScoped<IAgentService, AgentService>();

@@ -153,6 +153,8 @@ builder.Services.AddHostedService<Blabbo.Web.Services.AttachmentCleanup>();
 builder.Services.AddSingleton<TurnMetricWriter>();
 builder.Services.AddSingleton<ITurnMetrics>(sp => sp.GetRequiredService<TurnMetricWriter>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<TurnMetricWriter>());
+builder.Services.AddSingleton<VisitorFeedback>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<VisitorFeedback>());
 builder.Services.AddSingleton<DiagnosticWriter>();
 builder.Services.AddSingleton<ITraceSink>(sp => sp.GetRequiredService<DiagnosticWriter>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DiagnosticWriter>());

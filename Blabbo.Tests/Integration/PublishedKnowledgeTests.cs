@@ -51,6 +51,7 @@ public sealed partial class KnowledgePreviewTests
         var metrics = new MetricSink();
         await using var factory = new AppFactory("Staging", new()
         {
+            ["Blabbo:Feedback:AgentIds"] = $"{agentA.Id},{agentB.Id}",
             ["BLABBO_DEV_LOGIN_SECRET"] = secret,
             ["BLABBO_DEV_LOGIN_EMAILS"] = a.Email + "," + b.Email,
             ["BLABBO_KEYVAULT_KEY_ID"] = "https://unused.invalid/keys/x"
@@ -130,6 +131,7 @@ public sealed partial class KnowledgePreviewTests
             await WebHelpers.PublishAgentDraftAsync(ownerA, agentA.Id);
             await WidgetToken(widgetA, agentA.Id);
             var consentCheck = await Ask(widgetA, await ConversationAsync(widgetA), "Read the preview-only library.");
+            Assert.IsFalse(consentCheck.Contains("feedbackId"));
             Assert.IsFalse(consentCheck.Contains(privateOnly.Sources.Single().SeedUrl));
             Assert.HasCount(0, provider.Calls);
 
@@ -158,6 +160,9 @@ public sealed partial class KnowledgePreviewTests
 
             await WidgetToken(widgetA, agentA.Id);
             await WidgetToken(widgetB, agentB.Id);
+            var feedbackPage = $"/Agents/Feedback/{agentA.Id}";
+            Assert.AreEqual(HttpStatusCode.NotFound, (await ownerB.GetAsync(feedbackPage)).StatusCode);
+            await SetFeedbackAsync(ownerA, feedbackPage, "enable");
             var conversation = await ConversationAsync(widgetA);
             var otherConversation = await ConversationAsync(widgetB);
             var managedConversation = await managed.PostAsync(managedRoot + "/conversations", null);
@@ -168,6 +173,20 @@ public sealed partial class KnowledgePreviewTests
             claude.Script = (request, _) => request.Tools is { Count: > 0 } ? PlanStock() : PublishedAnswer(request);
             async Task VerifyTrace(HttpResponseMessage result, string mode, Guid? chat)
             {
+                StringAssert.Contains(await result.Content.ReadAsStringAsync(), "feedbackId");
+                var reference = FeedbackReference(await result.Content.ReadAsStringAsync());
+                if (mode == "Widget")
+                {
+                    using var stranger = factory.NewClient();
+                    await WidgetToken(stranger, agentA.Id);
+                    await CheckWidgetFeedback(a.Db, ownerA, feedbackPage, widgetA, widgetB, stranger, reference);
+                }
+                else
+                {
+                    var client = mode == "Host-managed" ? host : managed;
+                    var root = mode == "Host-managed" ? hostRoot : managedRoot;
+                    await CheckHostedFeedback(client, root, managed, managedRoot, wrongWorkspace, reference, user);
+                }
                 var id = Guid.Parse(result.Headers.GetValues("X-Blabbo-Trace-Id").Single());
                 TurnDiagnostic? row = null;
                 for (var i = 0; i < 50 && row == null; i++)
@@ -296,6 +315,11 @@ public sealed partial class KnowledgePreviewTests
                 Assert.IsFalse(plan.Messages.Any(x => x.ToJsonString().Contains("REPLAYED RETRIEVAL") || x.ToJsonString().Contains("Receiving rule from")));
                 Assert.IsNull(claude.Requests[^1].Tools);
             }
+            var totals = await ownerA.GetStringAsync(feedbackPage);
+            StringAssert.Contains(totals, "Eligible replies<strong>3");
+            StringAssert.Contains(totals, "Ratings<strong>2");
+            StringAssert.Contains(totals, "66.7%");
+            await SetFeedbackAsync(ownerA, feedbackPage, "disable");
             Assert.IsFalse(claude.Requests.SelectMany(r => r.Messages).Any(m => m.ToJsonString().Contains(PublishedSearch.PrivatePassage)));
             Assert.IsTrue(provider.Calls.Where(x => x.Account == a.AccountId).All(x => x.Library == approved.Id && x.Revision == agentA.Id));
 

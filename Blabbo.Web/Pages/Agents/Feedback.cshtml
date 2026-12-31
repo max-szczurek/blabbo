@@ -1,0 +1,38 @@
+@page "/Agents/Feedback/{id:guid}"
+@model Blabbo.Web.Pages.Agents.FeedbackModel
+@{
+    ViewData["Title"] = "Visitor feedback";
+    var counts = Model.Counts;
+}
+<div class="analytics gaps">
+    <a href="/Agents/Analytics/@Model.Id">Analytics · @Model.Name</a>
+    <h1>Visitor feedback</h1>
+    <section class="metric">
+        <h2>Ask visitors if answers were helpful</h2>
+        <p>Visitors can rate completed replies and leave an optional comment. Hosted applications must display their own controls. Changes take effect immediately for new replies.</p>
+        @if (!Model.Collect) { <p role="status">Collection is paused by the operator.</p> }
+        @if (!Model.Render) { <p role="status">Widget controls are hidden by the operator.</p> }
+        <form method="post">
+            @if (Model.Enabled) { <button name="operation" value="disable">Turn off feedback</button> }
+            else if (Model.Collect) { <button name="operation" value="enable">Turn on feedback</button> }
+        </form>
+    </section>
+    <h2>Last 30 days</h2>
+    <div class="analytics-grid">
+        <div class="metric">Eligible replies<strong>@counts.Responses</strong>issued a feedback reference</div>
+        <div class="metric">Ratings<strong>@counts.Ratings</strong>@counts.Positive helpful · @(counts.Ratings-counts.Positive) unhelpful</div>
+        <div class="metric">Participation<strong>@Blabbo.Web.Pages.Agents.FeedbackModel.Rate(counts.Ratings,counts.Responses)</strong>of eligible replies rated</div>
+        <div class="metric">Positive share<strong>@Blabbo.Web.Pages.Agents.FeedbackModel.Rate(counts.Positive,counts.Ratings)</strong>of ratings marked helpful</div>
+    </div>
+    <p class="muted">Counts use reply time in UTC. A changed vote replaces the previous vote. Removed votes leave the reply eligible. Hosted apps may not display every invitation.</p>
+    <h2>Recent comments</h2>
+    <p class="muted">Only the owner can see these comments. Showing up to 50, ordered by reply time. Feedback expires 30 days after the reply.</p>
+    @if (Model.Comments.Count == 0) { <p>No comments yet.</p> }
+    @foreach (var item in Model.Comments)
+    {
+        <article class="metric">
+            <b>@(item.Rating == 1 ? "Helpful" : "Unhelpful")</b> · @(item.Surface switch { "widget" => "Widget", "host" => "Host-managed", _ => "Blabbo-managed" }) · @item.CreatedUtc.ToString("yyyy-MM-dd HH:mm") UTC
+            <p>@Model.Text(item)</p>
+        </article>
+    }
+</div>

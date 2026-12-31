@@ -94,7 +94,13 @@ public static class HostedExecutionEndpoints
         try
         {
             await execute(
-                (message, cancellation) => WriteFrame($"data: {JsonSerializer.Serialize(message, Json)}\n\n", cancellation),
+                async (message, cancellation) =>
+                {
+                    if (message.Type == "done" && ctx.Hosted().Integration?.HistoryMode == "Host")
+                        message = message with { FeedbackId = await ctx.RequestServices.GetRequiredService<VisitorFeedback>()
+                            .OfferAsync(ctx, null) };
+                    await WriteFrame($"data: {JsonSerializer.Serialize(message, Json)}\n\n", cancellation);
+                },
                 stream.Token);
         }
         finally
