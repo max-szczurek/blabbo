@@ -128,6 +128,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             return Results.Ok(new { target.Name, target.HasPublished, hasDraft = draft != null,
                 settings = DraftProposal.Compare(published, AgentService.ToInput(draft ?? target), true) });
         }
+        var signals = ctx.RequestServices.GetService<IAgentSignals>();
         var stream = new StreamingContentAccumulator();
         using var measurement = new HelpMeasurement(TurnSample.Start(ctx.RequestServices.GetService<ITurnMetrics>(),
             clock, site, "account", "help"), stream, ct);
@@ -135,8 +136,10 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             text.Contains("blb_mgmt_", StringComparison.OrdinalIgnoreCase) || text.Contains("sk-ant-", StringComparison.OrdinalIgnoreCase) || text.Length > Math.Min(4000, limits.MaxMessageChars))
             return Results.BadRequest();
         var ip = ctx.Connection.RemoteIpAddress?.ToString();
-        if (!limiter.TryAcquire($"s:{session.Id}", limits.TurnsPerSessionPerHour, TimeSpan.FromHours(1)) ||
-            !limiter.TryAcquire($"i:{site.Id}:{ip}", limits.TurnsPerIpPerHour, TimeSpan.FromHours(1)))
+        if (!limiter.TryAcquire($"s:{session.Id}", limits.TurnsPerSessionPerHour, TimeSpan.FromHours(1),
+                n => signals?.ReportExpanded(site.Id, "session-hour", n, limits.TurnsPerSessionPerHour, limits.WarnAt)) ||
+            !limiter.TryAcquire($"i:{site.Id}:{ip}", limits.TurnsPerIpPerHour, TimeSpan.FromHours(1),
+                n => signals?.ReportExpanded(site.Id, "ip-hour", n, limits.TurnsPerIpPerHour, limits.WarnAt)))
         {
             measurement.Outcome = "rate_limited";
             return Results.StatusCode(429);
@@ -151,6 +154,11 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             return Results.StatusCode(503);
         }
         var gateway = ctx.RequestServices.GetRequiredService<IClaudeGateway>();
+        void ReportBusy(Exception? error = null)
+        {
+            if (error is ClaudeApiException { IsBusy: true } || stream.ErrorType is "overloaded_error" or "rate_limit_error")
+                signals?.ReportExpanded(site.Id, "provider-busy", 1, 1, 100);
+        }
         async Task<bool> Reserve()
         {
             measurement.Sample?.Reserving();
@@ -176,7 +184,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 await foreach (var ev in gateway.StreamAsync(suggestion, access.Key, ct))
                 {
                     stream.Apply(ev);
-                    if (stream.ErrorType != null) break;
+                    if (stream.ErrorType != null) { ReportBusy(); break; }
                 }
                 if (revising != null)
                 {
@@ -189,7 +197,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 measurement.Outcome = steps == null ? "invalid_plan" : "answered";
                 return steps == null ? Results.UnprocessableEntity() : Results.Ok(new { steps });
             }
-            catch (Exception) when (!ct.IsCancellationRequested) { return Results.StatusCode(503); }
+            catch (Exception ex) when (!ct.IsCancellationRequested) { ReportBusy(ex); return Results.StatusCode(503); }
             finally { await usage.AddTokensAsync(site.Id, stream.InputTokens, stream.OutputTokens, 0, 0, CancellationToken.None); }
         }
 
@@ -206,12 +214,13 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 await foreach (var ev in gateway.StreamAsync(report.Focus(model.ModelId, text), access.Key, ct))
                 {
                     stream.Apply(ev);
-                    if (stream.ErrorType != null) break;
+                    if (stream.ErrorType != null) { ReportBusy(); break; }
                 }
                 if (stream.ErrorType == null && stream.StopReason == "end_turn") focus = stream.DisplayText();
             }
-            catch (Exception) when (!ct.IsCancellationRequested)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
+                ReportBusy(ex);
                 // Prioritization is optional. Always render the server findings.
             }
             finally { await usage.AddTokensAsync(site.Id, stream.InputTokens, stream.OutputTokens, 0, 0, CancellationToken.None); }
@@ -281,7 +290,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                     await Emit("text.delta", new { text = delta });
                     await ctx.Response.Body.FlushAsync(ct);
                 }
-                if (stream.ErrorType != null) break;
+                if (stream.ErrorType != null) { ReportBusy(); break; }
             }
             if (stream.ErrorType == null && stream.StopReason == "tool_use")
             {
@@ -363,8 +372,9 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 await Emit("message.completed", new { stopReason = "end_turn" });
             }
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            ReportBusy(ex);
             await Emit("error", new { message = "Settings Help is temporarily unavailable." });
         }
         finally

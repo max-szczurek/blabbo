@@ -88,6 +88,7 @@ internal static class KnowledgeFollowups
         async Task<string?> ReadAsync(ClaudeRequest call, bool retry)
         {
             var acc = new StreamingContentAccumulator();
+            var busy = false;
             try
             {
                 await foreach (var chunk in gateway.StreamAsync(call, key, timeout.Token))
@@ -98,7 +99,16 @@ internal static class KnowledgeFollowups
                     acc.Blocks.Any(b => b["type"]?.ToString() is "tool_use" or "server_tool_use")) return null;
                 return text;
             }
-            finally { record?.Invoke(acc.Receipt(0, retry)); }
+            catch (ClaudeApiException ex) when (ex.IsBusy)
+            {
+                busy = true;
+                throw;
+            }
+            finally
+            {
+                var receipt = acc.Receipt(0, retry);
+                record?.Invoke(busy ? receipt with { Busy = true } : receipt);
+            }
         }
     }
 }

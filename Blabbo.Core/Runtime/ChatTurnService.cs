@@ -127,15 +127,18 @@ public sealed class ChatTurnService(
                 return Reject(409, "approval_pending", "Please approve or deny the pending action first.");
 
             var ip = r.ClientIp ?? "unknown";
-            if (!limiter.TryAcquire($"s:{r.Session.Id}", limits.TurnsPerSessionPerHour, TimeSpan.FromHours(1))
-                || !limiter.TryAcquire($"i:{r.Agent.Id}:{ip}", limits.TurnsPerIpPerHour, TimeSpan.FromHours(1)))
+            if (!limiter.TryAcquire($"s:{r.Session.Id}", limits.TurnsPerSessionPerHour, TimeSpan.FromHours(1),
+                n => signals?.ReportExpanded(r.Agent.Id, "session-hour", n, limits.TurnsPerSessionPerHour, limits.WarnAt))
+                || !limiter.TryAcquire($"i:{r.Agent.Id}:{ip}", limits.TurnsPerIpPerHour, TimeSpan.FromHours(1),
+                n => signals?.ReportExpanded(r.Agent.Id, r.HostedKnowledge == null ? "ip-hour" : "user-hour", n, limits.TurnsPerIpPerHour, limits.WarnAt)))
             {
                 sample?.QuotaRejected();
                 await usage.RecordRejectedAsync(r.Agent.AccountId, r.Agent.Id, ct);
                 return Reject(429, "rate_limited", "You're sending messages too quickly. Please try again later.");
             }
             sample?.Reserving();
-            if (!await usage.TryReserveTurnAsync(r.Agent.AccountId, r.Agent.Id, limits.TurnsPerDay, ct))
+            if (!await usage.TryReserveTurnAsync(r.Agent.AccountId, r.Agent.Id,
+                limits.ReservationCap(r.HostedKnowledge != null && !r.KnowledgeTest && r.Session.Mode == "Signed"), ct))
             {
                 sample?.QuotaRejected();
                 await usage.RecordRejectedAsync(r.Agent.AccountId, r.Agent.Id, ct);
@@ -251,6 +254,7 @@ public sealed class ChatTurnService(
         }
         var meter = new TurnUsage(receipt =>
         {
+            if (receipt.Busy) signals?.ReportExpanded(r.Agent.Id, "provider-busy", 1, 1, 100);
             trace?.Record(receipt);
             if (r.IncludeUsage && r.HostedKnowledge?.IntegrationId != null) Report(receipt);
         });

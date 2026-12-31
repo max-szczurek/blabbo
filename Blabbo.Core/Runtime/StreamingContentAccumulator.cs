@@ -33,6 +33,7 @@ public sealed class StreamingContentAccumulator(CitationRegistry? citations = nu
             _hasInput && _hasFinalOutput && ModelId is { Length: > 0 } && ErrorType is null &&
             StopReason is not null && CacheWriteTokens == _write5m + _write1h && WebSearchRequests == 0, retried)
         {
+            Busy = ErrorType is "overloaded_error" or "rate_limit_error",
             Stop = ErrorType != null ? "error" : StopReason switch
             {
                 "end_turn" or "max_tokens" or "tool_use" or "pause_turn" or "stop_sequence" or "refusal" => StopReason,

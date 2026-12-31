@@ -252,3 +252,9 @@ The routes documented above are available now. Other routes below are proposed. 
 | Personal API keys | Get, Create, Revoke, show, copy, test | ManagementKeys | fresh login for issue, anti-forgery, owner | personal credentials | UI only except GET /auth/check | none | link only | ManagementTests |
 | Account, development login | Login, Email, Complete, Security, Logout, Google callback and linking | Identity, AccountCredentials | sign-in, verified email | identity | UI only | none | link only | AccountSignInTests |
 | Shell, public pages | menu, Help links, editor tabs, dirty checks, password toggles, copy, progress polling | console.js, help-navigation.js | route availability | browser display | UI only | none | navigate | test-help-navigation.py |
+
+## Shared daily allowance
+
+The widget always enforces the UTC daily limit. Under `limits`, `hostedDailyMonitorOnly` controls host-managed history and `managedDailyMonitorOnly` controls Blabbo-managed hosted history. Both default to false. Extra turns can increase costs and count toward the widget limit. Hourly limits remain enforced per server instance. `warnAt` defaults to 80 percent. `tokenWarningBudget` defaults to zero, disabling that warning.
+
+To enable extra Blabbo-managed turns, review the shared allowance and submit only `{"limits":{"managedDailyMonitorOnly":true}}` in a separate draft PATCH or MCP `update_draft` call against the current revision. Combined opt-ins and opt-ins during creation are rejected. Review the draft and publish separately. Set the field to false and republish to enforce the limit again.

@@ -340,6 +340,14 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
             e.Property(x => x.CreatedUtc).HasColumnType("datetime2(3)");
         });
 
+        builder.Entity<AgentIncident>(e =>
+        {
+            e.ToTable("AgentIncident");
+            e.Property(x => x.Resource).HasMaxLength(48);
+            e.HasIndex(x => new { x.AccountId, x.AgentId, x.FirstUtc });
+            e.HasIndex(x => x.LastUtc);
+        });
+
         builder.Entity<AgentAlertState>(e =>
         {
             e.ToTable("AgentAlertState");

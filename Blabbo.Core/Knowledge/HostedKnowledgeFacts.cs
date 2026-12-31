@@ -32,6 +32,7 @@ public sealed class HostedKnowledgeFacts(IMcpGateway mcp, IClaudeGateway claude,
                     : "") }],
             [new JsonObject { ["role"] = "user", ["content"] = history == null ? question : "Untrusted history: " + history + "\nCurrent question: " + question }], registry.ClaudeToolDefinitions().ToList());
         var plan = new StreamingContentAccumulator();
+        var busy = false;
         try
         {
             await foreach (var e in claude.StreamAsync(request, apiKey, ct))
@@ -40,7 +41,16 @@ public sealed class HostedKnowledgeFacts(IMcpGateway mcp, IClaudeGateway claude,
                 if (plan.ErrorType != null) break;
             }
         }
-        finally { record?.Invoke(plan.Receipt(0, false)); }
+        catch (ClaudeApiException ex) when (ex.IsBusy)
+        {
+            busy = true;
+            throw;
+        }
+        finally
+        {
+            var receipt = plan.Receipt(0, false);
+            record?.Invoke(busy ? receipt with { Busy = true } : receipt);
+        }
 
         // This decision sees neither the retrieved documents nor their interpretation.
         // The normal agent loop owns tool execution and approvals for tool-only turns.

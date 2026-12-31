@@ -45,6 +45,8 @@ public partial class EditModel(ManagementAgents management, IAgentService agents
         public int WarnAt { get; set; } = 80;
         public int TokenWarningBudget { get; set; }
         public bool HostedDailyMonitorOnly { get; set; }
+        public bool ManagedDailyMonitorOnly { get; set; }
+        public bool ConfirmManagedOverage { get; set; }
         public int TurnsPerDay { get; set; } = 500;
         public int MaxMessageChars { get; set; } = 4000;
         public bool AttachmentsEnabled { get; set; }
@@ -69,6 +71,7 @@ public partial class EditModel(ManagementAgents management, IAgentService agents
         public int Order { get; set; }
     }
 
+    public bool ReviewManagedOverage { get; private set; }
     [BindProperty] public Form Input { get; set; } = new();
     [BindProperty] public List<SkillPick> SkillPicks { get; set; } = [];
     public IReadOnlyList<SkillSummary> AllSkills { get; private set; } = [];
@@ -138,13 +141,19 @@ public partial class EditModel(ManagementAgents management, IAgentService agents
         if (account == null) return Forbid();
         AgentId = id;
 
-        if (id != null && await agents.GetAsync(account.Id, id.Value, ct) is not { DraftOfId: null })
-            return NotFound();
-
+        var rootAgent = id.HasValue ? await agents.GetAsync(account.Id, id.Value, ct) : null;
+        if (id.HasValue && rootAgent == null) return NotFound();
         var input = ToInput(Input);
+        if (input.Limits.ManagedDailyMonitorOnly && !Input.ConfirmManagedOverage)
+        {
+            var current = rootAgent == null ? null : await drafts.FindAsync(account.Id, rootAgent.Id, ct) ?? rootAgent;
+            ReviewManagedOverage = current == null || !AgentLimits.FromJson(current.LimitsJson).ManagedDailyMonitorOnly;
+        }
         AgentResult result;
         if (ModelState.Values.Any(v => v.Errors.Any(e => e.Exception != null)))
             result = AgentResult.Fail("Check the settings and correct any invalid values.");
+        else if (ReviewManagedOverage)
+            result = AgentResult.Fail("Review the shared daily allowance in Embed and limits and confirm extra Blabbo-managed turns.");
         else if (id == null)
             result = await drafts.CreateAsync(account.Id, input, ct);
         else
@@ -267,6 +276,7 @@ public partial class EditModel(ManagementAgents management, IAgentService agents
         WebSearchDomainMode = i.WebSearchDomainMode, WebSearchDomainsText = string.Join("\n", i.WebSearchDomains),
         TurnsPerSessionPerHour = i.Limits.TurnsPerSessionPerHour, TurnsPerIpPerHour = i.Limits.TurnsPerIpPerHour,
         WarnAt=i.Limits.WarnAt, TokenWarningBudget=i.Limits.TokenWarningBudget, HostedDailyMonitorOnly=i.Limits.HostedDailyMonitorOnly,
+        ManagedDailyMonitorOnly = i.Limits.ManagedDailyMonitorOnly,
         TurnsPerDay = i.Limits.TurnsPerDay, MaxMessageChars = i.Limits.MaxMessageChars,
         AttachmentsEnabled = i.Limits.Attachments.Enabled,
         AttachmentTypes = string.Join(", ", i.Limits.Attachments.AllowedTypes),
@@ -309,6 +319,7 @@ public partial class EditModel(ManagementAgents management, IAgentService agents
             {
                 TurnsPerSessionPerHour = f.TurnsPerSessionPerHour, TurnsPerIpPerHour = f.TurnsPerIpPerHour,
                 WarnAt=f.WarnAt, TokenWarningBudget=f.TokenWarningBudget, HostedDailyMonitorOnly=f.HostedDailyMonitorOnly,
+                ManagedDailyMonitorOnly = f.ManagedDailyMonitorOnly,
                 TurnsPerDay = f.TurnsPerDay, MaxMessageChars = f.MaxMessageChars,
                 Attachments = new()
                 {

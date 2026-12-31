@@ -312,6 +312,50 @@ public class WidgetTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ManagedHistoryUsesSharedAllowanceAndKeepsHourlyLimit(bool monitor)
+    {
+        await using var env = await Env.StartAsync(i => i.Limits = new AgentLimits
+        {
+            TurnsPerDay = 1, TurnsPerSessionPerHour = 2, ManagedDailyMonitorOnly = monitor,
+            HostedDailyMonitorOnly = true
+        });
+        using var scope = env.Factory.Services.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<HostedIntegrationService>();
+        var integration = (await service.SaveAsync(env.AccountId, null, new HostedIntegrationInput
+        {
+            Name = "Shared usage", AgentId = env.Agent.Id, HistoryMode = HostedIntegration.ManagedHistory
+        }, default)).Integration!;
+        using var host = env.Visitor();
+        var key = await service.CreateKeyAsync(env.AccountId, integration.Id, "Limit", default);
+        host.DefaultRequestHeaders.Authorization = new("Bearer", key);
+        host.DefaultRequestHeaders.Add("X-Blabbo-User", Guid.NewGuid().ToString());
+        host.DefaultRequestHeaders.Add("X-Blabbo-Workspace", Guid.NewGuid().ToString());
+        var root = $"/api/hosted-integrations/v1/{integration.Id}/conversations";
+        var response = await host.PostAsync(root, null);
+        response.EnsureSuccessStatusCode();
+        var thread = (await response.Content.ReadFromJsonAsync<JsonObject>())!["id"];
+        async Task<HttpStatusCode> Ask()
+        {
+            using var reply = await host.PostAsJsonAsync($"{root}/{thread}/turns", new { text = "hi" });
+            if (reply.IsSuccessStatusCode) StringAssert.Contains(await reply.Content.ReadAsStringAsync(), "done");
+            return reply.StatusCode;
+        }
+        Assert.AreEqual(HttpStatusCode.OK, await Ask());
+        Assert.AreEqual(monitor ? HttpStatusCode.OK : HttpStatusCode.TooManyRequests, await Ask());
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, await Ask());
+        using var widget = await env.SessionAsync();
+        var blocked = await TurnAsync(widget, await NewConversationAsync(widget), "hi");
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        StringAssert.Contains(await blocked.Content.ReadAsStringAsync(), "daily_limit");
+        var db = scope.ServiceProvider.GetRequiredService<BlabboDbContext>();
+        var usage = await db.UsageDailies.SingleAsync(x => x.AgentId == env.Agent.Id);
+        Assert.AreEqual(monitor ? 2 : 1, usage.Turns);
+        Assert.AreEqual(monitor ? 2 : 3, usage.RejectedRequests);
+    }
+
+    [TestMethod]
     public async Task V14_Limits_SessionHourly_DailyCap_AndConcurrentTurn()
     {
         await using var env = await Env.StartAsync(i => i.Limits = new AgentLimits { TurnsPerDay = 40, TurnsPerSessionPerHour = 30, TurnsPerIpPerHour = 100 });

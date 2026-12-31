@@ -64,6 +64,21 @@
           "turnsPerIpPerHour": {
             "type": "integer"
           },
+          "warnAt": {
+            "type": "integer", "minimum": 1, "maximum": 100, "default": 80
+          },
+          "tokenWarningBudget": {
+            "type": "integer", "minimum": 0, "default": 0,
+            "description": "Daily input plus output tokens. Zero disables this warning."
+          },
+          "hostedDailyMonitorOnly": {
+            "type": "boolean", "default": false,
+            "description": "Allow host-managed history to continue past the shared daily allowance."
+          },
+          "managedDailyMonitorOnly": {
+            "type": "boolean", "default": false,
+            "description": "Allow Blabbo-managed hosted history to exceed the shared daily allowance. Enable in a separate draft PATCH after reviewing costs."
+          },
           "turnsPerDay": {
             "type": "integer"
           },

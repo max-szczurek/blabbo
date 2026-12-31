@@ -89,9 +89,15 @@ public sealed partial class ManagementWriteTests
         Assert.AreEqual(agentId, list.GetProperty("items")[0].GetProperty("id").GetGuid());
         var published = await Call("publish_agent", new { agentId, ifMatch = created.GetProperty("etag"), requestId = Guid.NewGuid() });
         var tag = published.GetProperty("etag");
-        var edit = await Call("update_draft", new { agentId, ifMatch = tag, requestId = Guid.NewGuid(),
+        await Call("update_draft", new { agentId, ifMatch = tag, requestId = Guid.NewGuid(),
+            body = new { limits = new { managedDailyMonitorOnly = true, warnAt = 70 } } }, 400);
+        var policy = await Call("update_draft", new { agentId, ifMatch = tag, requestId = Guid.NewGuid(),
+            body = new { limits = new { managedDailyMonitorOnly = true } } });
+        var edit = await Call("update_draft", new { agentId, ifMatch = policy.GetProperty("etag"), requestId = Guid.NewGuid(),
             body = new { appearance = new { title = "Second" } } });
         var view = (await Call("get_agent", new { agentId })).GetProperty("data");
+        Assert.IsTrue(view.GetProperty("draft").GetProperty("limits").GetProperty("managedDailyMonitorOnly").GetBoolean());
+        Assert.IsFalse(view.GetProperty("published").GetProperty("limits").GetProperty("managedDailyMonitorOnly").GetBoolean());
         Assert.AreEqual("First", view.GetProperty("published").GetProperty("appearance").GetProperty("title").GetString());
         Assert.AreEqual("Second", view.GetProperty("draft").GetProperty("appearance").GetProperty("title").GetString());
         await Call("publish_agent", new { agentId, ifMatch = tag, requestId = Guid.NewGuid() }, 412);

@@ -145,7 +145,9 @@ public sealed partial class ManagementWriteTests
         await Send(post, path + "/publish", 404, published.Tag);
         await Send(HttpMethod.Delete, path, 404, published.Tag);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key.Secret);
-        var updated = await Send(patch, path + "/draft", 200, published.Tag, edit);
+        await Send(patch, path + "/draft", 400, published.Tag, """{"limits":{"managedDailyMonitorOnly":true,"turnsPerDay":600}}""");
+        var policy = await Send(patch, path + "/draft", 200, published.Tag, """{"limits":{"managedDailyMonitorOnly":true}}""");
+        var updated = await Send(patch, path + "/draft", 200, policy.Tag, edit);
         await Send(patch, path + "/draft", 412, published.Tag, edit);
         await Send(post, path + "/publish", 412, published.Tag);
         var detail = (await Send(get, path, 200)).Text;
@@ -160,6 +162,8 @@ public sealed partial class ManagementWriteTests
         var saved = await db.Agents.AsNoTracking().SingleAsync(x => x.Id == id);
         Assert.AreEqual("private", saved.SystemPrompt);
         Assert.AreEqual("Disabled", saved.Status);
+        Assert.IsTrue(AgentLimits.FromJson(saved.LimitsJson).ManagedDailyMonitorOnly);
+        Assert.IsFalse(AgentLimits.FromJson(saved.LimitsJson).HostedDailyMonitorOnly);
         Assert.AreEqual(2, AgentLimits.FromJson(saved.LimitsJson).Attachments.MaxFiles);
         Assert.AreEqual("New title", AppearanceSettings.FromJson(saved.AppearanceJson).Title);
         Assert.IsTrue(saved.LockModelFamily && saved.WebSearchEnabled && !saved.AllowExternalSessionId);

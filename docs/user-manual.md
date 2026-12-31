@@ -412,6 +412,14 @@ While the agent is writing, the answer is provisional. Source details become ava
 | Turns per day | 500 | 1–5,000 |
 | Max message length | 4,000 characters | 100–8,000 characters |
 
+### How do daily limits work across chat modes?
+
+In **Embed and limits**, set the warning percentage (80% by default). The optional daily token warning counts input and output tokens together. Zero turns that warning off. These warnings never stop a reply. A provider busy signal means the provider reported pressure. It cannot tell you how much provider quota remains.
+
+The widget and both hosted history modes share the agent’s daily allowance, which resets at midnight UTC. By default all three stop accepting new questions at the limit. Select **Host stores history** or **Blabbo stores history** to allow that hosted mode to continue in monitor-only mode. Existing host-managed settings stay as configured. When enabling extra Blabbo-managed turns, choose **Save draft**, review the impact, check the confirmation and save again. With Blabbo Help, request this change on its own and review the proposal. Publish the draft to apply it. Clear the corresponding option and republish to restore enforcement.
+
+For example, if the widget used 300 turns and your host used 200, a limit of 500 stops the widget. A hosted mode set to monitor only can still accept turn 501. Extra turns can increase charges. Use different agents for independent allowances. Hourly limits stay active on each server instance. Hosted requests use the host’s signed user identity for the per-user limit.
+
 These limits bound visitor use. They do not guarantee how much your Anthropic account spends. A busy network can reach the per-IP limit across multiple visitors. Start conservatively and monitor real usage. Test mobile and desktop on the published page. Changes in the editor require saving and publishing before they affect visitors.
 
 **Developer session IDs.** By default the browser keeps a visitor session. **Allow `data-session-id` in the embed code** permits your site to supply an unpredictable GUID to reopen the same chat in another browser. Anyone with the same ID can reuse the conversation. Generate the value on your backend, keep it scoped to the authenticated user and conversation, and render it only on your own authenticated pages. Omit it for anonymous public pages. An agent UUID identifies the widget and can appear in HTML. Never put a provider key or hosted server key in the snippet. An origin allowlist controls embedding and cannot grant per-visitor data permissions.

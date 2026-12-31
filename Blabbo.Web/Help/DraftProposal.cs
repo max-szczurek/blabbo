@@ -52,6 +52,10 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
         ["appearance.panelHeight"] = ("Panel height (px)", "integer"),
         ["limits.turnsPerSessionPerHour"] = ("Turns per session per hour", "integer"),
         ["limits.turnsPerIpPerHour"] = ("Turns per IP per hour", "integer"),
+        ["limits.warnAt"] = ("Usage warning (%)", "integer"),
+        ["limits.tokenWarningBudget"] = ("Daily token warning (0 disables)", "integer"),
+        ["limits.hostedDailyMonitorOnly"] = ("Host stores history · allow extra daily turns", "boolean"),
+        ["limits.managedDailyMonitorOnly"] = ("Blabbo stores history · allow extra daily turns, increasing costs and consuming the shared widget allowance", "boolean"),
         ["limits.turnsPerDay"] = ("Turns per day", "integer"),
         ["limits.maxMessageChars"] = ("Max characters per message", "integer")
     };
@@ -69,7 +73,7 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
         return new JsonObject
         {
             ["name"] = "propose_draft",
-            ["description"] = "Prepare one private draft review for an explicitly requested edit. Only include changed keys. Use literal dotted property names. Colors #RRGGBB, position bottom-left or bottom-right, icon chat/sparkle/help, defaultModel and allowedModelFamilies use haiku/sonnet/opus. Lock requires selector off and no pin. Clear pin with empty string. Arrays replace the whole list, preserve existing entries unless asked to remove. Origins include scheme. webSearchDomainMode None (clears domains), Allow or Block, domains without scheme. Attachment types lowercase without dot. Max 10 MiB/file, 20 total, 5 files, 1-90 days. For instructions return full updated text preserving unrelated content. Never executes a change.",
+            ["description"] = "Prepare one private draft review for an explicitly requested edit. Only include changed keys. Propose enabling limits.managedDailyMonitorOnly alone, with explicit consent. Both hosted modes share the widget allowance and can incur extra costs. Hourly caps stay in force. Use literal dotted property names. Colors #RRGGBB, position bottom-left or bottom-right, icon chat/sparkle/help, defaultModel and allowedModelFamilies use haiku/sonnet/opus. Lock requires selector off and no pin. Clear pin with empty string. Arrays replace the whole list, preserve existing entries unless asked to remove. Origins include scheme. webSearchDomainMode None (clears domains), Allow or Block, domains without scheme. Attachment types lowercase without dot. Max 10 MiB/file, 20 total, 5 files, 1-90 days. For instructions return full updated text preserving unrelated content. Never executes a change.",
             ["input_schema"] = new JsonObject { ["type"] = "object", ["properties"] = props, ["additionalProperties"] = false }
         };
     }
@@ -123,6 +127,8 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
         var json = JsonSerializer.SerializeToElement(patch);
         var after = Apply(working, json);
         if (after == null) return null;
+        if (after.Limits.ManagedDailyMonitorOnly && !AgentLimits.FromJson(working.LimitsJson).ManagedDailyMonitorOnly && args.Count != 1)
+            return null;
         var changes = Compare(AgentService.ToInput(working), after, false);
         return changes.Length == 0 ? null : new(root.AccountId, AgentDetail.VersionTag(working, root), json,
             new(Guid.NewGuid(), root.Id, root.Name, now.AddMinutes(10), changes));

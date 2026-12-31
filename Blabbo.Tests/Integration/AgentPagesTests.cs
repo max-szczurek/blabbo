@@ -46,12 +46,22 @@ public class AgentPagesTests
             draft["Input.ConcurrencyStamp"] = Revision(editor);
             draft["Input.DefaultFamily"] = "Haiku";
             draft["Input.LockModelFamily"] = "true";
+            draft["Input.SystemPrompt"] = "";
+            draft["Input.ManagedDailyMonitorOnly"] = "true";
+            var denied = await WebHelpers.PostAsync(owner, url, WebHelpers.Token(editor), draft);
+            var review = await denied.Content.ReadAsStringAsync();
+            StringAssert.Contains(review, "confirm extra Blabbo-managed turns");
+            StringAssert.Contains(review, "Input.ConfirmManagedOverage");
+            Assert.IsFalse(editor.Contains("Input.ConfirmManagedOverage"));
+            draft["Input.ConfirmManagedOverage"] = "true";
             var save = await WebHelpers.PostAsync(owner, url, WebHelpers.Token(editor), draft);
             Assert.AreEqual(HttpStatusCode.Redirect, save.StatusCode);
 
             await using (var scope = factory.Services.CreateAsyncScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<BlabboDbContext>();
+                var limits = await db.Agents.Where(a => a.DraftOfId == id && a.DeletedUtc == null).Select(a => a.LimitsJson).SingleAsync();
+                Assert.IsTrue(Blabbo.Core.Services.AgentLimits.FromJson(limits).ManagedDailyMonitorOnly);
                 Assert.IsFalse(await db.Agents.Where(a => a.Id == id).Select(a => a.LockModelFamily).SingleAsync());
                 Assert.IsTrue(await db.Agents.Where(a => a.DraftOfId == id && a.DeletedUtc == null)
                     .Select(a => a.LockModelFamily).SingleAsync());

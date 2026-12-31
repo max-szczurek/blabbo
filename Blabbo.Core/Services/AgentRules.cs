@@ -85,7 +85,12 @@ public sealed record AgentLimits
     public int WarnAt { get; init; } = 80;
     public int TokenWarningBudget { get; init; }
     public bool HostedDailyMonitorOnly { get; init; }
+    public bool ManagedDailyMonitorOnly { get; init; }
     public int TurnsPerDay { get; init; } = 500;
+
+    // Both hosted modes still reserve against the same UsageDaily row as the widget.
+    public int ReservationCap(bool managedHistory) =>
+        managedHistory && ManagedDailyMonitorOnly ? int.MaxValue : TurnsPerDay;
     public int MaxMessageChars { get; init; } = 4000;
     public Blabbo.Core.Runtime.AttachmentPolicy Attachments { get; init; } = new();
 

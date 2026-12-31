@@ -16,6 +16,16 @@
 {
     <div class="card wide error-box" id="errors"><ul>@foreach (var e in Model.Errors) { <li>@e</li> }</ul></div>
 }
+@if (Model.ReviewManagedOverage)
+{
+    <div class="callout" role="alert">
+        <strong>Allow extra Blabbo-managed turns?</strong>
+        <p>After publishing, hosted chats with history stored by Blabbo can exceed @Model.Input.TurnsPerDay turns per day.
+            This can increase costs. The widget still stops when the shared total reaches the limit.</p>
+        <label class="check"><input asp-for="Input.ConfirmManagedOverage" form="agent-settings" /> I understand. Allow extra Blabbo-managed turns.</label>
+        <p>Choose Save draft again to confirm, or turn the option off in Embed and limits.</p>
+    </div>
+}
 @if (!Model.HasKey)
 {
     <p class="callout">An Anthropic API key is required for chat.
@@ -93,7 +103,7 @@
     <fieldset class="card wide" id="instructions"><legend>Instructions</legend>
         <label asp-for="Input.SystemPrompt">System prompt</label>
         <textarea asp-for="Input.SystemPrompt" rows="10" maxlength="20000" oninput="document.getElementById('prompt-count').textContent=this.value.length.toLocaleString()"></textarea>
-        <p class="muted"><span id="prompt-count">@Model.Input.SystemPrompt.Length.ToString("N0")</span> / 20,000 characters</p>
+        <p class="muted"><span id="prompt-count">@((Model.Input.SystemPrompt?.Length ?? 0).ToString("N0"))</span> / 20,000 characters</p>
     </fieldset>
 
     <fieldset class="card wide" id="model"><legend>Model</legend>
@@ -180,10 +190,17 @@
             <div><label asp-for="Input.TurnsPerIpPerHour">Turns per IP per hour (1-300)</label><input asp-for="Input.TurnsPerIpPerHour" type="number" /></div>
             <div><label asp-for="Input.WarnAt">Alert at % of allowance</label><input asp-for="Input.WarnAt" min="1" max="100" /></div>
             <div><label asp-for="Input.TokenWarningBudget">Daily token alert budget (0 disables)</label><input asp-for="Input.TokenWarningBudget" min="0" /></div>
-            <div><label><input asp-for="Input.HostedDailyMonitorOnly" /> Hosted executions can exceed the daily turn allowance. Keep alerts and hourly protections.</label></div>
             <div><label asp-for="Input.TurnsPerDay">Turns per day (1-5000)</label><input asp-for="Input.TurnsPerDay" type="number" /></div>
             <div><label asp-for="Input.MaxMessageChars">Max message length (100-8000)</label><input asp-for="Input.MaxMessageChars" type="number" /></div>
         </div>
+        <h3>Shared daily allowance</h3>
+        <p>Widget and hosted turns count toward the same daily total. At the limit, the widget stops until midnight UTC.
+            Monitor-only modes can keep answering and incur additional costs. Their turns can use up the widget’s allowance.
+            Hourly limits always apply on each server instance.</p>
+        <label class="check"><input asp-for="Input.HostedDailyMonitorOnly" /> Host stores history — allow extra daily turns</label>
+        <label class="check"><input asp-for="Input.ManagedDailyMonitorOnly" /> Blabbo stores history — allow extra daily turns</label>
+        <p class="muted">Turning on extra Blabbo-managed turns requires confirmation when saving. Publish to apply changes.
+            Token alerts warn about usage and never stop replies.</p>
     </fieldset>
 
 <fieldset class="card wide" id="attachments">
