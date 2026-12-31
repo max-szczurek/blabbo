@@ -1,0 +1,116 @@
+@page "/Agents/Analytics/{id:guid}"
+@model Blabbo.Web.Pages.Agents.AnalyticsModel
+@{
+    ViewData["Title"] = "Analytics";
+    var used = Model.Usage?.Turns ?? 0;
+    var sample = Model.Sample;
+    var compared = Model.Days < 90 && Model.Previous.Requests > 0;
+}
+<div class="analytics">
+    <header class="row-between">
+        <div><a href="/Agents/Edit/@Model.Id">@Model.Name</a><h1>Analytics</h1></div>
+        <a href="/Agents/Transcripts/@Model.Id">Conversations &amp; diagnostics</a>
+    </header>
+    <form method="get" class="analytics-filters">
+        <label>Period<select asp-for="Days">
+            @foreach (var n in new[] { 7, 30, 90 }) { <option value="@n">Last @n days</option> }
+        </select></label>
+        <label>Traffic<select asp-for="Traffic">
+            @foreach (var item in AnalyticsModel.TrafficOptions) { <option value="@item.Key">@item.Value</option> }
+        </select></label>
+        <label>History mode<select asp-for="Mode">
+            @foreach (var item in AnalyticsModel.Modes) { <option value="@item.Key">@item.Value</option> }
+        </select></label>
+        <button type="submit">Apply filters</button>
+    </form>
+    <p class="muted">@Model.Start.ToString("MMM d, yyyy") – @Model.Today.ToString("MMM d, yyyy") · Read at @Model.Now.ToString("HH:mm:ss") UTC. Today is in progress. Measurements can arrive late.</p>
+    @if (Model.Unavailable)
+    {
+        <p role="alert">Analytics is temporarily unavailable. Try refreshing in a few minutes.</p>
+    }
+    else
+    {
+        @if (Model.LatestDay is DateOnly last)
+        {
+            <p class="muted">Last measured day for these filters · @last.ToString("MMM d, yyyy") UTC</p>
+        }
+        @if (!Model.Collecting || Model.HasGaps)
+        {
+            <div class="callout" role="status">
+                @if (!Model.Collecting) { <strong>Collection is off.</strong> <span>Only retained measurements are shown.</span> }
+                @if (Model.HasGaps) { <strong>Partial coverage.</strong> <span>Usage and measurements differ for one or more days across all traffic in these periods.</span> }
+            </div>
+        }
+        @if (Model.Days == 90) { <p>The previous period has expired. Daily measurements are kept for 90 days.</p> }
+        else
+        {
+            <p>Previous period · @Model.Start.AddDays(-Model.Days).ToString("MMM d, yyyy") – @Model.Start.AddDays(-1).ToString("MMM d, yyyy") @(compared ? "" : "· No matching data")</p>
+        }
+        @if (Model.Current.Requests == 0)
+        {
+            <p role="status">No measured requests match these filters. Try a longer period or all traffic.</p>
+        }
+        @if (Model.Current.Requests > 0 || compared)
+        {
+            <div class="analytics-grid">
+                @foreach (var pair in Model.Current.Measures().Zip(Model.Previous.Measures()))
+                {
+                    <div class="metric">
+                        <span>@pair.First.Label</span>
+                        <strong>@(Model.Current.Requests > 0 ? pair.First.Value : "—")</strong>
+                        @if (compared) { <small>Previous · @pair.Second.Value</small> }
+                    </div>
+                }
+            </div>
+            <p class="muted">Each accepted turn uses one reservation. Calls include retries. Latency shows median and 95th percentile bucket bounds for accepted turns with timings. Cited answers include verified citations out of completed knowledge attempts, including fallbacks. A citation does not establish correctness.</p>
+            <div class="analytics-pair">
+                @foreach (var blocked in new[]{false,true})
+                {
+                    <section class="metric">
+                        <h2>@(blocked ? "Quota rejection reasons" : "Other request outcomes")</h2>
+                        @if (!Model.Current.Outcomes(blocked).Any()) { <span>None recorded</span> }
+                        @foreach (var row in Model.Current.Outcomes(blocked))
+                        {
+                            <div class="row-between"><span>@row.Name</span><b>@row.Count.ToString("N0")</b></div>
+                        }
+                    </section>
+                }
+            </div>
+        }
+        <h2>Today’s shared allowance</h2>
+        <div class="analytics-pair">
+            <section class="metric">
+                <strong>@used.ToString("N0") / @Model.Limits.TurnsPerDay.ToString("N0") turns</strong>
+                <progress aria-label="Daily turns consumed" value="@Math.Min(used, Model.Limits.TurnsPerDay)" max="@Model.Limits.TurnsPerDay"></progress>
+                <p>All traffic charged to the published agent, including tests. Separate draft counters are excluded. Resets at midnight UTC.</p>
+                <div>Widget · Hard limit</div>
+                <div>Blabbo-managed · @(Model.Limits.ManagedDailyMonitorOnly ? "Monitor only" : "Hard limit")</div>
+                <div>Host-managed · @(Model.Limits.HostedDailyMonitorOnly ? "Monitor only" : "Hard limit")</div>
+                <p>Monitored turns can exhaust the widget allowance. Hourly limits still apply.</p>
+                <a href="/Agents/Edit/@Model.Id?section=embed-security#embed-security">Review limits</a>
+            </section>
+            <section class="metric">
+                <h2>Recent incidents</h2>
+                <small>All traffic · latest eight in 30 days · UTC</small>
+                @if (Model.Incidents.Count == 0) { <p>No retained incidents. History requires incident tracking.</p> }
+                @foreach (var item in Model.Incidents)
+                {
+                    <p><b>@item.Resource.Replace('-', ' ') · @item.Level%</b><br />
+                        @item.FirstUtc.ToString("MMM d HH:mm") – @item.LastUtc.ToString("MMM d HH:mm") · @item.Occurrences occurrence(s) · peak @item.Peak of @item.Capacity @(item.RecoveredUtc.HasValue ? "· Recovered" : "")</p>
+                }
+            </section>
+        </div>
+        <h2>Diagnostic sample</h2>
+        <p>All traffic and modes, regardless of filters · latest 500 retained reports over @Model.TraceDays UTC days. These figures cover only the sample.</p>
+        @if (sample.Count == 0) { <p>No retained diagnostics available.</p> }
+        else
+        {
+            <div class="analytics-pair">
+                <section class="metric">Distinct recorded conversations<strong>@(sample.Conversations > 0 ? sample.Conversations.ToString() : "Unavailable")</strong>Host-managed history cannot be counted.</section>
+                <section class="metric">Estimated cost · USD<strong>@(sample.Priced == 0 ? "Unavailable" : "$" + sample.Cost.ToString("0.000000"))</strong>
+                    @sample.Priced of @sample.Count reports priced at historical Haiku benchmark rates, including search attempts. Other models and incomplete usage are excluded.</section>
+            </div>
+            @if (sample.Latest is Guid trace) { <p><a href="/Agents/Transcripts/@Model.Id?trace=@trace">Inspect latest trace</a></p> }
+        }
+    }
+</div>

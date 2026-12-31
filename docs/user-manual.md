@@ -412,6 +412,18 @@ While the agent is writing, the answer is provisional. Source details become ava
 | Turns per day | 500 | 1–5,000 |
 | Max message length | 4,000 characters | 100–8,000 characters |
 
+### How do I check agent usage and response speed?
+
+On **Agents**, open an agent’s **…** menu and choose **Analytics**. Start with visitors, then select a history mode or switch to previews, tests, continuations, regression runs, Help or all traffic. Choose 7, 30 or 90 days and select **Apply filters**. Each range includes today in UTC. The previous period covers the same number of complete days immediately before the range. At 90 days that comparison has expired.
+
+- **Accepted turns** count reservations, including those that later failed. Retries add provider calls. Quota rejections are listed separately from other outcomes.
+- **Cited answers** divides verified cited answers by completed knowledge attempts, including missing evidence and withheld answers. Clarifications, interruptions and failures are excluded. A dash means there are no eligible attempts. Citations alone cannot establish correctness.
+- **First text** measures the wait for the first visible response text. **Completion** measures time through the end of the turn. Each pair shows the median and 95th percentile of available accepted-turn timings as bucket bounds. For example, a p95 of ≤2 s means at least 95% finished that stage within two seconds.
+- **Today’s shared allowance** uses the current agent’s daily counter across all traffic. It can include tests and monitored turns even while you filter to visitors. Separate draft counters are excluded. Select **Review limits** to check enforcement. Recent incidents cover up to 30 days when tracking is enabled.
+- **Diagnostic sample** uses up to the latest 500 retained reports across all modes and traffic in the selected period, subject to diagnostic retention. Distinct recorded conversations exclude host-managed history. The USD estimate covers only reports with supported historical Haiku pricing and complete usage. Use your provider’s statement for billing. **Inspect latest trace** opens the corresponding response in Conversations.
+
+If collection is off, only retained measurements appear. **Partial coverage** means daily counters and measurements disagree somewhere in the displayed periods across all traffic. Refresh after ongoing requests finish. Collection can start partway through a day or miss requests during restarts. Missing data is not evidence of zero use.
+
 ### How do daily limits work across chat modes?
 
 In **Embed and limits**, set the warning percentage (80% by default). The optional daily token warning counts input and output tokens together. Zero turns that warning off. These warnings never stop a reply. A provider busy signal means the provider reported pressure. It cannot tell you how much provider quota remains.
