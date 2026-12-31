@@ -105,7 +105,12 @@ internal sealed class ResponseTrace(ITraceSink? sink, Agent agent, Guid id, stri
     internal void Knowledge(KnowledgeReply reply)
     {
         Data.Words = Exchange.WordCount(reply.Text);
-        if (Inspection != null) Inspection.InvalidCitations = reply.InvalidCitations;
+        if (Inspection != null)
+        {
+            Inspection.InvalidCitations = reply.InvalidCitations;
+            if (reply.Sources.All(s => s.KnowledgeSourceId.HasValue))
+                Inspection.Cited = reply.Sources.Select(s => s.KnowledgeSourceId!.Value).Distinct().ToArray();
+        }
         Outcome(KnowledgeResponseService.ResultCode(reply, Data));
         Stage("Save and deliver");
     }

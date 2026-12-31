@@ -32,6 +32,7 @@ public sealed class AnalyticsModel(BlabboDbContext db, ICurrentAccountAccessor a
     public DateOnly Today => DateOnly.FromDateTime(Now);
     public DateOnly Start => Today.AddDays(1-Days);
     public bool ShowGaps { get; private set; }
+    public bool ShowPerformance => ShowGaps && config.GetValue("Blabbo:Analytics:SourcePerformance", true);
     public bool ShowAlerts { get; private set; }
     public bool Collecting => metrics.Collect(Id);
     public bool Unavailable { get; private set; }

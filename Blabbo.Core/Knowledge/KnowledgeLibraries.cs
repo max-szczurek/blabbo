@@ -577,6 +577,8 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
         }
         if (!await available.AnyAsync(x => forVisitors || x.SyncRequestId == library.SyncRequestId, ct))
             throw new KeyNotFoundException();
+        KnowledgeRead? Preview(KnowledgeSource source) => forVisitors ? null :
+            new(library.Id, source.CompletedSyncRequestId, null, source.Id, source.ApprovalVersion);
         var verified = new List<KnowledgeHit>();
         foreach (var hit in hits)
         {
@@ -590,11 +592,12 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
                     {
                         SourceUrl = KnowledgeWebsite.ParsePublicUrl(document.PublicDocumentUrl)?.AbsoluteUri ?? "",
                         DocumentName = document.DocumentName, SourceId = document.Id,
-                        Read = reads.GetValueOrDefault(document.Id)
+                        PreviewSource = Preview(document), Read = reads.GetValueOrDefault(document.Id)
                     });
             }
             else if (sources.FirstOrDefault(source => KnowledgeWebsite.IsInScope(source, hit.SourceUrl)) is { } website)
-                verified.Add(hit with { DocumentName = null, Read = reads.GetValueOrDefault(website.Id) });
+                verified.Add(hit with { DocumentName = null, Read = reads.GetValueOrDefault(website.Id),
+                    PreviewSource = hit.SourceId == website.Id ? Preview(website) : null });
         }
         log.LogInformation("Bedrock retrieval completed in {ElapsedMilliseconds} ms with {PassageCount} eligible passages.",
             Stopwatch.GetElapsedTime(started).TotalMilliseconds, verified.Count);
