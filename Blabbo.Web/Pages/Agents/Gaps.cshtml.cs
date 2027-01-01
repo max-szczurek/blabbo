@@ -77,11 +77,9 @@ public sealed class GapsModel(BlabboDbContext db, ICurrentAccountAccessor accoun
         var chatIds = pending.Select(x => x.Chat).Distinct().ToArray();
         var ids = pending.Select(x => x.Turn).Distinct().ToArray();
         // Only original visitor text, never attachment payloads, tool results or knowledge-derived content.
-        var messages = await db.ConversationMessages.Where(m => m.AccountId == owner && m.Role == "user" &&
-                chatIds.Contains(m.ConversationId) && ids.Contains(m.TurnId) && m.KnowledgeReadsJson == null && !m.IsIncomplete && m.DisplayText != "" &&
-                chats.Any(c => c.Id == m.ConversationId))
-            .Select(m => new { m.ConversationId,m.TurnId,m.Sequence,m.DisplayText, ToolResult=m.ContentJson.Contains("\"tool_result\"") }).ToListAsync(ct);
-        var visible = messages.Where(m => !m.ToolResult)
+        var messages = await performance.VisibleQuestions(owner, chatIds, ids).Where(m => chats.Any(c => c.Id == m.ConversationId))
+            .Select(m => new { m.ConversationId,m.TurnId,m.Sequence,m.DisplayText }).ToListAsync(ct);
+        var visible = messages
             .OrderBy(m => m.Sequence).ToLookup(m => (m.ConversationId,m.TurnId),m => m.DisplayText);
         var examples = new List<(string Reason, byte? Review, Example Item)>();
         foreach (var p in pending)

@@ -166,7 +166,10 @@ body { font: 14px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans
 .plan-guide { display: grid; gap: 8px; padding: 12px; font-size: 13px; background: var(--inset); border-radius: 12px; overflow-wrap: anywhere; }
 .plan-guide small { color: var(--muted); }
 .plan-guide a { color: inherit; }
-.plan-guide button { color: inherit; background: var(--bg); font: inherit; cursor: pointer; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.finding { white-space: pre-wrap; overflow-wrap: anywhere; }
+.test-controls { display: grid; gap: 6px; min-width: 0; }
+.test-controls input, .test-controls select { min-width: 0; width: 100%; box-sizing: border-box; font: inherit; background: var(--bg); color: inherit; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
+.improvement, .plan-guide button { color: inherit; background: var(--bg); font: inherit; cursor: pointer; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; }
 
 .plan-change { border-left: 3px solid var(--border); padding: 4px 8px; }
 .plan-change[data-action=Reopen], .plan-change[data-action=Add] { border-color: var(--primary); }

@@ -77,6 +77,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 !ReferenceEquals(Interlocked.CompareExchange(ref entry.Pending, null, pending), pending))
                 return Results.Conflict();
             if (!decision.Approve) return Results.Ok(new { saved = false });
+            if (pending.GuidedStamp != null && !HelpPlans.ImprovementsEnabled(ctx)) return Results.Conflict();
             if (pending.Lifecycle?.Action == "delete" && decision.ConfirmName != pending.Card.AgentName)
                 return Results.UnprocessableEntity(new { message = "Agent name did not match. Ask again." });
             var result = await pending.SaveAsync(db, ctx.RequestServices.GetRequiredService<AgentDraftService>(), user, clock, ctx.RequestServices, ct, site.Id);
@@ -113,7 +114,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         {
             if (shared || hosted) return Results.BadRequest();
             if (plan.Action is not ("suggest" or "revise"))
-                return await HelpPlans.HandleAsync(db, target, draft, entry, plan, assignments, canUseKnowledge, clock.GetUtcNow().UtcDateTime, ct);
+                return await HelpPlans.HandleAsync(db, target, draft, entry, plan, assignments, canUseKnowledge, clock.GetUtcNow().UtcDateTime, ct, ctx);
             if (!HelpPlans.ValidGoal(text)) return Results.BadRequest();
             if (plan.Action == "revise")
             {
@@ -151,10 +152,14 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             question.Step == null && PerformanceHelp.Intent(text) is { } topic)
         {
             PerformanceHelp.Report report;
+            HelpPlans.Finding? finding = null;
             try
             {
                 var reader = ctx.RequestServices.GetRequiredService<PerformanceHelp>();
                 report = await reader.ReadAsync(owner.Value, target.Id, topic, text, ct);
+                if (target.Id != site.Id && report.Actionable && HelpPlans.ImprovementsEnabled(ctx))
+                    finding = new(Guid.NewGuid(), target.AccountId, target.Id, topic, text, report,
+                        await HelpPlans.StampAsync(db, target, draft, knowledge, ct), clock.GetUtcNow().UtcDateTime.AddMinutes(10));
             }
             catch (Exception ex) when (ex is System.Data.Common.DbException or TimeoutException)
             {
@@ -165,7 +170,8 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             ctx.Response.ContentType = "text/event-stream";
             ctx.Response.Headers["X-Accel-Buffering"] = "no";
             await Emit("text.delta", new { text = report.Text });
-            if (report.Path != null) await Emit("analytics.view", new { path = report.Path });
+            Interlocked.Exchange(ref entry.Finding, finding);
+            if (report.Path != null) await Emit("analytics.view", new { path = report.Path, findingId = finding?.Id });
             await Emit("message.completed", new { stopReason = "end_turn" });
             return Results.Empty;
         }
@@ -275,12 +281,20 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             published = target.HasPublished ? await SettingsAsync(target, ct) : null,
             draft = draft == null ? null : await SettingsAsync(draft, ct)
         };
+        string? guidedStamp = null;
         if (question?.PlanVersion != null || question?.Step != null)
         {
+            if (question.Step is "sample" or "compare" || question.Step == "source" && !HelpPlans.ImprovementsEnabled(ctx))
+                return Results.Conflict();
             if (hosted || shared || question.PlanVersion == null || question.Step == null) return Results.BadRequest();
             var workflow = await db.HelpWorkflows.AsNoTracking().Include(x => x.Steps)
                 .SingleOrDefaultAsync(x => x.AccountId == owner && x.AgentId == id && x.Version == question.PlanVersion, ct);
             if (workflow == null) return Results.Conflict();
+            if (workflow.Steps.Any(s => s.Kind is "source" or "compare" or "sample") && question.Step is "source" or "model" or "instructions")
+            {
+                if (!canUseKnowledge || !HelpPlans.ImprovementsEnabled(ctx)) return Results.Conflict();
+                guidedStamp = await HelpPlans.StampAsync(db, target, draft, knowledge, ct);
+            }
             var steps = await HelpPlans.StepsAsync(db, target, draft, workflow, assignments, canUseKnowledge, ct);
             var next = steps.FirstOrDefault(s => s.State is "pending" or "blocked");
             if (next == null || next.Kind != question.Step || next.Automatic && next.State == "blocked") return Results.Conflict();
@@ -376,7 +390,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                         await Emit("error", new { message = "Nothing saved. Request only this step or exit guidance to make a different change." });
                         return Results.Empty;
                     }
-                    proposal = proposal with { GuidedStep = step, GuidedVersion = question.PlanVersion,
+                    proposal = proposal with { GuidedStep = step, GuidedVersion = question.PlanVersion, GuidedStamp = guidedStamp,
                         Card = proposal.Card with { GuidedStep = step } };
                 }
                 if (proposal == null)

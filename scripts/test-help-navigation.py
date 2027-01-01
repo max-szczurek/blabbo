@@ -25,6 +25,26 @@ window.fetch = async (url, options) => {
   if (url.endsWith('/help/agents/one/plan') && options.headers.Authorization === 'Help opaque') {
     const input = JSON.parse(options.body);
     const choices = {model:'Review model',instructions:'Review instructions',preview:'Preview',publish:'Publish'};
+    if (input.action === 'improve' && input.reviewId === 'proof') return Response.json({
+      id:'improve',version:null,goal:'Check sources',expires:'2099-01-01',before:[],
+      evidence:'<b>untrusted source</b>',after:[{kind:'source',label:'Review coverage',state:'pending'}],
+      fixes:{source:'Check coverage first'}});
+    if (input.action === 'decision' && input.reviewId === 'improve' && !input.approve) {
+      parent.improvementDeclined=true;
+      return Response.json({declined:true});
+    }
+    if (input.action === 'decision' && input.reviewId === 'improve' && input.approve) {
+      parent.workflow={version:'trial',goal:'Test privately',steps:['sample','compare'].map(kind=>({kind,label:kind,state:'pending'}))};
+      return Response.json({choices,plan:{...parent.workflow,guide:{kind:'sample'}}});
+    }
+    if (input.action === 'samples') return Response.json({tests:[{name:'Guide',id:'example'}]});
+    if (input.action === 'testReview') return Response.json({name:'Guide',question:input.test?.question || 'How?',expect:'cited',
+      paid:input.reviewId==='example',model:'haiku',configuration:'private draft',id:input.test?'save':'run'});
+    if (input.action === 'testDecision') {
+      if (input.reviewId==='save' && input.approve) { parent.savedExample=true;return Response.json({saved:true,id:'example'}); }
+      if (input.reviewId==='run' && !input.approve) { parent.cancelledRun=true;return Response.json({declined:true}); }
+      throw Error('unexpected test execution');
+    }
     if (input.action === 'corrections') return Response.json({options:{model:'Check saved catalog',publish:'Draft pending'}});
     if (input.action === 'correct') {
       if (input.steps.join()!=='model') throw Error('unexpected remediation');
@@ -144,7 +164,7 @@ window.fetch = async (url, options) => {
     const path = parent.lastQuestion.text === 'Analytics' ? '/Agents/Analytics/one?Days=7&Traffic=visitor&Mode=widget' :
       '/Agents/Feedback/foreign';
     return new Response('event: text.delta\\ndata: {"text":"traffic summary"}\\n\\nevent: analytics.view\\ndata: '+
-      JSON.stringify({path})+'\\n\\nevent: message.completed\\ndata: {}\\n\\n', {headers:{'Content-Type':'text/event-stream'}});
+      JSON.stringify({path,findingId:'proof'})+'\\n\\nevent: message.completed\\ndata: {}\\n\\n', {headers:{'Content-Type':'text/event-stream'}});
   }
   if (url.endsWith('/help/agents/one/ask') && parent.lastQuestion.text.startsWith('Diagnose my agent'))
     return new Response('event: text.delta\\ndata: {"text":"**Configuration check**","diagnostic":true}\\n\\n',

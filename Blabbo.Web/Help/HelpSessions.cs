@@ -21,6 +21,8 @@ public sealed class HelpSessions(IConfiguration config) : IDisposable
         public volatile AccountHelp.History? PrivateChat;
         internal DraftProposal? Pending;
         internal HelpPlans.Revision? Revision;
+        internal HelpPlans.Finding? Finding;
+        internal HelpPlans.TestReview? Test;
     }
 
     public static Task Rotate(HttpContext context)

@@ -923,7 +923,7 @@
 
   // Private-mode Markdown cannot make links. Only a separate server event can
   // open a report, and only for the current picker ID and known filter values.
-  function reportLink(path) {
+  function reportLink(path, findingId) {
     if (!privateMode || !picker.value || typeof path !== 'string') return;
     var views = {
       Analytics: /^Days=(7|30|90)&Traffic=(visitor|preview|all|regression|draft-test|published-test)&Mode=(all|widget|host|managed)$/,
@@ -940,6 +940,21 @@
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     els.msgs.appendChild(link);
+    if (!findingId) return;
+    els.msgs.querySelector('.improvement')?.remove();
+    var improve = planButton('Review improvement', function () {
+      if (pendingDraft || guiding) return note('Finish the review or exit guidance first.');
+      planBox.hidden = false;
+      planBox.open = true;
+      planBox.replaceChildren(el('summary',null,'Checking the finding…'),planStatus(''));
+      planCall({action:'read'},function (data) {
+        planCall({action:'improve',version:data.plan?.version,reviewId:findingId},function (review) {
+          reviewRevision(data,review);
+        });
+      });
+    });
+    improve.classList.add('improvement');
+    els.msgs.append(improve);
   }
 
   function editorLink(details) {
@@ -965,6 +980,59 @@
     loadPlan(false, null, null, true);
   }
 
+  function testControls(box, plan, kind) {
+    var panel = el('div','test-controls'), version = plan.version;
+    box.append(panel);
+    function review(data) {
+      var action = data.paid ? 'Approve paid run' : 'Save test only';
+      panel.replaceChildren(el('strong',null,data.name),el('div',null,data.question),
+        el('div',null,data.expect === 'cited' ? 'Expect an answer with citations.' : 'Expect a fallback without an answer.'),
+        el('small',null,data.paid ? 'One isolated turn on the ' + data.configuration + ' (' + data.model +
+          '). Sends the question to configured knowledge and model providers. Cost unknown. Replaces the last test result. No tools.' :
+          'Save only this private question and expectation. No provider request.'));
+      function decide(approve) {
+        panel.replaceChildren(planStatus(!approve ? 'Cancelling…' : data.paid ? 'Running once…' : 'Saving…'));
+        planCall({action:'testDecision',version:version,reviewId:data.id,approve:approve},function (result) {
+          if (result.declined) return panel.replaceChildren(planStatus('Cancelled. Recheck to start again.'));
+          panel.replaceChildren(el('strong',null,result.saved ? 'Test saved. Mark done to compare.' : result.status));
+          (result.failures || []).concat(result.changes || []).forEach(function (line) { panel.append(el('div',null,line)); });
+          if (result.answer) panel.append(el('div',null,result.answer));
+          var link = el('a',null,'Open saved test');
+          link.href = '/Agents/Tests/' + encodeURIComponent(picker.value) + '?testId=' + encodeURIComponent(result.id);
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          panel.append(link);
+        });
+      }
+      panel.append(planButton(action,function () { decide(true); }),planButton('Cancel',function () { decide(false); }));
+      scroll();
+    }
+    if (kind === 'sample') {
+      var name = el('input'), question = el('input'), expect = el('select');
+      name.placeholder = 'Test name';
+      name.maxLength = 100;
+      question.placeholder = 'Synthetic question';
+      question.maxLength = 200;
+      [name,question].forEach(function (field) { field.setAttribute('aria-label',field.placeholder); });
+      expect.setAttribute('aria-label','Expected answer');
+      expect.add(new Option('Cited answer','cited'));
+      expect.add(new Option('Fallback','abstain'));
+      panel.append(name,question,expect,planButton('Review test',function () {
+        planCall({action:'testReview',version:version,test:{name:name.value,question:question.value,expect:expect.value}},review);
+      }));
+    } else {
+      planCall({action:'samples',version:version},function (value) {
+        if (!value.tests.length) return panel.append(el('small',null,'Reopen the test question step to save a synthetic test.'));
+        var tests = el('select');
+        tests.setAttribute('aria-label','Saved synthetic test');
+        value.tests.forEach(function (test) { tests.add(new Option(test.name,test.id)); });
+        panel.append(tests,planButton('Review comparison',function () {
+          planCall({action:'testReview',version:version,reviewId:tests.value},review);
+        }));
+      });
+    }
+  }
+
   function guideNext(plan) {
     var guide = plan?.guide;
     if (!guide) {
@@ -978,9 +1046,11 @@
     box.append(el('strong', null, 'Step ' + (plan.steps.indexOf(step)+1) + ' of ' + plan.steps.length + ' · ' + step.label),
       el('div', null, guide.question));
     var actions = el('div','plan-buttons');
-    var routes = {preview:'?preview=open',install:'#embed-security',instructions:'#instructions',
+    var testing = guide.kind === 'sample' || guide.kind === 'compare';
+    var routes = {source:'#knowledge',preview:'?preview=open',install:'#embed-security',instructions:'#instructions',
       model:'#model',appearance:'#appearance',origins:'#embed-security',visitors:'#knowledge',knowledge:'#knowledge'};
-    if (picker.value !== newAgentId) {
+    if (testing) testControls(box,plan,guide.kind);
+    else if (picker.value !== newAgentId) {
       var link = el('a', null, guide.kind === 'preview' ? 'Open preview' : guide.kind === 'index' ? 'Knowledge' :
         guide.kind === 'credentials' ? 'Settings' : guide.kind === 'hosted' ? 'Hosted integrations' : 'Open editor');
       link.href = guide.kind === 'index' ? '/Knowledge' : guide.kind === 'credentials' ? '/Settings' : guide.kind === 'hosted' ? '/HostedIntegrations' :
@@ -1036,6 +1106,8 @@
       if (serial !== planSerial) return;
       if (r.status === 409) return loadPlan(true, 'The plan changed or the review expired. Check the latest plan and try again.');
       if (!r.ok) throw Error(r.status === 429 ? 'Usage limit reached. Try later.' :
+        r.status === 422 && body.action.startsWith('test') ? 'Check source readiness, test limits and provider access before retrying.' :
+        r.status === 400 && body.action === 'testReview' ? 'Enter a name and question without credentials.' :
         r.status === 400 ? 'Check the goal and steps. Keep secrets out of plans.' :
         body.action === 'revise' ? 'No valid revision returned. Try a more specific change.' :
         body.action === 'suggest' ? 'Could not suggest steps. Add them manually or retry.' :
@@ -1151,6 +1223,7 @@
     stopGuide();
     planBox.open = true;
     var panel = el('div','plan-panel revision');
+    if (review.evidence) panel.append(el('strong',null,'Report evidence'),el('div','finding',review.evidence));
     panel.append(el('small',null,'Current goal'),el('div',null,data.plan?.goal || 'No saved plan'),
       el('small',null,'Proposed goal'),el('strong',null,review.goal));
     review.after.forEach(function (step,i) {
@@ -1845,7 +1918,7 @@
     progress.append(label, dots);
     els.msgs.appendChild(progress);
     beginReply(progress);
-    var reportPath = null;
+    var reportPath = null, findingId = null;
     var review = null;
     var feedbackId = null;
     var botEl = null, raw = '', raf = 0, stopped = false, chip = null, toolChip = null, sources = {}, nSources = 0;
@@ -1901,7 +1974,7 @@
       if (feedbackId && botEl && !preview && !privateMode && !opts?.incomplete) feedbackBar(feedbackId);
       if (privateMode && review && !opts?.incomplete) draftReview(review);
       if (privateMode && botEl && !opts?.incomplete) {
-        reportLink(reportPath);
+        reportLink(reportPath, findingId);
         var turns = privateHistory?.agentId === picker.value ? privateHistory.turns : [];
         privateHistory = { agentId: picker.value, turns: turns.concat({
           question: privateQuestion, answer: raw, reportPath: reportPath
@@ -1965,6 +2038,7 @@
           toolChip = null;
         } else if (name === 'analytics.view' && privateMode && privateQuestion) {
           reportPath = data.path;
+          findingId = data.findingId;
         } else if (name === 'draft.review' && privateMode && privateQuestion) {
           review = data;
         } else if (name === 'approval.required') {

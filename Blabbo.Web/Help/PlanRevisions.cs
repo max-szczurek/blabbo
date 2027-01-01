@@ -38,7 +38,7 @@ internal static partial class HelpPlans
     }
 
     internal sealed record Revision(Guid Id, Guid Owner, Guid Agent, Guid? Version, DateTime Expires,
-        Snapshot Proposed, Step[] Before, Step[] After, Dictionary<string,string>? Fixes);
+        Snapshot Proposed, Step[] Before, Step[] After, Dictionary<string,string>? Fixes, Finding? Finding);
 
     internal static ClaudeRequest RevisionRequest(string model, int tokens, HelpWorkflow plan, string request, bool knowledge)
     {
@@ -106,13 +106,13 @@ internal static partial class HelpPlans
 
     private static async Task<IResult> ReviewAsync(HelpSessions.Entry entry, BlabboDbContext db, Agent root,
         Agent? draft, HelpWorkflow? plan, Snapshot next, KnowledgeAssignments assignments, bool knowledge,
-        DateTime now, CancellationToken ct, Dictionary<string,string>? fixes = null)
+        DateTime now, CancellationToken ct, Dictionary<string,string>? fixes = null, Finding? finding = null)
     {
         var before = plan == null ? [] : await StepsAsync(db, root, draft, plan, assignments, knowledge, ct);
         var after = await StepsAsync(db, root, draft, next.AsPlan(), assignments, knowledge, ct);
         if (before.SequenceEqual(after) && plan?.Goal == next.Goal && fixes == null) return Results.UnprocessableEntity();
-        var review = new Revision(Guid.NewGuid(), root.AccountId, root.Id, plan?.Version, now.AddMinutes(10), next, before, after, fixes);
+        var review = new Revision(Guid.NewGuid(), root.AccountId, root.Id, plan?.Version, now.AddMinutes(10), next, before, after, fixes, finding);
         Interlocked.Exchange(ref entry.Revision, review);
-        return Results.Ok(new { review.Id, review.Version, review.Expires, goal = next.Goal, before, after, fixes });
+        return Results.Ok(new { review.Id, review.Version, review.Expires, goal = next.Goal, before, after, fixes, evidence = finding?.Report.Text });
     }
 }
