@@ -43,6 +43,23 @@ Sign in, open Blabbo Help, select **My agents** and choose an agent. You can als
 
 Try “Which model do visitors get and can they change it?”, “What changed in my draft?”, “Which tools require confirmation?” or “How many indexed sources are approved?”. Help reads saved settings again on each question. Save local edits first. A disabled agent may still have a published version. **Open editor** opens the selected agent in a new tab. **Back to docs** returns to manual questions and citations.
 
+### Ask about performance in My agents
+
+Sign in, open **Blabbo Help → My agents** and select an existing agent. For duplicate names, compare the last eight characters shown in the picker with the agent ID in its editor URL. Help uses the selection for every report. Switch the picker to change agents. Ask one performance question at a time outside guided execution.
+
+| Try asking | What to check |
+| --- | --- |
+| “Show widget traffic for the last 30 days” | Accepted turns, citation rate, latency, usage and the previous period when available. |
+| “Why were requests blocked?” | Recorded quota rejections by reason, plus today’s shared allowance. Hourly limits also apply. |
+| “How much did this agent cost?” | An estimate from up to 500 retained diagnostics across all traffic. Check the number with known prices. This is a sample, not an invoice. |
+| “Which questions went unanswered?” | Reasons and counts. Choose **Open report** for questions the workspace can still display. Host-managed history supplies counts only. |
+| “Which sources were cited most in preview?” | The five most cited observed sources and how often they were retrieved and selected. Visitor results require current approval. |
+| “How helpful were the answers?” | The last 30 days of eligible replies, participation and helpful ratings for agents enrolled in feedback. Comments stay on the feedback page. |
+
+**Open report** opens the corresponding filtered view. Analytics defaults to visitor traffic over seven UTC days. You can request 7, 30 or 90 days, widget, Blabbo-managed or host-managed mode, and specific traffic such as preview or regression. The 90-day view has no prior period. Knowledge gaps and source performance use their own diagnostic retention window. If collection is off or incomplete, missing measurements do not establish that no one used the agent.
+
+These reports use existing measurements. They do not invoke a model, run a test, change settings or grant visitor access. Use **Back to docs** for general instructions.
+
 ### Diagnose an agent without making changes
 
 Sign in, open **Blabbo Help → My agents**, select an existing agent and click **Diagnose**. You can also ask “Why isn't my agent answering questions from my documents?” or “Diagnose my hosted API setup.” Finish any open review or guided step first. The report uses saved settings. It never publishes, enables, approves sources, changes your checklist or runs external connection tests.

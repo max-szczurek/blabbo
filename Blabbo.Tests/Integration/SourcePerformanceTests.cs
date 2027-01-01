@@ -93,6 +93,10 @@ public sealed partial class KnowledgePreviewTests
             for (var i = 0; i < 50 && await db.TurnDiagnostics.CountAsync(t => t.AgentId == agent.Id) < 3; i++)
                 await Task.Delay(100);
             var page = await client.GetStringAsync(path);
+            var sources = await factory.AskAsync(a.AccountId, agent.Id, "Which sources were cited most?");
+            Assert.AreEqual(path + "?traffic=visitors", sources.Path);
+            StringAssert.Contains(sources.Text, "1 cited / 1 selected / 1 retrieved");
+            Assert.IsFalse(sources.Text.Contains("example.com a b"));
             StringAssert.Contains(page, "Retrieved<strong>1");
             StringAssert.Contains(page, "Cited<strong>1");
             Assert.IsFalse(page.Contains("docs.example.com/a/b"));

@@ -19,7 +19,9 @@ window.fetch = async (url, options) => {
       return Response.json({reference:'opaque',accountHelp:true,conversationId:body.reference === 'opaque' ? 'test' : null});
   }
   if (url.endsWith('/help/agents') && options.headers.Authorization === 'Help opaque')
-    return Response.json({items:[{id:'one',name:'Only mine',published:true,enabled:true}]});
+    return Response.json({items:parent.duplicates ?
+      [{id:'agent-11111111',name:'Support'}, {id:'agent-22222222',name:'support'}] :
+      [{id:'one',name:'Only mine',published:true,enabled:true}]});
   if (url.endsWith('/help/agents/one/plan') && options.headers.Authorization === 'Help opaque') {
     const input = JSON.parse(options.body);
     const choices = {model:'Review model',instructions:'Review instructions',preview:'Preview',publish:'Publish'};
@@ -137,6 +139,12 @@ window.fetch = async (url, options) => {
       changes:[{field:'Widget title',before:'Original',after:'<b>Proposed</b>'}]};
     return new Response('event: draft.review\\ndata: '+JSON.stringify(review)+'\\n\\n',
       {headers:{'Content-Type':'text/event-stream'}});
+  }
+  if (url.endsWith('/help/agents/one/ask') && parent.lastQuestion.text.startsWith('Analytics')) {
+    const path = parent.lastQuestion.text === 'Analytics' ? '/Agents/Analytics/one?Days=7&Traffic=visitor&Mode=widget' :
+      '/Agents/Feedback/foreign';
+    return new Response('event: text.delta\\ndata: {"text":"traffic summary"}\\n\\nevent: analytics.view\\ndata: '+
+      JSON.stringify({path})+'\\n\\nevent: message.completed\\ndata: {}\\n\\n', {headers:{'Content-Type':'text/event-stream'}});
   }
   if (url.endsWith('/help/agents/one/ask') && parent.lastQuestion.text.startsWith('Diagnose my agent'))
     return new Response('event: text.delta\\ndata: {"text":"**Configuration check**","diagnostic":true}\\n\\n',

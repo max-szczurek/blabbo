@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Blabbo.Web.Pages.Agents;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class FeedbackModel(BlabboDbContext db, ICurrentAccountAccessor accounts, VisitorFeedback feedback) : PageModel
+public sealed class FeedbackModel(BlabboDbContext db, ICurrentAccountAccessor accounts, VisitorFeedback feedback, OwnerPerformance performance) : PageModel
 {
     public sealed record Totals(int Responses, int Ratings, int Positive);
     public sealed record Comment(Guid Id, DateTime CreatedUtc, string Surface, short Rating, string ProtectedText);
@@ -37,16 +37,8 @@ public sealed class FeedbackModel(BlabboDbContext db, ICurrentAccountAccessor ac
     public async Task<IActionResult> OnGetAsync(Guid id, CancellationToken ct)
     {
         if (await OwnerAsync(id, ct) is not Guid owner) return NotFound();
-        Enabled = await db.Database.SqlQuery<bool>($"""
-            SELECT Enabled AS Value FROM dbo.FeedbackSetting WHERE AccountId={owner} AND AgentId={id}
-            """).SingleOrDefaultAsync(ct);
         var cutoff = feedback.Cutoff;
-        Counts = await db.Database.SqlQuery<Totals>($"""
-            SELECT COUNT(*) Responses, COUNT(Rating) Ratings, COUNT(CASE WHEN Rating=1 THEN 1 END) Positive
-            FROM dbo.FeedbackResponse r WHERE AccountId={owner} AND AgentId={id} AND CreatedUtc>{cutoff}
-              AND (ConversationId IS NULL OR EXISTS (SELECT 1 FROM dbo.Conversation c
-                WHERE c.Id=r.ConversationId AND c.AccountId=r.AccountId AND c.AgentId=r.AgentId AND c.DeletedUtc IS NULL))
-            """).SingleAsync(ct);
+        (Enabled, Counts) = await performance.FeedbackAsync(owner, id, cutoff, ct);
         Comments = await db.Database.SqlQuery<Comment>($"""
             SELECT TOP(50) r.Id,r.CreatedUtc,r.Surface,r.Rating,m.ProtectedText
             FROM dbo.FeedbackResponse r JOIN dbo.FeedbackComment m ON r.Id=m.ResponseId

@@ -131,6 +131,8 @@ if (!string.IsNullOrWhiteSpace(googleId) && !string.IsNullOrWhiteSpace(googleSec
 
 builder.Services.AddSingleton<Blabbo.Web.Help.HelpSessions>();
 builder.Services.AddScoped<Blabbo.Web.Help.AccountHelp>();
+builder.Services.AddScoped<Blabbo.Web.Help.PerformanceHelp>();
+builder.Services.AddScoped<Blabbo.Web.Pages.Agents.OwnerPerformance>();
 builder.Services.ConfigureApplicationCookie(o =>
 {
     o.Events.OnSigningIn = e =>

@@ -174,6 +174,12 @@ async function run() {
   planButton('Abandon').click();
   planButton('Remove plan').click();
   await until(()=>!window.workflow && !plan().open, 'abandon');
+  await ask(root, 'Analytics');
+  const reportLinks = () => [...doc().querySelectorAll('a')].filter(a=>a.textContent === 'Open report');
+  check(reportLinks().length===1 && reportLinks()[0].getAttribute('href') === '/Agents/Analytics/one?Days=7&Traffic=visitor&Mode=widget',
+    'filtered analytics link missing');
+  await ask(root, 'Analytics foreign');
+  check(reportLinks().length===1, 'report link for another agent');
   await ask(root, 'What is my model?');
   check(!lastQuestion.step && doc().body.innerText.includes('private answer'), 'private response missing or guide retained');
   window.decisions = [];
@@ -276,6 +282,13 @@ async function run() {
   mode().click();
   await until(() => doc().body.innerText.includes('restored question') && !mode().disabled, 'manual mode');
   check(!doc().body.innerText.includes('private answer'), 'private response in docs mode');
+  window.duplicates = true;
+  mode().click();
+  await until(() => doc().querySelector('.help-mode select')?.textContent.includes('22222222'), 'duplicate names missing');
+  const agentChoices = doc().querySelector('.help-mode select');
+  check(!agentChoices.value && agentChoices.textContent.includes('11111111') && !reportLinks().length, 'ambiguous agent auto-selected');
+  mode().click();
+  await until(() => doc().body.innerText.includes('restored question') && !mode().disabled, 'leave picker');
   doc().querySelector('#new-conv').click();
   check(!sessionStorage.length && !doc().body.innerText.includes('restored question'), 'New retained chat');
   await until(() => !mode().disabled, 'new conversation');

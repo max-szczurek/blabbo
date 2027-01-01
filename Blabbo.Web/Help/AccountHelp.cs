@@ -20,7 +20,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
     KnowledgeOptions knowledge, SlidingWindowLimiter limiter, TimeProvider clock)
 {
     public sealed record Question(string Text, bool IncludeText = false, Guid? PlanVersion = null, string? Step = null);
-    public sealed record Exchange(string Question, string Answer);
+    public sealed record Exchange(string Question, string Answer, string? ReportPath = null, bool Performance = false);
     public sealed record History(Guid AgentId, Exchange[] Turns);
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -143,6 +143,31 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         {
             measurement.Outcome = "rate_limited";
             return Results.StatusCode(429);
+        }
+
+        // Deterministic owner reports bypass the model, reservations, write proposals
+        // and public chat. The selected agent and both identities were checked above.
+        if (question != null && !creating && !shared && !hosted && question.PlanVersion == null &&
+            question.Step == null && PerformanceHelp.Intent(text) is { } topic)
+        {
+            PerformanceHelp.Report report;
+            try
+            {
+                var reader = ctx.RequestServices.GetRequiredService<PerformanceHelp>();
+                report = await reader.ReadAsync(owner.Value, target.Id, topic, text, ct);
+            }
+            catch (Exception ex) when (ex is System.Data.Common.DbException or TimeoutException)
+            {
+                report = new("Analytics is temporarily unavailable. Try again in a few minutes.");
+            }
+            var history = previous?.AgentId == id ? previous.Turns : [];
+            entry.PrivateChat = new(target.Id, history.Append(new Exchange(text, report.Text, report.Path, true)).TakeLast(4).ToArray());
+            ctx.Response.ContentType = "text/event-stream";
+            ctx.Response.Headers["X-Accel-Buffering"] = "no";
+            await Emit("text.delta", new { text = report.Text });
+            if (report.Path != null) await Emit("analytics.view", new { path = report.Path });
+            await Emit("message.completed", new { stopReason = "end_turn" });
+            return Results.Empty;
         }
 
         var usage = ctx.RequestServices.GetRequiredService<IUsageService>();
@@ -458,7 +483,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             Never request credentials. Do not output URLs or links in prose. Use concise Markdown.
             """;
         var messages = new List<JsonNode>();
-        foreach (var turn in turns)
+        foreach (var turn in turns.Where(t => !t.Performance))
         {
             messages.Add(new JsonObject { ["role"] = "user", ["content"] = turn.Question });
             messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = turn.Answer });

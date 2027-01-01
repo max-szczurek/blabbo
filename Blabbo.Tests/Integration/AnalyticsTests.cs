@@ -83,6 +83,16 @@ public class AnalyticsTests
         Assert.AreEqual(HttpStatusCode.OK,response.StatusCode);
         Assert.IsTrue(response.Headers.CacheControl?.NoStore);
         var html = await response.Content.ReadAsStringAsync();
+        var trend = await factory.AskAsync(a.AccountId, agent.Id, "How is my traffic trending?");
+        StringAssert.Contains(trend.Text, "60% (3/5)");
+        StringAssert.Contains(trend.Text, "Previous 7 days · 17");
+        StringAssert.Contains(trend.Text, "Partial coverage");
+        Assert.AreEqual(path + "?Days=7&Traffic=visitor&Mode=all", trend.Path);
+        var host = await factory.AskAsync(a.AccountId, agent.Id, "Show host-managed analytics");
+        StringAssert.Contains(host.Text, "0% (0/2)");
+        StringAssert.Contains(host.Path!, "Mode=host");
+        Assert.IsNull((await factory.AskAsync(b.AccountId, agent.Id, "Show analytics")).Path);
+        StringAssert.Contains((await factory.AskAsync(a.AccountId, sibling.Id, "Show analytics")).Text, "No measured requests");
         StringAssert.Contains(html, "60% (3/5)");
         StringAssert.Contains(html, "Previous · 17");
         StringAssert.Contains(html, "Partial coverage");
@@ -131,6 +141,10 @@ public class AnalyticsTests
         var path = $"/Agents/Analytics/{agent.Id}";
         var html = await client.GetStringAsync(path);
         StringAssert.Contains(html, "Partial coverage");
+        var capacityReport = await factory.AskAsync(a.AccountId, agent.Id, "Why were requests blocked?");
+        StringAssert.Contains(capacityReport.Text, "5 quota rejections");
+        StringAssert.Contains(capacityReport.Text, "daily limit · 5");
+        StringAssert.Contains(capacityReport.Text, "4/500");
         StringAssert.Contains(html, "4 / 500 turns");
         StringAssert.Contains(html, "daily turns · 100%");
         StringAssert.Contains(html, "daily limit</span><b>5</b>");
