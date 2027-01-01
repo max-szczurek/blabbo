@@ -11,8 +11,11 @@ using Microsoft.EntityFrameworkCore;
 namespace Blabbo.Web.Help;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record TestInput(string Name, string Question, string Expect);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PlanRequest(string Action, Guid? Version = null, string? Goal = null,
-    string[]? Steps = null, string? Kind = null, string? State = null, Guid? ReviewId = null, bool? Approve = null);
+    string[]? Steps = null, string? Kind = null, string? State = null, Guid? ReviewId = null, bool? Approve = null, TestInput? Test = null);
 
 // No executable instructions, model text, approval references or credentials in the step catalog.
 internal static partial class HelpPlans
@@ -25,6 +28,9 @@ internal static partial class HelpPlans
         ["model"] = "Review model and limits",
         ["instructions"] = "Review agent instructions",
         ["appearance"] = "Check widget appearance",
+        ["source"] = "Review or add a private knowledge source",
+        ["sample"] = "Save a private test question",
+        ["compare"] = "Compare the draft answer with expectations",
         ["knowledge"] = "Assign a knowledge library",
         ["index"] = "Wait for assigned libraries to be ready",
         ["visitors"] = "Approve a source for visitors in the draft",
@@ -58,7 +64,7 @@ internal static partial class HelpPlans
 
     private static Dictionary<string,string> Choices(bool creating, bool knowledge) =>
         Labels.Where(x => (creating || x.Key != "create") &&
-            (knowledge || x.Key is not ("knowledge" or "index" or "visitors"))).ToDictionary();
+            (knowledge || x.Key is not ("knowledge" or "index" or "visitors" or "source" or "sample" or "compare"))).ToDictionary();
 
     internal static bool ValidGoal(string? goal) => goal?.Trim().Length is > 0 and <= 200 &&
         !goal.Any(char.IsControl) && !new[] { "ad_host_", "blb_mgmt_", "sk-", "bearer ", "password=", "api_key=" }
@@ -83,11 +89,13 @@ internal static partial class HelpPlans
     }
 
     internal static async Task<IResult> HandleAsync(BlabboDbContext db, Agent root, Agent? draft,
-        HelpSessions.Entry entry, PlanRequest body, KnowledgeAssignments assignments, bool knowledge, DateTime now, CancellationToken ct)
+        HelpSessions.Entry entry, PlanRequest body, KnowledgeAssignments assignments, bool knowledge, DateTime now, CancellationToken ct, HttpContext? context = null)
     {
         var creating = root.Id == Guid.Empty;
+        var test = entry.Test;
         // Lock the live root before its plan, in the same order as deletion.
-        await using var transaction = body.Action is "read" or "restore" or "corrections" or "correct" ? null :
+        await using var transaction = body.Action is "read" or "restore" or "corrections" or "correct" or "improve" or "samples" or "testReview" ||
+            body.Action == "testDecision" && test?.Kind != "sample" ? null :
             await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         if (transaction != null && !creating && !await db.Agents.AnyAsync(a =>
             a.Id == root.Id && a.AccountId == root.AccountId && a.DeletedUtc == null && a.DraftOfId == null, ct))
@@ -104,7 +112,7 @@ internal static partial class HelpPlans
         var choices = Choices(hasCreationStep, knowledge);
         if (body.Action != "read")
         {
-            if (body.Action == "decision" && !creating)
+            if ((body.Action == "decision" || body.Action == "testDecision" && transaction != null) && !creating)
             {
                 // The request's original snapshot predates the transaction.
                 root = await db.Agents.AsNoTracking().Include(a => a.Origins)
@@ -113,6 +121,29 @@ internal static partial class HelpPlans
                     .SingleOrDefaultAsync(a => a.DraftOfId == root.Id && a.AccountId == root.AccountId && a.DeletedUtc == null, ct) : root;
             }
             if (body.Version != plan?.Version) return Results.Conflict();
+            if (body.Action is "samples" or "testReview" or "testDecision")
+            {
+                if (plan == null || context == null || creating || !knowledge || body.Goal != null || body.State != null ||
+                    body.Steps != null || body.Kind != null) return Results.Conflict();
+                if (body.Action == "testDecision" && (test == null || test.Id != body.ReviewId)) return Results.Conflict();
+                var result = await TestAsync(context, db, entry, root, draft, plan, body, assignments, now, ct);
+                if (transaction != null) await transaction.CommitAsync(ct);
+                return result;
+            }
+            if (body.Action == "improve")
+            {
+                if (creating || context == null || body.Goal != null || body.Kind != null || body.State != null ||
+                    body.Steps != null || body.Approve != null) return Results.BadRequest();
+                if (entry.Finding is not { } finding || finding.Id != body.ReviewId ||
+                    !await CurrentAsync(context, db, root, draft, finding, now, ct)) return Results.Conflict();
+                var fixes = Improvements(finding.Topic, knowledge);
+                var nextPlan = CorrectivePlan(plan, fixes.Keys.ToArray()) with
+                {
+                    Goal = $"Review {finding.Topic.ToString().ToLowerInvariant()} and verify the change privately."
+                };
+                if (!ValidSteps(nextPlan.Kinds, hasCreationStep, knowledge)) return Results.Conflict();
+                return await ReviewAsync(entry, db, root, draft, plan, nextPlan, assignments, knowledge, now, ct, fixes, finding);
+            }
             if (body.Action is "corrections" or "correct")
             {
                 if (creating || body.Goal != null || body.Approve != null || body.ReviewId != null) return Results.BadRequest();
@@ -141,7 +172,12 @@ internal static partial class HelpPlans
                     review.Owner != root.AccountId || review.Agent != root.Id || review.Expires <= now ||
                     Interlocked.CompareExchange(ref entry.Revision, null, review) != review) return Results.Conflict();
                 if (body.Approve == false) return Results.Ok(new { declined = true });
-                if (review.Fixes != null)
+                if (review.Finding is { } proof)
+                {
+                    if (context == null || !await CurrentAsync(context, db, root, draft, proof, now, ct) ||
+                        Interlocked.CompareExchange(ref entry.Finding, null, proof) != proof) return Results.Conflict();
+                }
+                else if (review.Fixes != null)
                 {
                     var current = await CorrectionsAsync(db, root, draft, assignments, knowledge, now, ct);
                     if (review.Fixes.Any(f => current.GetValueOrDefault(f.Key) != f.Value)) return Results.Conflict();
@@ -246,7 +282,7 @@ internal static partial class HelpPlans
         var v = creating ? new AgentInput() : AgentService.ToInput(working);
         var kind = step.Kind;
         var question = creating && kind != "create" ? "Create the private draft first. Restore the creation step or open New agent." :
-            !knowledge && kind is ("knowledge" or "visitors" or "index") ? "Knowledge is unavailable for this agent. Check account access before continuing." :
+            !knowledge && kind is ("knowledge" or "visitors" or "index" or "source" or "sample" or "compare") ? "Knowledge is unavailable for this agent. Check account access before continuing." :
             kind switch
             {
                 "create" => "What should the agent be called and what should it help with? Request a private draft to review.",
@@ -255,6 +291,9 @@ internal static partial class HelpPlans
                 "model" => $"The default is {v.DefaultModelFamily}, with {v.MaxOutputTokens} output tokens and {v.Limits.MaxMessageChars} characters per message. Which setting should change?",
                 "instructions" => "What behavior should change? To edit existing instructions, select Share instructions and description for this message.",
                 "appearance" => $"The widget title is “{v.Appearance.Title}”, with {v.Appearance.PrimaryColor} at {v.Appearance.Position}. What title, color or position would you like?",
+                "source" => "Review coverage first. To index a public HTTPS page, specify a new library name and URL. Assign the library separately before marking done.",
+                "sample" => "Use a synthetic question without personal information. Review the expected outcome and save the test separately.",
+                "compare" => "Review a saved test before running it against the current private configuration. Provider charges apply.",
                 "knowledge" => "Which library should I assign? You can also request indexing a public HTTPS page first. Assignment needs a separate review.",
                 "index" => "Check the assigned libraries in Knowledge. Retry any failed source, wait for Ready, then recheck here.",
                 "visitors" when step.State == "blocked" => "Wait for an assigned source to be Ready, then review it in Agent knowledge.",
@@ -268,7 +307,7 @@ internal static partial class HelpPlans
                 "enable" => "The published agent is disabled. Ask to enable it to review who will have access.",
                 _ => "Open the installed widget in a signed-out browser. Send a test question and confirm the reply before marking this done."
             };
-        var canAsk = (!creating || kind == "create") && kind is not ("index" or "preview" or "credentials" or "settings" or "install")
+        var canAsk = (!creating || kind == "create") && kind is not ("sample" or "compare" or "index" or "preview" or "credentials" or "settings" or "install")
             && !(step.Automatic && step.State == "blocked");
         return new { kind, question, canAsk };
     }
@@ -279,7 +318,7 @@ internal static partial class HelpPlans
         if (p.Creation != null) return kind == "create";
         if (p.Lifecycle != null) return kind is "publish" or "enable" && kind == p.Lifecycle.Action;
         if (p.Binding != null) return kind == "tools";
-        if (p.Knowledge != null) return kind == "knowledge" && p.Knowledge.Action is "assign" or "add_page"
+        if (p.Knowledge != null) return kind is "source" or "knowledge" && p.Knowledge.Action is "assign" or "add_page"
             || kind == "visitors" && p.Knowledge.Action == "approve";
         return p.Patch.ValueKind == JsonValueKind.Object && p.Patch.EnumerateObject().All(x => kind switch
         {

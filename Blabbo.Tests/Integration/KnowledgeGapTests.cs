@@ -104,6 +104,9 @@ public sealed class KnowledgeGapTests
         {
             page=await client.GetStringAsync(path);
             Assert.AreEqual(HttpStatusCode.Redirect,(await Change(page,action)).StatusCode);
+            var after = await factory.AskAsync(a.AccountId, agent.Id, "Which questions went unanswered?");
+            StringAssert.Contains(after.Text, action == "reopen" ? "3 open occurrences" : "0 open occurrences, 3 reviewed or dismissed");
+            Assert.AreEqual(action == "reopen", after.Text.Contains("No matching evidence · 3"));
             StringAssert.Contains(await client.GetStringAsync(path),action=="reopen" ? "Questions to review (1)" : "Questions to review (0)");
         }
         await using var separate=Factory(false);

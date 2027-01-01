@@ -35,13 +35,16 @@ public sealed class SavedSuites(BlabboDbContext db, SavedReplay replay, IAgentSe
         && (config["Blabbo:Suites:AgentIds"] ?? "").Split(',').Any(x => Guid.TryParse(x, out var key) && key == agent)
         && writer.Enabled && options.Allows(account);
 
-    private IQueryable<KnowledgeLibrary> Libraries(Agent target) =>
+    private static IQueryable<KnowledgeLibrary> Libraries(BlabboDbContext db, Agent target) =>
         db.KnowledgeLibraries.AsNoTracking().Where(l => l.AccountId == target.AccountId &&
             db.AgentKnowledgeLibraries.Any(a => a.AgentId == target.Id && a.AccountId == l.AccountId && a.LibraryId == l.Id));
 
-    public async Task<string> FingerprintAsync(Agent target, CancellationToken ct)
+    public Task<string> FingerprintAsync(Agent target, CancellationToken ct) =>
+        FingerprintAsync(db, target, options, ct);
+
+    internal static async Task<string> FingerprintAsync(BlabboDbContext db, Agent target, KnowledgeOptions options, CancellationToken ct)
     {
-        var versions = await Libraries(target).OrderBy(l => l.Id).Select(l => new
+        var versions = await Libraries(db, target).OrderBy(l => l.Id).Select(l => new
         {
             l.Id, l.SourceSetVersion, l.State, l.SyncRequestId, l.LastSuccessfulSyncUtc,
             Sources = l.Sources.OrderBy(s => s.Id).Select(s => new
@@ -97,7 +100,7 @@ public sealed class SavedSuites(BlabboDbContext db, SavedReplay replay, IAgentSe
         var turns = await db.UsageDailies.Where(x => x.AccountId == account && x.AgentId == target.Id && x.DateUtc == date)
             .Select(x => x.Turns).SingleOrDefaultAsync(ct);
         var remaining = Math.Max(0, limits.TurnsPerDay - turns);
-        var libraries = await Libraries(target).Include(l => l.Sources).ToListAsync(ct);
+        var libraries = await Libraries(db, target).Include(l => l.Sources).ToListAsync(ct);
         var keys = libraries.Select(x => x.Id).ToArray();
         var used = await db.KnowledgeLibraryUsage.Where(x => x.AccountId == account && keys.Contains(x.LibraryId)
             && x.DayUtc == day).MaxAsync(x => (int?)x.Requests, ct) ?? 0;

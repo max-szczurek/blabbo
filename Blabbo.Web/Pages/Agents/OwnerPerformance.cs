@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Blabbo.Web.Pages.Agents;
 
 // Both readers supply the authenticated owner and a verified root agent.
-// No feedback comments or conversation messages are read here.
+// Aggregate readers never materialize comments or question text.
 public sealed class OwnerPerformance(BlabboDbContext db, DiagnosticWriter diagnostics, TimeProvider clock)
 {
     public Task<UsageDaily?> UsageAsync(Guid owner, Guid id, DateOnly today, CancellationToken ct) =>
@@ -168,6 +168,23 @@ public sealed class OwnerPerformance(BlabboDbContext db, DiagnosticWriter diagno
                 gaps.Pending.Add((row.Id,chat,turn,row.CreatedUtc,report.Mode,reason,row.GapReview));
             else gaps.Missing++;
         }
+        // Use the same visibility rules as the question list. Only project IDs here.
+        if (gaps.Pending.Count > 0)
+        {
+            var chatIds = gaps.Pending.Select(x => x.Chat).Distinct().ToArray();
+            var turns = gaps.Pending.Select(x => x.Turn).Distinct().ToArray();
+            var pairs = await VisibleQuestions(owner, chatIds, turns)
+                .Select(m => new { m.ConversationId, m.TurnId }).ToListAsync(ct);
+            var visible = pairs.Select(p => (p.ConversationId, p.TurnId)).ToHashSet();
+            gaps.Missing += gaps.Pending.RemoveAll(p => !visible.Contains((p.Chat, p.Turn)));
+        }
         return gaps;
+    }
+
+    internal IQueryable<ConversationMessage> VisibleQuestions(Guid owner, Guid[] chats, Guid[] turns)
+    {
+        return db.ConversationMessages.AsNoTracking().Where(m => m.AccountId == owner && m.Role == "user" &&
+            chats.Contains(m.ConversationId) && turns.Contains(m.TurnId) && m.KnowledgeReadsJson == null &&
+            !m.IsIncomplete && m.DisplayText.Trim() != "" && !m.ContentJson.Contains("\"tool_result\""));
     }
 }

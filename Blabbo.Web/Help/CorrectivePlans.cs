@@ -15,7 +15,7 @@ internal static partial class HelpPlans
     }
 
     private static readonly string[] Order = ["create", "credentials", "settings", "model", "instructions",
-        "appearance", "knowledge", "index", "tools", "hosted", "origins", "visitors", "preview", "publish", "enable", "install"];
+        "appearance", "source", "knowledge", "index", "tools", "hosted", "origins", "visitors", "sample", "compare", "preview", "publish", "enable", "install"];
 
     private static Snapshot CorrectivePlan(HelpWorkflow? old, string[] selected)
     {

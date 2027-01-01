@@ -10,7 +10,7 @@ namespace Blabbo.Web.Help;
 
 // The model can describe an edit. It cannot address an account, select an agent,
 // decide a proposal, publish, or dispatch a management tool.
-internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null, SharedProposal? Shared = null, HostedProposal? Hosted = null, LifecycleProposal? Lifecycle = null, Guid? NewPlanVersion = null, Guid? GuidedVersion = null, string? GuidedStep = null)
+internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Patch, DraftProposal.Review Card, KnowledgeProposal? Knowledge = null, CreateAgentProposal? Creation = null, BindingProposal? Binding = null, SharedProposal? Shared = null, HostedProposal? Hosted = null, LifecycleProposal? Lifecycle = null, Guid? NewPlanVersion = null, Guid? GuidedVersion = null, string? GuidedStep = null, string? GuidedStamp = null)
 {
     internal sealed record Created(Guid AgentId, bool Saved = true);
     internal sealed record Change(string Field, string Before, string After);
@@ -194,6 +194,8 @@ internal sealed record DraftProposal(Guid Owner, string Version, JsonElement Pat
                     a.Id == id && a.AccountId == Owner && a.DeletedUtc == null && a.DraftOfId == null, ct);
                 if (selected == null) return Results.StatusCode(412);
                 var current = selected.HasPublished ? await drafts.FindAsync(Owner, id, ct) : selected;
+                if (GuidedStamp != null && GuidedStamp != await HelpPlans.StampAsync(db, selected, current,
+                    services.GetRequiredService<KnowledgeOptions>(), ct)) return Results.StatusCode(412);
                 var steps = await HelpPlans.StepsAsync(db, selected, current, guided,
                     services.GetRequiredService<KnowledgeAssignments>(),
                     services.GetRequiredService<KnowledgeOptions>().Allows(Owner) && id != help, ct);

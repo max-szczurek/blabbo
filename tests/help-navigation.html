@@ -178,6 +178,38 @@ async function run() {
   const reportLinks = () => [...doc().querySelectorAll('a')].filter(a=>a.textContent === 'Open report');
   check(reportLinks().length===1 && reportLinks()[0].getAttribute('href') === '/Agents/Analytics/one?Days=7&Traffic=visitor&Mode=widget',
     'filtered analytics link missing');
+  doc().querySelector('.improvement').click();
+  await until(()=>planButton('Approve checklist only'), 'missing improvement review');
+  check(plan().textContent.includes('<b>untrusted source</b>') && !plan().querySelector('.finding b') &&
+    plan().textContent.includes('Check coverage first') && !window.workflow, 'unsafe evidence or automatic save');
+  planButton('Cancel').click();
+  await until(()=>window.improvementDeclined && !plan().open, 'decline improvement');
+  doc().querySelector('.improvement').click();
+  await until(()=>planButton('Approve checklist only'), 'second review');
+  planButton('Approve checklist only').click();
+  await until(()=>planButton('Continue plan'), 'missing improvement workflow');
+  planButton('Continue plan').click();
+  const guidedButton = text => Array.from(guide()?.querySelectorAll('button') || []).find(b=>b.textContent===text);
+  await until(()=>guidedButton('Review test'), 'missing question');
+  guide().querySelector('input').value = 'Guide';
+  guide().querySelector('input[aria-label="Synthetic question"]').value = 'How?';
+  guidedButton('Review test').click();
+  await until(()=>guidedButton('Save test only'), 'missing test review');
+  check(!window.savedExample,'unapproved save');
+  guidedButton('Save test only').click();
+  await until(()=>guide()?.textContent.includes('Test saved.'), 'test not saved');
+  guidedButton('Mark done').click();
+  await until(()=>guidedButton('Review comparison'), 'missing comparison');
+  guidedButton('Review comparison').click();
+  await until(()=>guidedButton('Approve paid run'), 'missing paid review');
+  check(guide().textContent.includes('Cost unknown'), 'missing cost');
+  guidedButton('Cancel').click();
+  await until(()=>window.cancelledRun && guide()?.textContent.includes('Cancelled.') && !planButton('Abandon').disabled,'cancel run');
+  guidedButton('Exit guidance').click();
+  plan().open=true;
+  planButton('Abandon').click();
+  planButton('Remove plan').click();
+  await until(()=>!window.workflow && !plan().open,'cleanup improvement');
   await ask(root, 'Analytics foreign');
   check(reportLinks().length===1, 'report link for another agent');
   await ask(root, 'What is my model?');
@@ -296,5 +328,5 @@ async function run() {
   window.dispatchEvent(new Event('focus'));
   await until(() => !root.querySelector('iframe'), 'account switch retained frame');
 }
-run().then(() => result.textContent = 'PASS', error => result.textContent = 'FAIL ' + error.message);
+run().then(() => result.textContent = 'PASS', error => result.textContent = 'FAIL ' + error.stack.replaceAll('\n',' '));
 </script>

@@ -15,7 +15,7 @@ public sealed class PerformanceHelp(BlabboDbContext db, OwnerPerformance perform
     ITurnMetrics metrics, KnowledgeOptions knowledge, VisitorFeedback feedback, DiagnosticWriter diagnostics,
     IConfiguration config, TimeProvider clock)
 {
-    public sealed record Report(string Text, string? Path = null);
+    public sealed record Report(string Text, string? Path = null, bool Actionable = false);
     public enum Topic { Trends, Capacity, Cost, Gaps, Sources, Feedback }
 
     public static Topic? Intent(string question)
@@ -65,7 +65,7 @@ public sealed class PerformanceHelp(BlabboDbContext db, OwnerPerformance perform
                 (counts.Ratings == 0 ? "No ratings to evaluate." :
                     $"{counts.Positive} helpful, {counts.Ratings-counts.Positive} unhelpful ({FeedbackModel.Rate(counts.Positive, counts.Ratings)} positive).") +
                 (!enabled || !feedback.Collect ? " Collection is off." : "") +
-                (!feedback.Render ? " Widget invitations are off." : ""), $"/Agents/Feedback/{id}");
+                (!feedback.Render ? " Widget invitations are off." : ""), $"/Agents/Feedback/{id}", counts.Ratings > counts.Positive);
         }
         if ((topic is Topic.Gaps or Topic.Sources) && !knowledge.Allows(owner)) return unavailable;
         var window = $"latest 500 retained reports over {diagnostics.Days} days (UTC)";
@@ -73,14 +73,15 @@ public sealed class PerformanceHelp(BlabboDbContext db, OwnerPerformance perform
         {
             bool tests = Regex.IsMatch(q, @"\b(tests?|previews?)\b");
             var gaps = await performance.GapsAsync(owner, id, tests, ct);
-            var reasons = gaps.Pending.Select(p => p.Reason).GroupBy(x => x)
+            var open = gaps.Pending.Where(p => p.Review == null).ToArray();
+            var reasons = open.Select(p => p.Reason).GroupBy(x => x)
                 .Select(g => $"{g.Key} · {g.Count()}").Concat(gaps.Host.Select(x => $"Host-managed · {x.Key} · {x.Value}"))
-                .Concat(gaps.Problems.Select(x => $"{x.Key} · {x.Value}")).ToArray();
+                .Concat(gaps.Problems.Select(x => $"Operational problem · {x.Key} · {x.Value}")).ToArray();
             return new($"**Knowledge gaps · {(tests ? "previews and tests" : "visitors")}**\n\n" +
-                $"{gaps.Sample} matching diagnostics among the {window}. {gaps.Missing} missing references.{recording}\n\n" +
-                (reasons.Length == 0 ? "No classified gaps in this sample." : "- " + string.Join("\n- ", reasons)) +
+                $"{gaps.Sample} matching diagnostics among the {window}. {gaps.Missing} missing references. {open.Length} open occurrence{(open.Length == 1 ? "" : "s")}, {gaps.Pending.Count - open.Length} reviewed or dismissed.{recording}\n\n" +
+                (reasons.Length == 0 ? "No open gaps in this sample." : "- " + string.Join("\n- ", reasons)) +
                 "\n\nOpen Knowledge gaps to review available questions. Host-managed history supplies counts only.",
-                $"/Agents/Gaps/{id}?tests={(tests ? "true" : "false")}");
+                $"/Agents/Gaps/{id}?tests={(tests ? "true" : "false")}", open.Length > 0 || gaps.Host.Count > 0);
         }
         if (topic == Topic.Sources)
         {
@@ -95,7 +96,7 @@ public sealed class PerformanceHelp(BlabboDbContext db, OwnerPerformance perform
             return new($"**Source performance · {audience}**\n\n{sample} matching searches among the {window}. " +
                 $"{unknown} with incomplete attribution.{recording}\n\n" +
                 (rows.Count == 0 ? "No observations for current sources." : $"{(least ? "Lowest" : "Top")} {Math.Min(5,rows.Count)} of {rows.Count} observed sources by cited turns\n\n- " + string.Join("\n- ", lines)),
-                $"/Agents/SourcePerformance/{id}?traffic={filter}");
+                $"/Agents/SourcePerformance/{id}?traffic={filter}", rows.Count > 0);
         }
         if (topic == Topic.Cost)
         {
@@ -105,7 +106,7 @@ public sealed class PerformanceHelp(BlabboDbContext db, OwnerPerformance perform
             return new($"**Estimated model cost · all traffic · {traceDays} UTC days through {today:yyyy-MM-dd}**\n\n" +
                 (sample.Priced == 0 ? "Estimate unavailable." : $"USD {sample.Cost:0.000000} estimated.") +
                 $" Pricing covers {sample.Priced} of {sample.Count} recent diagnostic reports (up to 500). " +
-                $"This sample cannot determine the total invoice or isolate one traffic type.{recording}", Dashboard());
+                $"This sample cannot determine the total invoice or isolate one traffic type.{recording}", Dashboard(), sample.Priced > 0);
         }
         var (current, prior, latest, gapsFound) = await performance.MetricsAsync(owner, id, today, days, traffic, mode, ct);
         var linesOut = new List<string> {
@@ -134,7 +135,7 @@ public sealed class PerformanceHelp(BlabboDbContext db, OwnerPerformance perform
         if (!metrics.Collect(id)) linesOut.Add("Collection is off. Only retained measurements are shown.");
         if (gapsFound) linesOut.Add("Partial coverage. Usage differs from measurements across all traffic.");
         linesOut.Add($"Today is incomplete. Last measured day in these periods · {latest?.ToString("yyyy-MM-dd") ?? "unavailable"}.");
-        return new(string.Join("\n\n", linesOut), Dashboard());
+        return new(string.Join("\n\n", linesOut), Dashboard(), topic == Topic.Capacity ? current.Outcomes(true).Any() : current.Requests > 0);
     }
 
     // Source labels are untrusted. Keep them single-line and inert in Markdown.

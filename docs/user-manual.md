@@ -60,6 +60,17 @@ Sign in, open **Blabbo Help → My agents** and select an existing agent. For du
 
 These reports use existing measurements. They do not invoke a model, run a test, change settings or grant visitor access. Use **Back to docs** for general instructions.
 
+### Turn a finding into a private test
+
+For example, ask “Which questions went unanswered in previews?” Compare **open occurrences** with **reviewed or dismissed**. Two occurrences of the same question can form one group. Closed occurrences do not prompt another fix. Host-managed history supplies counts only. Operational problems are listed separately.
+
+1. Choose **Review improvement** on a fresh report with a finding. Check the evidence, current goal and proposed steps. **Cancel** leaves your checklist untouched. **Approve checklist only** saves the plan. It may reopen checks, and retains existing steps. It gives Help no permission to change the agent.
+2. Choose **Continue plan**. For a gap, review the instructions and source coverage. Ask for the exact draft edit you want. Approve the displayed diff only if it matches. Use **Share instructions and description** only if needed. For cost or capacity, check the model or limit before proposing an edit.
+3. If documentation is missing, give Help a trusted public HTTPS page and a new library name. Review indexing before sending the external request. Request and approve assignment separately. For a file, use **Open editor** and upload it under Knowledge. Mark the source check done after assignment and wait for Ready. Visitor access, publishing and enabling each require separate decisions.
+4. With knowledge access, enter a **Test name** (up to 100 characters), a **Synthetic question** (up to 200 characters) and choose **Cited answer** or **Fallback**. Leave out personal data and secrets. **Review test** shows the details. **Save test only** stores a private test without running it. Choose **Mark done** to advance.
+5. Select the saved test and **Review comparison**. Check the question, expected behavior, model and target. **Approve paid run** sends one isolated turn to the configured providers. It uses the draft when present and otherwise the published configuration. It uses private knowledge access and cannot call tools. Provider costs vary. **Cancel** makes no request. **Open saved test** shows the last result. Check the citations yourself even if the test passes. A private pass does not establish visitor access.
+6. Use private preview to check related questions. Marking a step done tracks your progress only. Reopen the plan after navigation. If the report, settings or sources changed, or ten minutes elapsed, refresh the evidence and request a new review. After an interrupted run, check the saved result before paying for another run.
+
 ### Diagnose an agent without making changes
 
 Sign in, open **Blabbo Help → My agents**, select an existing agent and click **Diagnose**. You can also ask “Why isn't my agent answering questions from my documents?” or “Diagnose my hosted API setup.” Finish any open review or guided step first. The report uses saved settings. It never publishes, enables, approves sources, changes your checklist or runs external connection tests.
