@@ -54,6 +54,10 @@
 {
     <details class="card wide publish-box" id="publish-box">
         <summary>Review and publish</summary>
+        @if (Model.KnowledgeEnabled)
+        {
+            <partial name="_SuiteSummary" model="Model.AgentId.Value" />
+        }
         <p>Publish the saved instructions, settings, and assignments. @(Model.IsLive ? "Visitors will use these settings on their next turn." : "Enable visitor access from the dashboard when you are ready.")</p>
         <p class="muted">Saved draft · @Model.Input.DefaultFamily · @Model.AssignedSkillIds.Count assigned skills</p>
         <form method="post" asp-page-handler="Publish" asp-route-id="@Model.AgentId" data-saved-only>

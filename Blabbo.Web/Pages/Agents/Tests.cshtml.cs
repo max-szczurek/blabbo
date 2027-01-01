@@ -1,11 +1,8 @@
-using System.Security.Cryptography;
-using System.Text.Json;
 using Blabbo.Core.Data;
 using Blabbo.Core.Knowledge;
 using Blabbo.Core.Runtime;
 using Blabbo.Core.Services;
 using Blabbo.Web.Services;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
@@ -15,9 +12,41 @@ namespace Blabbo.Web.Pages.Agents;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IAgentService agents,
     AgentDraftService drafts, KnowledgeOptions options, DiagnosticWriter writer,
-    IDataProtectionProvider protection, IConversationService conversations, IVisitorSessionService sessions,
-    IChatTurnService turns, KnowledgeRetrieval retrieval) : PageModel
+    SavedReplay replay, IConversationService conversations, SavedSuites suites) : PageModel
 {
+    public string Snapshot { get; private set; } = "";
+    public SuiteStatus? Latest { get; private set; }
+    public SuiteReview? Review { get; private set; }
+    public bool CanRun => suites.Enabled(account.Id, Root.Id) && Latest?.Active != true;
+
+    public async Task<IActionResult> OnPostReviewAsync(Guid id, Guid[]? selected, string selection, CancellationToken ct)
+    {
+        if (!await LoadAsync(id, null, null, null, 0, ct)) return NotFound();
+        if (ModelState["selected"]?.Errors.Count > 0 || selection is not ("all" or "selected") || !CanRun) return BadRequest();
+        Review = await suites.ReviewAsync(Target, id, selection == "all" ? null : selected ?? [], ct);
+        if (Review == null) Problem = "Select at least one readable test.";
+        return Page();
+    }
+
+    public async Task<IActionResult> OnPostStartAsync(Guid id, string? ticket, CancellationToken ct)
+    {
+        if (!await AuthorizeAsync(id, ct)) return NotFound();
+        Target = await drafts.FindAsync(account.Id, id, ct) ?? Root;
+        if (string.IsNullOrWhiteSpace(ticket) || !await suites.StartAsync(Target, id, ticket, HttpContext, ct))
+            TempData["SuiteError"] = "Run unavailable. Check current progress, settings and limits, then review again.";
+        return RedirectToPage(new { id });
+    }
+
+    public async Task<IActionResult> OnPostCancelAsync(Guid id, Guid runId, CancellationToken ct)
+    {
+        if (!await AuthorizeAsync(id, ct)) return NotFound();
+        var active = db.SuiteRuns.Where(r => r.Id == runId && r.AccountId == account.Id && r.AgentId == id && r.Active);
+        if (await active.Where(r => r.State == "Queued").ExecuteUpdateAsync(s => s.SetProperty(r => r.Active, false)
+            .SetProperty(r => r.State, "Cancelled").SetProperty(r => r.ProtectedClient, (string?)null), ct) == 0)
+            await active.ExecuteUpdateAsync(s => s.SetProperty(r => r.CancelRequested, true), ct);
+        return RedirectToPage(new { id });
+    }
+
     public Agent Root { get; private set; } = null!;
     public Agent Target { get; private set; } = null!;
     private Blabbo.Core.Data.Account account = null!;
@@ -35,19 +64,6 @@ public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IA
     [BindProperty] public string? Phrase { get; set; }
     [BindProperty] public Guid[] Required { get; set; } = [];
 
-    private IDataProtector Protector(RegressionCase row, string part) =>
-        protection.CreateProtector("Blabbo.Regression.v1", $"{row.AccountId}/{row.AgentId}/{row.Id}/{part}");
-
-    private T? Read<T>(RegressionCase row, string? value) where T : class
-    {
-        if (value == null) return null;
-        try { return JsonSerializer.Deserialize<T>(Protector(row, typeof(T).Name).Unprotect(value)); }
-        catch (Exception ex) when (ex is JsonException or CryptographicException or FormatException) { return null; }
-    }
-
-    private string Protect<T>(RegressionCase row, T value) =>
-        Protector(row, typeof(T).Name).Protect(JsonSerializer.Serialize(value));
-
     private IQueryable<RegressionCase> Owned => db.RegressionCases.AsNoTracking()
         .Where(t => t.AccountId == account.Id && t.AgentId == Root.Id);
 
@@ -63,24 +79,27 @@ public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IA
     private async Task<bool> LoadAsync(Guid id, Guid? testId, Guid? chat, Guid? through, int count, CancellationToken ct)
     {
         if (!await AuthorizeAsync(id, ct)) return false;
+        Target = await drafts.FindAsync(account.Id, id, ct) ?? Root;
+        Snapshot = await suites.FingerprintAsync(Target, ct);
         if (testId is Guid key)
         {
             Saved = await Owned.SingleOrDefaultAsync(x => x.Id == key, ct);
             if (Saved == null) return false;
-            Test = Read<ReplayDefinition>(Saved, Saved.ProtectedDefinition);
+            Test = replay.Read<ReplayDefinition>(Saved, Saved.ProtectedDefinition);
             if (Test == null) return false;
-            Result = Read<ReplayResult>(Saved, Saved.ProtectedResult);
+            Result = replay.Read<ReplayResult>(Saved, Saved.ProtectedResult);
             chat = Test.Conversation;
         }
         if (chat == null)
         {
+            Latest = await suites.LatestAsync(account.Id, id, Snapshot, ct);
             foreach (var row in await Owned.OrderByDescending(x => x.CreatedUtc).ToListAsync(ct))
-                Cases.Add((row.Id, Read<ReplayDefinition>(row, row.ProtectedDefinition)?.Name ?? "Unreadable test",
-                    Read<ReplayResult>(row, row.ProtectedResult)));
+                Cases.Add((row.Id, replay.Read<ReplayDefinition>(row, row.ProtectedDefinition)?.Name ?? "Unreadable test",
+                    replay.Read<ReplayResult>(row, row.ProtectedResult)));
             return true;
         }
         if (!writer.Enabled || !options.Allows(account.Id)) return false;
-        Target = await drafts.FindAsync(account.Id, id, ct) ?? Root;
+
         var sourceRows = await (from s in db.KnowledgeSources.AsNoTracking()
             join l in db.KnowledgeLibraries on s.LibraryId equals l.Id
             where s.AccountId == account.Id && l.AccountId == account.Id &&
@@ -153,7 +172,7 @@ public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IA
                 if (Test.Name.Length == 0) return Error("Name the test before saving it.");
                 if (await Owned.CountAsync(ct) >= 100) return Error("Delete a saved test before adding another. Each agent can keep 100 tests.");
                 var row = new RegressionCase { AgentId = id, AccountId = account.Id };
-                row.ProtectedDefinition = Protect(row, Test);
+                row.ProtectedDefinition = replay.Protect(row, Test);
                 db.RegressionCases.Add(row);
                 await db.SaveChangesAsync(ct);
                 return RedirectToPage(new { id, testId = row.Id });
@@ -170,60 +189,18 @@ public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IA
 
     private async Task<IActionResult> RunAsync(CancellationToken ct)
     {
-        var test = Test!;
-        Result = null;
-        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
-        var session = (await sessions.CreateAsync(Target, "Preview", $"{Request.Scheme}://{Request.Host}", ip, ct: ct)).Session;
-        var chat = await conversations.CreateAsync(session, ct);
-        var replay = new KnowledgeReplay(chat.Id);
-        var reports = new List<TraceReport>();
-        var answers = new List<KnowledgeReply>();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(165));
-        try
+        var outcome = await replay.RunAsync(Test!, account, Target, $"{Request.Scheme}://{Request.Host}",
+            HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
+        if (outcome.Result == null) return Error(outcome.Error!);
+        await LoadOriginalAsync(Test!.Conversation, null, 0, ct);
+        Result = outcome.Result with { Snapshot = Snapshot };
+        if (Saved != null)
         {
-            foreach (var step in test.Steps)
-            {
-                var prepared = await turns.PrepareAsync(new(Target, session, chat, step.Question, null, ip,
-                    PreviewOwnerUserId: account.OwnerUserId, KnowledgeTest: true, Replay: replay), deadline.Token);
-                if (prepared.Rejection is { } rejection) return Error(rejection.Message);
-                var handle = prepared.Handle!;
-                using var stop = deadline.Token.Register(handle.Cancel);
-                await handle.Completion;
-                deadline.Token.ThrowIfCancellationRequested();
-                if (replay.Report == null || replay.Answer == null ||
-                    replay.Report.Outcome is not ("grounded" or "no_evidence" or "uncited" or "clarify" or "output_limit"))
-                    return Error($"Turn {reports.Count+1} stopped. {TracePanel.Explain(replay.Report?.Outcome ?? "interrupted").Title}. Check settings and retry.");
-                reports.Add(replay.Report);
-                answers.Add(replay.Answer);
-            }
-
-            await LoadOriginalAsync(test.Conversation, null, 0, ct);
-            if (!await retrieval.IsCurrentAsync(new(Target, "", session, chat, account.OwnerUserId), replay.Reads, ct))
-                return Error("The draft or its sources changed. Run again with the latest settings.");
-            var last = answers[^1];
-            Result = ReplayResult.Evaluate(test, reports.ToArray(), last.Text,
-                last.Sources.Select(x => x.KnowledgeSourceId).OfType<Guid>().ToArray());
-            if (Saved != null)
-            {
-                var protectedResult = Protect(Saved, Result);
-                if (await Owned.Where(t => t.Id == Saved.Id).ExecuteUpdateAsync(
-                    updates => updates.SetProperty(x => x.ProtectedResult, protectedResult), ct) != 1) return NotFound();
-            }
-            Replies.AddRange(answers);
-            return Page();
+            var protectedResult = replay.Protect(Saved, Result);
+            if (await Owned.Where(t => t.Id == Saved.Id).ExecuteUpdateAsync(
+                updates => updates.SetProperty(x => x.ProtectedResult, protectedResult), ct) != 1) return NotFound();
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return Error("The replay timed out. Try a shorter sequence.");
-        }
-        finally
-        {
-            // No messages or traces were written. Remove only this run's empty session.
-            await db.Conversations.Where(c => c.Id == chat.Id && c.AccountId == account.Id &&
-                c.VisitorSessionId == session.Id && c.MessageCount == 0).ExecuteDeleteAsync(CancellationToken.None);
-            await db.VisitorSessions.Where(s => s.Id == session.Id && s.AccountId == account.Id &&
-                s.Mode == "Preview").ExecuteDeleteAsync(CancellationToken.None);
-        }
+        Replies.AddRange(outcome.Answers);
+        return Page();
     }
 }

@@ -21,6 +21,8 @@ public class AppFactory(string environment, Dictionary<string, string?>? setting
             builder.UseSetting(k, v);
         builder.ConfigureServices(services =>
         {
+            services.Remove(services.Single(s => s.ServiceType == typeof(IHostedService)
+                && s.ImplementationType == typeof(Blabbo.Web.Pages.Agents.SuiteWorker)));
             // Existing sync fixtures drive the manual controls deterministically.
             if (!runKnowledgeWorker)
                 services.Remove(services.Single(s => s.ServiceType == typeof(IHostedService)

@@ -20,7 +20,7 @@ public sealed partial class KnowledgeLibraries(BlabboDbContext db, KnowledgeOpti
     private const int MaxLibrariesPerAccount = 3;
     private const int MaxLibraries = 20;
     private const int MaxSourcesPerLibrary = 5;
-    private const int SearchesPerLibraryPerDay = 100;
+    public const int SearchesPerLibraryPerDay = 100;
 
     private DateTime Now => time.GetUtcNow().UtcDateTime;
     private IQueryable<KnowledgeLibrary> Owned(Guid accountId) =>

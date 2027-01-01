@@ -51,6 +51,7 @@ public sealed partial class KnowledgePreviewTests
         var metrics = new MetricSink();
         await using var factory = new AppFactory("Staging", new()
         {
+            ["Blabbo:Suites:AgentIds"] = agentA.Id.ToString(),
             ["Blabbo:Feedback:AgentIds"] = $"{agentA.Id},{agentB.Id}",
             ["BLABBO_DEV_LOGIN_SECRET"] = secret,
             ["BLABBO_DEV_LOGIN_EMAILS"] = a.Email + "," + b.Email,
@@ -480,6 +481,7 @@ public sealed partial class KnowledgePreviewTests
             Assert.AreEqual(beforeChats, await a.Db.Conversations.CountAsync(x => x.AccountId == a.AccountId));
             Assert.AreEqual(4, await a.Db.ConversationMessages.CountAsync(x => x.ConversationId == testChat));
             StringAssert.Contains(await ownerA.GetStringAsync(savedUrl), "Last completed run");
+            await VerifySuiteAsync(a, factory, ownerA, ownerB, csrf, agentA, next, test, claude, metrics);
             using var removed = await WebHelpers.PostAsync(ownerA, cases + "?handler=Delete", csrf, run);
             Assert.AreEqual(HttpStatusCode.Redirect, removed.StatusCode);
             Assert.AreEqual(HttpStatusCode.NotFound, (await ownerA.GetAsync(savedUrl)).StatusCode);

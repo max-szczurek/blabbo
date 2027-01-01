@@ -571,6 +571,15 @@ Replay uses the current draft, or saved settings if there is no draft. Each run 
 
 Save only sample data. Up to 100 tests per agent retain encrypted questions, expectations, source references, baseline metrics and the last completed result until you delete the test or agent. These can outlast conversation and diagnostic retention. Fresh answers are shown only on the comparison page. To remove a case, open **Saved tests → Delete → Delete test**. This leaves the original conversation and configuration unchanged.
 
+### Run several knowledge tests before publishing
+
+For agents enrolled in the batch pilot, open **Saved tests** in the agent editor. Check individual tests and choose **Run selected**, or choose **Run all**. The next page lists the exact tests, the saved draft or saved settings they will use, total turns, remaining daily turns and estimated search capacity. Blabbo counts up to one search per assigned library per turn. A follow-up can use fewer. The model estimate sums original turn estimates when all are available. **Unknown** means some prices or metrics are missing. Search charges are separate. Capacity is shared, and this review reserves nothing.
+
+1. Check the list, then choose **Confirm and run** within ten minutes. If the review exceeds a limit, choose fewer tests or wait for capacity. Each case runs in its own private conversation. Questions within a case share that case’s history. No tools run and nothing is published.
+2. Return to **Saved tests** or choose **Refresh progress**. The latest suite shows the tests completed, their outcomes, and turns started for each case. Only one suite per agent can be active. **Stop after current turn** cancels queued work or stops the next turn. A started turn may still be charged.
+3. Open an individual test to inspect its last completed comparison. Run it individually to see fresh replies. **Stale** means settings or sources changed, or the result predates version tracking. An edit can stop an active suite. **Interrupted** means completion could not be confirmed. Check usage before starting a new run. Blabbo never automatically repeats a possibly billed attempt.
+4. Check **Review and publish** for the latest suite summary. Check which tests you included. A passing subset only covers that subset. Private preview includes private sources. Verify visitor approvals separately.
+
 ### Inspect a knowledge follow-up
 
 Under **Agents → More actions → Conversations**, open **Test knowledge**. Choose **Published** to start an isolated test of an enabled public knowledge agent with an allowed site. Ask your opening question. On its conversation page, use **Test a follow-up** to keep the same context. For example, ask “Can you summarize the privacy policy?” and then “In twice as many words”. To compare the original question with the actual search query, check **Save the exact search wording** before running that follow-up. This is off by default and applies only to that test turn. Use synthetic questions without personal information or secrets. Wording can include earlier messages. It is encrypted and expires with the report.
