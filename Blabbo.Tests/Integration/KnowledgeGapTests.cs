@@ -81,6 +81,11 @@ public sealed class KnowledgeGapTests
         Assert.AreEqual(HttpStatusCode.Redirect,(await client.GetAsync(path)).StatusCode);
         await WebHelpers.LoginAsync(client,a.Email,secret);
         var page=await client.GetStringAsync(path);
+        var gaps = await factory.AskAsync(a.AccountId, agent.Id, "Which questions went unanswered?");
+        Assert.AreEqual(path + "?tests=false", gaps.Path);
+        StringAssert.Contains(gaps.Text, "No matching evidence · 2");
+        StringAssert.Contains(gaps.Text, "Host-managed · No usable citation · 1");
+        Assert.IsFalse(gaps.Text.Contains("Never reveal") || gaps.Text.Contains("Test only"));
         StringAssert.Contains(page,"2 occurrences");
         StringAssert.Contains(page,"Capacity limit");
         StringAssert.Contains(page,"No usable citation <b>1</b>");

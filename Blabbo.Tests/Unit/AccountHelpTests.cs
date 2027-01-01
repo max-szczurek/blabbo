@@ -49,6 +49,19 @@ public sealed partial class ManagementWriteTests
         public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + Offset;
     }
 
+    [TestMethod]
+    public void PerformanceHelpRoutesReportsWithoutInterceptingEdits()
+    {
+        Assert.AreEqual(PerformanceHelp.Topic.Gaps, PerformanceHelp.Intent("Which questions went unanswered?"));
+        Assert.AreEqual(PerformanceHelp.Topic.Trends, PerformanceHelp.Intent("How is my agent performing?"));
+        Assert.AreEqual(PerformanceHelp.Topic.Cost, PerformanceHelp.Intent("How much have I spent?"));
+        Assert.AreEqual(PerformanceHelp.Topic.Sources, PerformanceHelp.Intent("Which source is cited least?"));
+        Assert.AreEqual(PerformanceHelp.Topic.Feedback, PerformanceHelp.Intent("How helpful were my answers?"));
+        Assert.IsNull(PerformanceHelp.Intent("Can you increase my quota?"));
+        Assert.IsNull(PerformanceHelp.Intent("Which sources are approved?"));
+        Assert.IsNull(PerformanceHelp.Intent("Set my widget title to Feedback"));
+    }
+
     private sealed class HelpMeter : IUsageService
     {
         public int Turns;
@@ -115,6 +128,11 @@ public sealed partial class ManagementWriteTests
         services.AddScoped<KnowledgeLibraries>();
         services.AddSingleton<IKnowledgeProvider, Provider>();
         services.AddScoped<AccountHelp>();
+        services.AddDataProtection();
+        services.AddSingleton<VisitorFeedback>();
+        services.AddSingleton<Blabbo.Web.Services.DiagnosticWriter>();
+        services.AddScoped<Blabbo.Web.Pages.Agents.OwnerPerformance>();
+        services.AddScoped<PerformanceHelp>();
         services.AddSingleton<HelpSessions>();
         services.AddSingleton<IAnthropicModelsClient, FakeModelsClient>();
         var gateway = new FakeClaudeGateway();
@@ -182,8 +200,25 @@ public sealed partial class ManagementWriteTests
         Assert.AreEqual(own.Id, listing[0].GetProperty("id").GetGuid());
         await Request(404, auth, cookie, other.Id);
         await Request(404, auth, cookie, draft.Id);
+        const string cost = "What was my cost for the last 7 days?";
+        await Request(403, guest, "", own.Id, question: cost);
+        await Request(401, auth, second, own.Id, question: cost);
+        await Request(401, Reference(other.Id), cookie, own.Id, question: cost);
+        await Request(404, auth, cookie, other.Id, question: cost);
+        var costReport = await Request(200, auth, cookie, own.Id, question: cost);
+        StringAssert.Contains(costReport, "Estimate unavailable");
+        StringAssert.Contains(costReport, "event: analytics.view");
+        StringAssert.Contains(costReport, $"/Agents/Analytics/{own.Id}");
+        Assert.IsFalse(costReport.Contains("draft.review") || costReport.Contains("private instruction"));
+        builder.Configuration["Blabbo:Help:Analytics"] = "false";
+        var paused = await Request(200, auth, cookie, own.Id, question: cost);
+        StringAssert.Contains(paused, "unavailable for the selected agent");
+        Assert.IsFalse(paused.Contains("analytics.view"));
+        builder.Configuration["Blabbo:Help:Analytics"] = "true";
+        Assert.AreEqual(0, meter.Turns);
         Assert.AreEqual(0, gateway.Requests.Count);
         StringAssert.Contains(await Request(200, auth, cookie, own.Id), "text.delta");
+        Assert.IsFalse(gateway.Requests.Last().Messages.Any(m => m.ToJsonString().Contains("Estimate unavailable")));
         var call = gateway.Requests.Single();
         Assert.AreEqual("propose_draft", call.Tools!.First()["name"]!.ToString());
         Assert.AreEqual(pilot ? 3 : 2, call.Tools!.Count);

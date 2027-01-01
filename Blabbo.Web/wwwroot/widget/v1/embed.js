@@ -900,7 +900,7 @@
           picker.value = result.agentId;
           privateHistory = null;
           settingsBar.hidden = false;
-          els.input.placeholder = 'Ask about settings or propose an edit…';
+          els.input.placeholder = 'Ask about analytics, settings or changes…';
           els.msgs.querySelector('.help-create-tip')?.remove();
           editorLink(info);
           scroll();
@@ -919,6 +919,27 @@
     }
     save.addEventListener('click', function () { decide(true); });
     decline.addEventListener('click', function () { decide(false); });
+  }
+
+  // Private-mode Markdown cannot make links. Only a separate server event can
+  // open a report, and only for the current picker ID and known filter values.
+  function reportLink(path) {
+    if (!privateMode || !picker.value || typeof path !== 'string') return;
+    var views = {
+      Analytics: /^Days=(7|30|90)&Traffic=(visitor|preview|all|regression|draft-test|published-test)&Mode=(all|widget|host|managed)$/,
+      SourcePerformance: /^traffic=(visitors|preview|published)$/,
+      Gaps: /^tests=(true|false)$/,
+      Feedback: /^$/
+    };
+    var parts = path.split('?');
+    if (parts.length > 2 || !Object.keys(views).some(function (view) {
+      return parts[0] === '/Agents/' + view + '/' + picker.value && views[view].test(parts[1] || '');
+    })) return;
+    var link = el('a', null, 'Open report');
+    link.href = path;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    els.msgs.appendChild(link);
   }
 
   function editorLink(details) {
@@ -1330,6 +1351,7 @@
     if (privateHistory?.agentId === picker.value) privateHistory.turns.forEach(function (turn) {
       addMsg('user', turn.question);
       addMsg('assistant', turn.answer);
+      reportLink(turn.reportPath);
     });
     if (pendingDraft) draftReview(pendingDraft);
     els.input.placeholder = hosted ? 'Create a hosted integration called…' : shared ? 'Create a skill called…' : creating ? 'Create an agent called…' : 'Ask about settings or propose an edit…';
@@ -1367,8 +1389,14 @@
       return r.json();
     }).then(function (data) {
       picker.add(new Option('Choose an agent', ''));
+      var names = new Map();
       data.items.forEach(function (item) {
-        picker.add(new Option(item.name + (item.published ? item.enabled ? ' · Enabled' : ' · Disabled' : ' · Draft'), item.id));
+        var key = item.name.trim().toLowerCase();
+        names.set(key, (names.get(key) || 0) + 1);
+      });
+      data.items.forEach(function (item) {
+        var suffix = names.get(item.name.trim().toLowerCase()) > 1 ? ' · ' + item.id.slice(-8) : '';
+        picker.add(new Option(item.name + suffix + (item.published ? item.enabled ? ' · Enabled' : ' · Disabled' : ' · Draft'), item.id));
       });
       picker.add(new Option('+ New agent', newAgentId), 1);
       picker.add(new Option('Shared resources', sharedId), 2);
@@ -1817,6 +1845,7 @@
     progress.append(label, dots);
     els.msgs.appendChild(progress);
     beginReply(progress);
+    var reportPath = null;
     var review = null;
     var feedbackId = null;
     var botEl = null, raw = '', raf = 0, stopped = false, chip = null, toolChip = null, sources = {}, nSources = 0;
@@ -1872,9 +1901,10 @@
       if (feedbackId && botEl && !preview && !privateMode && !opts?.incomplete) feedbackBar(feedbackId);
       if (privateMode && review && !opts?.incomplete) draftReview(review);
       if (privateMode && botEl && !opts?.incomplete) {
+        reportLink(reportPath);
         var turns = privateHistory?.agentId === picker.value ? privateHistory.turns : [];
         privateHistory = { agentId: picker.value, turns: turns.concat({
-          question: privateQuestion, answer: raw
+          question: privateQuestion, answer: raw, reportPath: reportPath
         }).slice(-4) };
       }
       if (botEl) { botEl.classList.remove('streaming'); if (opts && opts.incomplete) botEl.classList.add('incomplete'); }
@@ -1933,6 +1963,8 @@
         } else if (name === 'tool.failed') {
           if (toolChip) toolChip.textContent = data.name + ' failed: ' + (data.message || 'unavailable');
           toolChip = null;
+        } else if (name === 'analytics.view' && privateMode && privateQuestion) {
+          reportPath = data.path;
         } else if (name === 'draft.review' && privateMode && privateQuestion) {
           review = data;
         } else if (name === 'approval.required') {

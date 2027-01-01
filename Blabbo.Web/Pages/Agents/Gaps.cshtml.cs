@@ -12,7 +12,7 @@ namespace Blabbo.Web.Pages.Agents;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class GapsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, KnowledgeOptions knowledge,
-    DiagnosticWriter diagnostics, IConfiguration config, TimeProvider clock) : PageModel
+    DiagnosticWriter diagnostics, IConfiguration config, TimeProvider clock, OwnerPerformance performance) : PageModel
 {
     public sealed record Example(Guid Trace, Guid Chat, Guid Turn, string Text, DateTime Time, string Mode);
     public sealed record Card(Guid Id,bool Tests,bool Recording,Group Group);
@@ -32,8 +32,8 @@ public sealed class GapsModel(BlabboDbContext db, ICurrentAccountAccessor accoun
     public int Sample { get; private set; }
     public int Missing { get; private set; }
     public Group[] Groups { get; private set; } = [];
-    public Dictionary<string,int> Host { get; } = [];
-    public Dictionary<string,int> Problems { get; } = [];
+    public Dictionary<string,int> Host { get; private set; } = [];
+    public Dictionary<string,int> Problems { get; private set; } = [];
     [TempData] public string? Notice { get; set; }
 
     public static string? Reason(TraceReport report) => (report.SearchIssue ?? report.Outcome) switch
@@ -70,25 +70,9 @@ public sealed class GapsModel(BlabboDbContext db, ICurrentAccountAccessor accoun
         Tests = tests;
         var chats = db.Conversations.Where(c => c.AccountId == owner && c.DeletedUtc == null &&
             owned.Any(a => a.Id == c.AgentId && (a.Id == id || a.DraftOfId == id)));
-        var rows = await Recent(owner).Where(t => t.ConversationId == null || chats.Any(c => c.Id == t.ConversationId))
-            .OrderByDescending(t => t.CreatedUtc).ThenByDescending(t => t.Id).Take(500)
-            .Select(t => new { t.Id,t.ConversationId,t.TurnId,t.CreatedUtc,t.Payload,t.GapReview }).ToListAsync(ct);
-        var pending = new List<(Guid Id, Guid Chat, Guid Turn, DateTime Time, string Mode, string Reason, byte? Review)>();
-        foreach (var row in rows)
-        {
-            var report = TraceReport.Read(row.Payload);
-            if (report == null || !(tests ? report.Mode is "Preview" or "Draft test" or "Published test" :
-                report.Mode is "Widget" or "Blabbo-managed" or "Host-managed")) continue;
-            Sample++;
-            if (Reason(report) is not string reason) continue;
-            if (report.Mode == "Host-managed")
-                Host[reason] = Host.GetValueOrDefault(reason) + 1;
-            else if (report.SearchIssue != null || report.Outcome is not ("no_evidence" or "uncited" or "clarify"))
-                Problems[reason] = Problems.GetValueOrDefault(reason) + 1;
-            else if (row.ConversationId is Guid chat && row.TurnId is Guid turn)
-                pending.Add((row.Id,chat,turn,row.CreatedUtc,report.Mode,reason,row.GapReview));
-            else Missing++;
-        }
+        var gaps = await performance.GapsAsync(owner, id, tests, ct);
+        (Sample, Missing, Host, Problems) = (gaps.Sample, gaps.Missing, gaps.Host, gaps.Problems);
+        var pending = gaps.Pending;
         if (pending.Count == 0) return owner;
         var chatIds = pending.Select(x => x.Chat).Distinct().ToArray();
         var ids = pending.Select(x => x.Turn).Distinct().ToArray();
