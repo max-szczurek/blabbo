@@ -12,10 +12,71 @@
 @if (test == null)
 {
     <p>Open a conversation and choose <strong>Compare &amp; test</strong> beside a question to create a test.</p>
+    @if ((Model.Problem ?? TempData["SuiteError"] as string) is { } problem)
+    {
+        <p role="alert" class="notice">@problem</p>
+    }
+    @if (Model.Review is { } review)
+    {
+        <section class="card wide">
+            <h2>Review private run · @(Model.Target.DraftOfId == null ? "Saved settings" : "Saved draft")</h2>
+            <ol>@foreach (var name in review.Names) { <li>@name</li> }</ol>
+            <p><strong>@review.Turns @(review.Turns == 1 ? "turn" : "turns")</strong> of @review.Remaining remaining today · up to @review.Searches @(review.Searches == 1 ? "search" : "searches") of @review.Available available across assigned libraries.</p>
+            <p>Estimated model cost from original turns · @(review.Cost is decimal cost ? cost.ToString("C6", System.Globalization.CultureInfo.GetCultureInfo("en-US")) : "Unknown")</p>
+            <p>Actual charges vary. Search fees are separate. Capacity is shared and hourly limits still apply. Each test starts a new private preview with all assigned sources. No tools or publishing. Passing does not confirm visitor access.</p>
+            @if (review.Problem != null) { <p role="alert">@review.Problem</p> }
+            else
+            {
+                <form method="post" asp-page-handler="Start" asp-route-id="@id">
+                    <input type="hidden" name="ticket" value="@review.Ticket" />
+                    <button>Confirm and run</button>
+                </form>
+            }
+            <a href="/Agents/Tests/@id">Back to tests</a>
+        </section>
+    }
+    else if (Model.Latest is { } latest)
+    {
+        <section class="card wide">
+            <h2>Latest suite</h2>
+            <p role="status">@latest.Summary</p>
+            <ol>
+            @foreach (var entry in latest.Items)
+            {
+                <li>@(Model.Cases.FirstOrDefault(c => c.Id == entry.Id).Name ?? "Deleted test") · @entry.Status · @entry.Started/@entry.Turns turns started</li>
+            }
+            </ol>
+            @if (latest.Active)
+            {
+                <form method="post" asp-page-handler="Cancel" asp-route-id="@id">
+                    <input type="hidden" name="runId" value="@latest.Id" />
+                    <button class="secondary" disabled="@(latest.State == "Stopping")">Stop after current turn</button>
+                    <a href="/Agents/Tests/@id">Refresh progress</a>
+                </form>
+            }
+            else if (latest.State != "Completed")
+            {
+                <p>Started turns may have been charged. Unfinished tests keep their previous results. Review before running again.</p>
+            }
+        </section>
+    }
+    @if (Model.CanRun && Model.Review == null && Model.Cases.Count > 0)
+    {
+        <form method="post" id="suite" asp-page-handler="Review" asp-route-id="@id">
+            <button name="selection" value="selected">Run selected</button>
+            <button name="selection" value="all" class="secondary">Run all</button>
+            <p class="muted">Review usage before confirming. Each test shows its last completed result.</p>
+        </form>
+    }
     @if (Model.Cases.Count == 0) { <p class="card wide">No saved tests yet.</p> }
     @foreach (var item in Model.Cases)
     {
         <div class="card wide row-between">
+            @if (Model.CanRun && Model.Review == null)
+            {
+                <label><input type="checkbox" form="suite" name="selected" value="@item.Id" aria-label="Select @item.Name" /> Select</label>
+            }
+            @if (item.Last != null && item.Last.Snapshot != Model.Snapshot) { <strong>Stale</strong> }
             <a asp-route-id="@id" asp-route-testId="@item.Id" asp-page="/Agents/Tests">@item.Name</a>
             <span>@(item.Last == null ? "Not run" : $"{item.Last.Status} · {item.Last.RanUtc:u}")</span>
             <details><summary>Delete</summary>
@@ -89,6 +150,7 @@ else
         <button name="action" value="run" type="submit">Run comparison</button>
         <span role="status"></span>
     </form>
+    @if (Model.Result != null && Model.Result.Snapshot != Model.Snapshot) { <p>Stale · Review the current settings and sources before running again.</p> }
     @if (Model.Result is { } result)
     {
         <section class="card wide" id="comparison">

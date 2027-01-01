@@ -1,0 +1,8 @@
+@model Guid
+@inject Blabbo.Web.Services.ICurrentAccountAccessor Accounts
+@inject Blabbo.Web.Pages.Agents.SavedSuites Suites
+@if (await Accounts.GetAsync(Context.RequestAborted) is { } account &&
+    await Suites.LatestAsync(account.Id, Model, null, Context.RequestAborted) is { } suite)
+{
+    <p><a href="/Agents/Tests/@Model">Latest private suite</a> · @suite.Summary. Optional check. Visitor access is separate.</p>
+}

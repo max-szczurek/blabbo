@@ -15,6 +15,7 @@ public sealed record ReplayDefinition(string Name, Guid Conversation, ReplayStep
 public sealed record ReplayResult(DateTime RanUtc, string Revision, ReplayMetrics[] Metrics, string[] Failures,
     string[] Changes)
 {
+    public string? Snapshot { get; init; }
     public string Status => Failures.Length > 0 ? "Failed" : Changes.Length > 0 ? "Review" : "Passed";
 
     public static ReplayResult Evaluate(ReplayDefinition test, TraceReport[] reports, string answer, Guid[] cited)
