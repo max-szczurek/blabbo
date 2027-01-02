@@ -496,9 +496,9 @@ public sealed partial class KnowledgePreviewTests
             var sourceId = next.Sources.Single().Id;
             var sourceRow = a.Db.KnowledgeSources.Where(s => s.Id == sourceId && s.AccountId == a.AccountId);
             await sourceRow.ExecuteUpdateAsync(u => u.SetProperty(s => s.ApprovalVersion, s => s.ApprovalVersion + 1));
-            var changed = await ownerA.GetStringAsync(savedUrl);
-            StringAssert.Contains(changed, "Answer hidden");
-            Assert.IsFalse(changed.Contains("Pending draft / docs.example.com"));
+            var stalePage = await ownerA.GetStringAsync(savedUrl);
+            StringAssert.Contains(stalePage, "Answer hidden");
+            Assert.IsFalse(stalePage.Contains("Pending draft / docs.example.com"));
             await sourceRow.ExecuteUpdateAsync(u => u.SetProperty(s => s.ApprovalVersion, s => s.ApprovalVersion - 1));
             var match = a.Db.RegressionCases.Where(x => x.Id == test.Id);
             await match.ExecuteUpdateAsync(u => u.SetProperty(t => t.ProtectedEvidence, "corrupt"));
