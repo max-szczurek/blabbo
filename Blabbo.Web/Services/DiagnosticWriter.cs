@@ -76,6 +76,8 @@ public sealed class DiagnosticWriter(IDataProtectionProvider protection, IServic
                 await using var scope = scopes.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<BlabboDbContext>();
                 var now = DateTime.UtcNow;
+                while (await db.HelpThreads.Where(t => t.ExpiresUtc <= now).Take(250).ExecuteDeleteAsync(ct) == 250)
+                    await Task.Delay(100, ct);
                 while (await db.RegressionCases.Where(t => t.EvidenceExpiresUtc <= now)
                     .OrderBy(t => t.EvidenceExpiresUtc).Take(100).ExecuteUpdateAsync(u => u
                         .SetProperty(t => t.ProtectedEvidence, (string?)null)

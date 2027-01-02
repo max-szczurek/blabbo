@@ -19,6 +19,14 @@ window.fetch = async (url, options) => {
     if (body.helpView === 'viewer' && options.credentials === 'same-origin')
       return Response.json({reference:'opaque',accountHelp:true,conversationId:body.reference === 'opaque' ? 'test' : null});
   }
+  if (url.endsWith('/help/history') && options.headers.Authorization === 'Help opaque') {
+    const body = JSON.parse(options.body);
+    if (body.action === 'enable') parent.historyEnabled = true;
+    if (body.action === 'open') return Response.json({agentId:'one', expiresUtc:'2099-02-01T00:00:00Z',
+      turns:[{question:'Historical question',answer:'<img src=x> Historical reply',test:'sample'}]});
+    return Response.json({enabled:!!parent.historyEnabled,read:true,write:true,
+      recent:parent.historyEnabled ? [{agentId:'one',id:'abc',updatedUtc:'2027-01-01T00:00:00Z'}] : []});
+  }
   if (url.endsWith('/help/agents') && options.headers.Authorization === 'Help opaque')
     return Response.json({items:parent.duplicates ?
       [{id:'agent-11111111',name:'Support'}, {id:'agent-22222222',name:'support'}] :

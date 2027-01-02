@@ -37,6 +37,7 @@ window.fetch = async url => url.endsWith('/help/view') ? new Response(null,{stat
  {"key":"skills.edit","label":"Choose a skill","href":"/#edit-skills","terms":"edit a skill"},
  {"key":"bad","label":"Bad","href":"//example.org","terms":"redirect"}
 ]'></script>
+<button data-resume-help="one" hidden>Return to Blabbo Help</button>
 <a data-open-help href="/help/user-manual.md">Read the manual</a>
 <script src="/widget/v1/blabbo.js" data-agent-id="help" data-help-view="viewer" data-page-session="true"></script>
 <script src="/widget/v1/blabbo.js" data-agent-id="customer" data-page-session="true"></script>
@@ -109,6 +110,22 @@ async function run() {
   mode().click();
   await until(() => doc().querySelector('.help-mode select').value === 'one', 'agent picker');
   check(!doc().body.innerText.includes('restored question'), 'mixed public and private history');
+  const historyButton = label => Array.from(doc().querySelectorAll('.help-history button,.help-archive button')).find(b=>b.textContent===label);
+  historyButton('Recent Help chats').click();
+  await until(()=>historyButton('Turn on history'),'no opt-in');
+  check(!window.historyEnabled,'history enabled by default');
+  historyButton('Turn on history').click();
+  await until(()=>historyButton('Open chat'),'missing saved chat');
+  historyButton('Open chat').click();
+  await until(()=>doc().body.innerText.includes('Historical reply'),'chat was not restored');
+  check(!doc().querySelector('.msgs img,.msgs .approve') && !JSON.stringify(sessionStorage).includes('Historical question'),'unsafe history');
+  check(doc().querySelector('.msgs a[href="/Agents/Tests/one?testId=sample"]'),'missing test reference');
+  historyButton('Resume plan').click();
+  await until(()=>doc().body.innerText.includes('No saved plan here'),'absent checklist');
+  mode().click();
+  await until(()=>!mode().disabled && !doc().body.innerText.includes('Historical reply'),'history remained in docs mode');
+  document.querySelector('[data-resume-help]').click();
+  await until(()=>doc().body.innerText.includes('No saved plan here') && !mode().disabled,'direct return to checklist');
   const diagnose = Array.from(doc().querySelectorAll('.help-settings button')).find(b=>b.textContent === 'Diagnose');
   diagnose.click();
   await until(()=>doc().body.innerText.includes('Configuration check'), 'diagnostics unavailable');

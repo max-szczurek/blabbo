@@ -26,12 +26,17 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record Decision(Guid ProposalId, [property: JsonRequired] bool Approve, string? ConfirmName = null);
 
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record HistoryRequest(string Action, Guid? Thread = null);
+
     public static void Map(RouteGroupBuilder api)
     {
         api.MapPost("/help/agents/{id:guid}/decision", (Guid id, Decision body, HttpContext ctx, AccountHelp help) =>
             help.HandleAsync(ctx, id, null, body)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024));
         api.MapPost("/help/agents/{id:guid}/plan", (Guid id, PlanRequest body, HttpContext ctx, AccountHelp help) =>
             help.HandleAsync(ctx, id, body.Goal, plan: body)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
+        api.MapPost("/help/history", (HistoryRequest body, HttpContext ctx, AccountHelp help) =>
+            help.HandleAsync(ctx, null, null, archiveRequest: body)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024));
         api.MapGet("/help/agents", (HttpContext ctx, AccountHelp help) => help.HandleAsync(ctx, null, null));
         api.MapGet("/help/agents/{id:guid}/settings", (Guid id, HttpContext ctx, AccountHelp help) =>
             help.HandleAsync(ctx, id, null, inspect: true));
@@ -48,7 +53,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             stream.InputTokens, stream.OutputTokens, Calls);
     }
 
-    private async Task<IResult> HandleAsync(HttpContext ctx, Guid? id, string? text, Decision? decision = null, bool inspect = false, bool includeText = false, PlanRequest? plan = null, Question? question = null)
+    private async Task<IResult> HandleAsync(HttpContext ctx, Guid? id, string? text, Decision? decision = null, bool inspect = false, bool includeText = false, PlanRequest? plan = null, Question? question = null, HistoryRequest? archiveRequest = null)
     {
         ctx.Response.Headers.CacheControl = "no-store";
         var ct = ctx.RequestAborted;
@@ -68,6 +73,9 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             a.AccountId == session.AccountId && a.DraftOfId == null && a.Status == "Enabled" &&
             a.HasPublished && a.DeletedUtc == null && a.IdentityMode == "Public", ct);
         if (site == null) return Results.NotFound();
+
+        var archive = new HelpArchive(db, ctx, owner.Value, user, entry, clock);
+        if (archiveRequest != null) return await archive.ManageAsync(archiveRequest, ct);
 
         var pending = Volatile.Read(ref entry.Pending);
         if (decision != null)
@@ -114,7 +122,15 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
         {
             if (shared || hosted) return Results.BadRequest();
             if (plan.Action is not ("suggest" or "revise"))
-                return await HelpPlans.HandleAsync(db, target, draft, entry, plan, assignments, canUseKnowledge, clock.GetUtcNow().UtcDateTime, ct, ctx);
+            {
+                var ticket = plan is { Action: "testDecision", Approve: true } ? entry.Test : null;
+                var capture = ticket == null ? null : await archive.BeginAsync(target.Id, ct);
+                var response = await HelpPlans.HandleAsync(db, target, draft, entry, plan, assignments, canUseKnowledge, clock.GetUtcNow().UtcDateTime, ct, ctx);
+                if (ticket != null && ticket.Id == plan.ReviewId && response is IStatusCodeHttpResult { StatusCode: 200 })
+                    await archive.AppendAsync(capture, new(ticket.Kind == "sample" ? "Save test" : "Run comparison",
+                        "Open the saved test for its latest result.", ticket.TestId), ct);
+                return response;
+            }
             if (!HelpPlans.ValidGoal(text)) return Results.BadRequest();
             if (plan.Action == "revise")
             {
@@ -146,6 +162,9 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             return Results.StatusCode(429);
         }
 
+        var recording = creating || shared || hosted || includeText || plan != null
+            ? null : await archive.BeginAsync(target.Id, ct);
+
         // Deterministic owner reports bypass the model, reservations, write proposals
         // and public chat. The selected agent and both identities were checked above.
         if (question != null && !creating && !shared && !hosted && question.PlanVersion == null &&
@@ -165,6 +184,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             {
                 report = new("Analytics is temporarily unavailable. Try again in a few minutes.");
             }
+            await archive.AppendAsync(recording, new(text, report.Text), ct);
             var history = previous?.AgentId == id ? previous.Turns : [];
             entry.PrivateChat = new(target.Id, history.Append(new Exchange(text, report.Text, report.Path, true)).TakeLast(4).ToArray());
             ctx.Response.ContentType = "text/event-stream";
@@ -256,6 +276,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
             }
             finally { await usage.AddTokensAsync(site.Id, stream.InputTokens, stream.OutputTokens, 0, 0, CancellationToken.None); }
             var answer = report.Explain(focus);
+            await archive.AppendAsync(recording, new(text, answer), ct);
             entry.PrivateChat = new(target.Id, (previous?.AgentId == id ? previous.Turns : [])
                 .Append(new Exchange(text, answer)).TakeLast(4).ToArray());
             ctx.Response.ContentType = "text/event-stream";
@@ -398,6 +419,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 else
                 {
                     entry.PrivateChat = new(target.Id, turns.Append(new Exchange(text, "Review requested. Check current settings for the latest saved values.")).TakeLast(4).ToArray());
+                    await archive.AppendAsync(recording, new("Requested a change", "Review requested. Check current settings for the latest saved values."), ct);
                     Interlocked.Exchange(ref entry.Pending, proposal);
                     await Emit("draft.review", proposal.Card);
                     await Emit("message.completed", new { stopReason = "review" });
@@ -407,6 +429,7 @@ public sealed class AccountHelp(BlabboDbContext db, ManagementAgents agents, Kno
                 await Emit("error", new { message = "The settings answer was incomplete. Try a narrower question." });
             else
             {
+                await archive.AppendAsync(recording, new(text, stream.DisplayText()), ct);
                 entry.PrivateChat = new(target.Id, turns.Append(new Exchange(text, includeText ? "Private text response omitted from history." : stream.DisplayText())).TakeLast(4).ToArray());
                 await Emit("message.completed", new { stopReason = "end_turn" });
             }

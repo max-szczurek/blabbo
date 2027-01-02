@@ -182,3 +182,15 @@ body { font: 14px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans
 .feedback button:disabled { cursor: wait; opacity: .7; }
 .feedback-editor textarea { display: block; width: 100%; resize: vertical; padding: 8px; background: var(--bg); color: var(--fg); border-radius: 8px; border: 1px solid var(--border); margin-bottom: 6px; }
 .feedback-editor button + button { margin-left: 6px; }
+
+.help-history:not([hidden]) { display:flex; justify-content:space-between; padding:3px 12px; border-bottom:1px solid var(--border); }
+.help-history button, .help-archive button { background:var(--bg); color:var(--fg); font-weight:600; font-size:13px; padding:5px 8px; cursor:pointer; border:1px solid var(--border); border-radius:8px; }
+.help-history button { border:0; text-decoration:underline; text-underline-offset:3px; }
+.help-archive { width:min(94vw,410px); border:1px solid var(--border); border-radius:14px; background:var(--bg); color:var(--fg); padding:16px; overflow-wrap:anywhere; max-height:92vh; }
+.help-archive::backdrop { background:#0f172a66; }
+.help-archive h2 { margin:0 0 10px; font-size:17px; }
+.help-archive section { border-block-start:1px solid var(--border); padding:10px 0; }
+.help-archive button { margin:4px 6px 4px 0; }
+.help-archive button:first-child { float:right; margin:0; }
+.help-archive p, .help-archive section div { color:var(--muted); font-size:13px; }
+.help-history button:hover, .help-archive button:hover { background:var(--inset); }

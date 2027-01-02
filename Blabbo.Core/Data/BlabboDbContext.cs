@@ -11,6 +11,8 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
     public DbSet<SuiteRun> SuiteRuns => Set<SuiteRun>();
     public DbSet<RegressionCase> RegressionCases => Set<RegressionCase>();
     public DbSet<TurnDiagnostic> TurnDiagnostics => Set<TurnDiagnostic>();
+    public DbSet<HelpHistoryConsent> HelpHistoryConsents => Set<HelpHistoryConsent>();
+    public DbSet<HelpThread> HelpThreads => Set<HelpThread>();
     public DbSet<HelpWorkflow> HelpWorkflows => Set<HelpWorkflow>();
     public DbSet<HelpWorkflowEvent> HelpWorkflowEvents => Set<HelpWorkflowEvent>();
     public DbSet<ManagementKey> ManagementKeys => Set<ManagementKey>();
@@ -47,6 +49,19 @@ public class BlabboDbContext(DbContextOptions<BlabboDbContext> options)
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<HelpHistoryConsent>(e =>
+        {
+            e.ToTable("HelpHistoryConsent");
+            e.HasIndex(x => x.AccountId).IsUnique();
+            e.HasOne<Account>().WithOne().HasForeignKey<HelpHistoryConsent>(x => x.AccountId);
+        });
+        builder.Entity<HelpThread>(e =>
+        {
+            e.ToTable("HelpThread");
+            e.Property(x => x.Version).IsConcurrencyToken();
+            e.HasOne<HelpHistoryConsent>().WithMany().HasForeignKey(x => x.ConsentId);
+            e.HasOne<Agent>().WithMany().HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.NoAction);
+        });
         builder.Entity<HelpWorkflow>(e =>
         {
             e.ToTable("HelpWorkflow");
