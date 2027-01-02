@@ -43,6 +43,15 @@ Sign in, open Blabbo Help, select **My agents** and choose an agent. You can als
 
 Try “Which model do visitors get and can they change it?”, “What changed in my draft?”, “Which tools require confirmation?” or “How many indexed sources are approved?”. Help reads saved settings again on each question. Save local edits first. A disabled agent may still have a published version. **Open editor** opens the selected agent in a new tab. **Back to docs** returns to manual questions and citations.
 
+### Find a recent Help chat or resume a checklist
+
+Open **Blabbo Help → My agents → Recent Help chats**. Choose **Turn on history** to keep future eligible exchanges for existing agents. History starts off. It covers the signed-in owner’s private Help chats. Documentation chats, anonymous sessions, visitor conversations, shared resources and hosted integration setup are separate. Never paste credentials. Messages that look sensitive, long exchanges and one-time instruction sharing may be omitted. A change request leaves a review reminder without its approval controls.
+
+- Choose **Open chat** beside the agent and date. The saved transcript is for reading. Repeat any details you want Haiku to use in your next question. **New chat** starts a fresh session.
+- Choose **Resume plan** to read the selected agent’s current checklist and continue at the next unfinished step. This works with history off, after signing back in and even if the original chat is gone. Review each action again before approving. A completed checklist stays complete.
+- From a knowledge test, choose **Return to Blabbo Help** to reopen the agent’s plan. A saved chat can link back to the test’s latest result. The test page checks current permissions and expiration. Opening the link does not run a comparison.
+- History keeps up to 30 encrypted chats, each with the latest 20 eligible exchanges, for up to 30 days from its first saved exchange. **Delete** removes a single chat. **Clear history** erases all saved chats and leaves history on. **Turn off and erase** stops saving and removes saved chats. Your plans, tests and visitor conversations remain separate.
+
 ### Ask about performance in My agents
 
 Sign in, open **Blabbo Help → My agents** and select an existing agent. For duplicate names, compare the last eight characters shown in the picker with the agent ID in its editor URL. Help uses the selection for every report. Switch the picker to change agents. Ask one performance question at a time outside guided execution.
@@ -132,7 +141,7 @@ In **My agents**, try “Change the widget title to Customer support” or “Se
 2. **Decline** leaves settings alone. **Approve and save draft** writes only the reviewed edit. Typing yes cannot authorize it. A new private question replaces the review. Reviews expire after ten minutes. Ask again if the saved revision changed.
 3. Reload any open editor after saving. Preview and review the full draft before publishing separately. Visitors keep the existing published version until you publish.
 
-Haiku receives your question, up to four recent exchanges for the selected agent and selected settings including model choices, limits, origins, colors, available and assigned skill, connection and tool names, and knowledge assignment summaries where available. The comparison stays in the signed-in interface. Haiku receives saved instructions and description only when you check the sharing option. Help cannot inspect document contents, visitor chats or credentials. Avoid secrets in your questions. Private answers stay separate from visitor transcripts. **New** starts fresh. Sign-out, an account switch or 30 minutes of Help inactivity ends access.
+Haiku receives your question, up to four recent exchanges for the selected agent and selected settings including model choices, limits, origins, colors, available and assigned skill, connection and tool names, and knowledge assignment summaries where available. The comparison stays in the signed-in interface. Haiku receives saved instructions and description only when you check the sharing option. Help cannot inspect document contents, visitor chats or credentials. Avoid secrets in your questions. Private answers stay separate from visitor transcripts. **New chat** starts fresh. Sign-out, an account switch or 30 minutes of Help inactivity ends the active Help session. You can reopen saved chats after signing back in.
 
 ### Create a draft in one review
 

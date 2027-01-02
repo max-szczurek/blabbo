@@ -109,7 +109,8 @@ public sealed partial class ManagementWriteTests
     [DataRow(true, false, false, false, false, false, false, false, true)]
     [DataRow(true, false, false, false, false, false, false, false, false, true)]
     [DataRow(true, false, false, false, false, false, false, false, false, false, true)]
-    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false, bool lifecycle = false, bool planning = false, bool revisions = false, bool diagnostics = false, bool corrections = false, bool improvements = false)
+    [DataRow(true, false, false, false, false, false, false, false, false, false, false, true)]
+    public async Task PrivateHelpRequiresBothIdentitiesAndReadsOnlyTheSelectedOwnersSettings(bool pilot, bool bindings, bool shared, bool probes, bool hosted = false, bool lifecycle = false, bool planning = false, bool revisions = false, bool diagnostics = false, bool corrections = false, bool improvements = false, bool archive = false)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=False");
         await connection.OpenAsync();
@@ -230,6 +231,82 @@ public sealed partial class ManagementWriteTests
         await Request(401, auth, second, own.Id, question: cost);
         await Request(401, Reference(other.Id), cookie, own.Id, question: cost);
         await Request(404, auth, cookie, other.Id, question: cost);
+        async Task<string> History(string action, Guid? thread = null, int status = 200,
+            string? reference = null, string? login = null)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/api/widget/v1/help/history");
+            req.Headers.Add("Cookie", nonce + "; " + (login ?? cookie));
+            req.Headers.Add("Sec-Fetch-Site", "same-origin");
+            req.Headers.Add("Authorization", reference ?? auth);
+            req.Content = JsonContent.Create(new { action, thread });
+            using var res = await client.SendAsync(req);
+            var content = await res.Content.ReadAsStringAsync();
+            Assert.AreEqual(status, (int)res.StatusCode, content);
+            if (status == 200) Assert.IsTrue(res.Headers.CacheControl?.NoStore);
+            return content;
+        }
+        if (archive)
+        {
+            await History("enable", status: 403, reference: guest, login: "");
+            await Request(200, auth, cookie, own.Id, question: cost);
+            Assert.IsFalse(await db.HelpThreads.AnyAsync());
+            await History("enable");
+            await Request(200, auth, cookie, own.Id, question: cost);
+            var thread = await db.HelpThreads.AsNoTracking().SingleAsync();
+            Assert.IsFalse(thread.ProtectedTurns.Contains("cost"));
+            Assert.IsTrue(thread.ExpiresUtc > DateTime.UtcNow.AddDays(29));
+            var listingJson = await History("list");
+            StringAssert.Contains(listingJson, thread.Id.ToString());
+            Assert.IsFalse(listingJson.Contains("Estimate unavailable"));
+            var fresh = Reference(site.Id);
+            StringAssert.Contains(await History("open", thread.Id, reference: fresh), "Estimate unavailable");
+            Assert.IsFalse((await Request(200, fresh, cookie)).Contains("Estimate unavailable"));
+            await History("open", thread.Id, 401, auth, second);
+            browser.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "b")], scheme));
+            var foreign = Reference(site.Id);
+            await History("enable", reference: foreign, login: second);
+            await History("open", thread.Id, 404, foreign, second);
+            await History("delete", thread.Id, 404, foreign, second);
+            builder.Configuration["Blabbo:Help:History:Read"] = "false";
+            await History("open", thread.Id, 400);
+            builder.Configuration["Blabbo:Help:History:Read"] = "true";
+            await Request(200, auth, cookie, own.Id, question: "My password is an example. What is my cost?");
+            Assert.IsFalse((await History("open", thread.Id)).Contains("password"));
+            builder.Configuration["Blabbo:Help:History:Write"] = "false";
+            await Request(200, auth, cookie, own.Id, question: cost);
+            Assert.AreEqual(thread.Version, (await db.HelpThreads.AsNoTracking().SingleAsync()).Version);
+            builder.Configuration["Blabbo:Help:History:Write"] = "true";
+            await db.Agents.Where(x => x.Id == own.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.DeletedUtc, DateTime.UtcNow));
+            await History("open", thread.Id, 404);
+            await db.Agents.Where(x => x.Id == own.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.DeletedUtc, (DateTime?)null));
+            await History("delete", thread.Id);
+            await History("open", thread.Id, 404);
+            await Request(200, auth, cookie, own.Id, question: cost);
+            var latest = await db.HelpThreads.AsNoTracking().SingleAsync();
+            await db.HelpThreads.Where(t => t.Id == latest.Id).ExecuteUpdateAsync(
+                u => u.SetProperty(t => t.ExpiresUtc, DateTime.UtcNow.AddMinutes(-1)));
+            await History("open", latest.Id, 404);
+            await History("clear");
+            Assert.IsFalse(await db.HelpThreads.AnyAsync());
+            await History("open", latest.Id, 404);
+            // Two sessions can continue a chat without silently replacing one another’s replies.
+            await Request(200, auth, cookie, own.Id, question: "Which model is selected?");
+            var modelChat = await db.HelpThreads.AsNoTracking().SingleAsync();
+            var past = await History("open", modelChat.Id, reference: fresh);
+            StringAssert.Contains(past, "Which model is selected?");
+            StringAssert.Contains(past, "Hello");
+            await Request(200, auth, cookie, own.Id, question: cost);
+            await Request(200, fresh, cookie, own.Id, question: "Is the launcher blue?");
+            Assert.AreEqual(2, gateway.Requests.Count);
+            Assert.AreEqual(2, await db.HelpThreads.CountAsync());
+            Assert.AreEqual(1, gateway.Requests.Last().Messages.Count);
+            Assert.IsFalse(gateway.Requests.Last().Messages.Single().ToJsonString().Contains("Which model is selected?"));
+            await History("disable");
+            Assert.IsFalse(await db.HelpThreads.AnyAsync());
+            Assert.IsFalse(JsonDocument.Parse(await History("list")).RootElement.GetProperty("enabled").GetBoolean());
+            Assert.AreEqual(2, gateway.Requests.Count);
+            return;
+        }
         var costReport = await Request(200, auth, cookie, own.Id, question: cost);
         StringAssert.Contains(costReport, "Estimate unavailable");
         StringAssert.Contains(costReport, "event: analytics.view");
@@ -415,6 +492,7 @@ public sealed partial class ManagementWriteTests
             var review = await Plan(own.Id, sample);
             var save = new { action = "testDecision", version, reviewId = review.GetProperty("id"), approve = true };
             Assert.IsFalse(await db.RegressionCases.AnyAsync());
+            await History("enable");
             var testSaved = await Plan(own.Id, save);
             await Plan(own.Id, save, 409);
             Assert.IsFalse((await db.RegressionCases.SingleAsync()).ProtectedDefinition.Contains("Where is"));
@@ -439,6 +517,14 @@ public sealed partial class ManagementWriteTests
             await Plan(own.Id, execute, 409);
             Assert.AreEqual(1, turns.Count);
             Assert.IsNotNull((await db.RegressionCases.AsNoTracking().SingleAsync()).ProtectedResult);
+            var recorded = await db.HelpThreads.AsNoTracking().SingleAsync();
+            var savedTranscript = await History("open", recorded.Id, reference: Reference(site.Id));
+            StringAssert.Contains(savedTranscript, testSaved.GetProperty("id").GetString()!);
+            StringAssert.Contains(savedTranscript, "Run comparison");
+            Assert.IsFalse(savedTranscript.Contains("Where is the guide") || savedTranscript.Contains("reviewId") || savedTranscript.Contains("approve"));
+            await db.RegressionCases.ExecuteDeleteAsync();
+            StringAssert.Contains(await History("open", recorded.Id), "Saved test unavailable");
+            Assert.AreEqual(1, turns.Count);
             return;
         }
         if (corrections)

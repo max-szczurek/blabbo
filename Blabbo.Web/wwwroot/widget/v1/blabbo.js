@@ -84,7 +84,15 @@
     var navigation = pageSession && adOrigin === location.origin && window.blabboHelpNavigation;
     var suggest = navigation && navigation.agentId === agentId ? navigation.mount(panel, close) : null;
     var helpView = suggest && script.dataset.helpView;
-    var frame = null;
+    var frame = null, returnAgent;
+    if (helpView) document.querySelectorAll('[data-resume-help]').forEach(function (button) {
+      button.hidden = false;
+      button.onclick = function () {
+        if (frame) frame.contentWindow.postMessage({type:'blabbo:resume',agent:button.dataset.resumeHelp},adOrigin);
+        else returnAgent = button.dataset.resumeHelp;
+        open();
+      };
+    });
     function open() {
       if (!frame) {
         frame = document.createElement('iframe');
@@ -106,6 +114,7 @@
     function discard() {
       if (!frame) return;
       if (suggest) suggest([]);
+      returnAgent = null;
       frame.remove();
       frame = null;
       panel.classList.remove('open');
@@ -151,7 +160,7 @@
       var d = ev.data;
       if (!d || d.source !== 'agentdock') return;
       if (d.type === 'agentdock:ready') frame.contentWindow.postMessage({ source: 'agentdock', type: 'agentdock:init', v: 1, sessionId: sessionId, fullscreen: fullscreen,
-        helpView: helpView || undefined, topics: suggest ? navigation.topics : undefined }, adOrigin);
+        returnAgent: returnAgent, helpView: helpView || undefined, topics: suggest ? navigation.topics : undefined }, adOrigin);
       else if (helpView && d.type === 'blabbo:expired') discard();
       else if (suggest && d.type === 'blabbo:suggest' && Array.isArray(d.keys)) suggest(d.keys);
       else if (d.type === 'agentdock:close') close();

@@ -1400,10 +1400,149 @@
     return /^(?:(?:can|could|would) you |please )?(?:plan\b|(?:make|create|build|draft|give me|show me) (?:me )?(?:a |an |my )?(?:multi-step |step-by-step )?(?:plan|checklist)\b)/i.test(text);
   }
 
+  var historyBar, archiveDialog, returnAgent, resumeButton, openThread, historyChannel;
+  function historyCall(action, thread) {
+    return api('/help/history', {method:'POST', cache:'no-store',
+      headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:action,thread:thread})})
+      .then(function (r) {
+        if (!r.ok) throw Error('History unavailable');
+        return action === 'list' || action === 'open' ? r.json() : null;
+      });
+  }
+
+  function safeToLeaveChat() {
+    if (state.busy || picker.disabled || pendingDraft || els.input.value.trim()) {
+      note('Finish your message or review first.');
+      return false;
+    }
+    return true;
+  }
+
+  function forgetArchive(thread) {
+    archiveDialog.close();
+    archiveDialog.replaceChildren();
+    if (privateMode && openThread && (!thread || openThread === thread)) {
+      openThread = null;
+      clearTranscript();
+      note('Saved chat removed. Your current checklist is still available.');
+    }
+  }
+
+  async function reopenThread(thread) {
+    // Start a clean model session. Historical text is never added to privateHistory.
+    archiveDialog.close();
+    if (!safeToLeaveChat()) return;
+    carriedQuestion = null;
+    await createFreshHelp(true);
+    if (!privateMode || picker.disabled || !app.contains(picker)) return;
+    picker.disabled = modeButton.disabled = els.newConversation.disabled = els.input.disabled = els.send.disabled = true;
+    try {
+      var saved = await historyCall('open', thread);
+      picker.value = saved.agentId;
+      if (!picker.value) throw Error('Missing agent');
+      showAgent();
+      openThread = thread;
+      note('Saved chat · expires ' + new Date(saved.expiresUtc).toLocaleDateString() + '. Earlier messages are for reference only. Include context in new questions.');
+      saved.turns.forEach(function (turn) {
+        addMsg('user',turn.question);
+        var bubble = el('div','m assistant');
+        window.renderComparison(bubble,turn.answer,[]);
+        if (turn.test) {
+          var link = el('a',null,'Open saved test');
+          link.href = '/Agents/Tests/' + encodeURIComponent(saved.agentId) + '?testId=' + encodeURIComponent(turn.test);
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          bubble.append(el('br'),link);
+        }
+        els.msgs.append(bubble);
+      });
+      els.msgs.scrollTop = els.msgs.scrollHeight;
+    } catch (_) {
+      note('This chat is unavailable. Select an agent and use Resume plan to check its latest checklist.', 'err');
+    } finally {
+      picker.disabled = modeButton.disabled = els.newConversation.disabled = false;
+      els.input.disabled = els.send.disabled = !picker.value;
+    }
+  }
+
+  async function recentChats(action, thread) {
+    if (action && action !== 'enable') {
+      var warning = action === 'delete' ? 'Permanently delete this saved chat?' :
+        action === 'disable' ? 'Turn off history and permanently erase all saved Help chats?' : 'Permanently clear all saved Help chats? History will stay on.';
+      if (!confirm(warning + ' Saved tests and plans will remain.')) return;
+    }
+    var title = el('h2',null,'Recent Help chats');
+    var close = planButton('Close',function () { archiveDialog.close(); });
+    var status = planStatus('Loading…');
+    archiveDialog.replaceChildren(close,title,status);
+    if (!archiveDialog.open) { app.append(archiveDialog); archiveDialog.showModal(); }
+    try {
+      if (action) {
+        await historyCall(action,thread);
+        if (action !== 'enable') {
+          historyChannel?.postMessage(thread || null);
+          if (openThread && (!thread || openThread === thread)) {
+            openThread = null;
+            clearTranscript();
+            note('Saved chat removed. Your checklist is unchanged.');
+          }
+        }
+      }
+      var data = await historyCall('list');
+      if (!status.isConnected || !archiveDialog.open) return;
+      status.textContent = data.enabled ? 'History is on' : 'History is off';
+      archiveDialog.append(el('p',null,'Save up to 30 encrypted chats for existing agents, with the latest 20 exchanges per chat. Each expires 30 days after its first saved message. Avoid secrets. Sensitive replies and private test evidence are excluded.'));
+      if (!data.write || !data.read) archiveDialog.append(el('p',null,'History is temporarily limited. Your checklist is still available.'));
+      if (!data.enabled) {
+        if (data.write && data.read) archiveDialog.append(planButton('Turn on history',function () { recentChats('enable'); }));
+        return;
+      }
+      if (!data.recent.length && data.read) archiveDialog.append(el('p',null,'No saved chats yet. Ask about an existing agent to start one.'));
+      data.recent.forEach(function (row) {
+        var agent = Array.from(picker.options).find(function (item) { return item.value === row.agentId; });
+        if (!agent) return;
+        var item = el('section');
+        item.append(el('strong',null,agent.text),el('div',null,new Date(row.updatedUtc).toLocaleString()),
+          planButton('Open chat',function () { reopenThread(row.id); }),
+          planButton('Delete',function () { recentChats('delete',row.id); }));
+        archiveDialog.append(item);
+      });
+      archiveDialog.append(planButton('Clear history',function () { recentChats('clear'); }),
+        planButton('Turn off and erase',function () { recentChats('disable'); }));
+    } catch (_) { status.textContent = 'Unable to load saved chats. Close this window and try again or use Resume plan.'; }
+  }
+
+  function installHistory() {
+    archiveDialog = el('dialog','help-archive');
+    archiveDialog.setAttribute('aria-label','Recent Help chats');
+    archiveDialog.addEventListener('close',function () { if (!archiveDialog.open) { archiveDialog.remove(); archiveDialog.replaceChildren(); } });
+
+    historyBar = el('div','help-history');
+    historyBar.hidden = true;
+    resumeButton = planButton('Resume plan',function () {
+      if (safeToLeaveChat()) loadPlan(false,null,null,true);
+    });
+    historyBar.append(planButton('Recent Help chats',function () { recentChats(); }),resumeButton);
+    if (window.BroadcastChannel) {
+      historyChannel = new BroadcastChannel('blabbo-help-history');
+      historyChannel.onmessage = function (event) { forgetArchive(event.data); };
+    }
+    window.addEventListener('message', function (event) {
+      if (event.origin !== location.origin || event.source !== parent || event.data?.type !== 'blabbo:resume' || !safeToLeaveChat()) return;
+      returnAgent = event.data.agent;
+      switchHelp(true,true);
+    });
+  }
+
+
   function showAgent() {
+    openThread = null;
+    resumeButton.hidden = !picker.value || [sharedId,hostedId].includes(picker.value);
     var seed = carriedQuestion && asksForPlan(carriedQuestion) ? carriedQuestion : null;
     if (seed && picker.value) carriedQuestion = null;
-    loadPlan(!!seed, null, seed);
+    var returning = !!returnAgent && picker.value === returnAgent && !pendingDraft;
+    returnAgent = null;
+    loadPlan(!!seed, null, seed, returning);
     clearTranscript();
     els.input.value = '';
     shareText.checked = false;
@@ -1448,6 +1587,8 @@
     settingsBar.hidden = true;
     if (!makePrivate) carriedQuestion = null;
     privateMode = makePrivate;
+    historyBar.hidden = !makePrivate;
+    els.newConversation.textContent = makePrivate ? 'New chat' : 'New';
     els.input.value = '';
     modeButton.textContent = makePrivate ? 'Back to docs' : 'My agents';
     modeButton.setAttribute('aria-pressed', String(makePrivate));
@@ -1497,6 +1638,7 @@
       else if (carriedQuestion && asksForShared(carriedQuestion)) picker.value = sharedId;
       else if (carriedQuestion && asksForAgent(carriedQuestion)) picker.value = newAgentId;
       else if (pendingDraft) picker.value = pendingDraft.agentId;
+      else if (returnAgent) picker.value = returnAgent;
       else if (privateHistory && (!data.plans?.length || data.plans.includes(privateHistory.agentId))) picker.value = privateHistory.agentId;
       else if (data.plans?.length && !carriedQuestion) picker.value = data.plans[0];
       else if (!data.items.length) picker.value = newAgentId;
@@ -1540,7 +1682,8 @@
     settingsBar.append(compareSettings, diagnose, planButton('Plan fixes',planFixes), label);
     planBox = el('details','help-plan');
     planBox.hidden = true;
-    header.after(modeBar, settingsBar, planBox);
+    installHistory();
+    header.after(modeBar, historyBar, settingsBar, planBox);
   }
 
   function buildUi(cfg) {
@@ -2112,6 +2255,7 @@
       state.config = cfg;
       buildUi(cfg);
       if (accountHelp) {
+        if (returnAgent) return switchHelp(true,true);
         try { if (sessionStorage.getItem(tabKey + ':private') === reference) return switchHelp(true, true); } catch (_) {}
       }
       if (modeButton) modeButton.disabled = true;
@@ -2149,6 +2293,7 @@
       if (pageSession && ev.origin === location.origin && Array.isArray(ev.data.topics)) {
         topics = ev.data.topics;
         helpView = ev.data.helpView;
+        if (helpView) returnAgent = ev.data.returnAgent;
       }
       state.fullscreen = ev.data.fullscreen === true;
       app.classList.toggle('fullscreen', state.fullscreen);

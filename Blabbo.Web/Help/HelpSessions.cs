@@ -19,6 +19,7 @@ public sealed class HelpSessions(IConfiguration config) : IDisposable
         public string Token { get; } = token;
         public string? ConversationId { get; set; }
         public volatile AccountHelp.History? PrivateChat;
+        internal volatile HelpArchive.Cursor? Archive;
         internal DraftProposal? Pending;
         internal HelpPlans.Revision? Revision;
         internal HelpPlans.Finding? Finding;
