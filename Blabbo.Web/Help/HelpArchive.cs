@@ -31,6 +31,30 @@ internal sealed class HelpArchive(BlabboDbContext db, HttpContext context, Guid 
         catch (Exception ex) when (ex is CryptographicException or FormatException or JsonException) { return null; }
     }
 
+    // Derive the preview on demand so existing encrypted chats work without a plaintext index.
+    private static string Preview(string text)
+    {
+        var line = text.Trim().Split(['\r', '\n'], 2)[0];
+        line = Regex.Replace(line, @"[*`#<>]", "").Trim();
+        if (Sensitive.IsMatch(line)) return "";
+        return line.Length <= 100 ? line : line[..(char.IsHighSurrogate(line[99]) ? 99 : 100)].TrimEnd() + "…";
+    }
+
+    private object Summary(HelpThread row)
+    {
+        var turns = Read(row);
+        var present = turns is { Length: > 0 };
+        return new
+        {
+            row.Id, row.AgentId,
+            updatedUtc = DateTime.SpecifyKind(row.UpdatedUtc, DateTimeKind.Utc),
+            expiresUtc = DateTime.SpecifyKind(row.ExpiresUtc, DateTimeKind.Utc),
+            title = present ? Preview(turns![0].Question) : "",
+            excerpt = present ? Preview(turns![^1].Answer) : "",
+            exchanges = turns?.Length ?? 0
+        };
+    }
+
     internal async Task<IResult> ManageAsync(AccountHelp.HistoryRequest request, CancellationToken ct)
     {
         var now = Now;
@@ -41,12 +65,8 @@ internal sealed class HelpArchive(BlabboDbContext db, HttpContext context, Guid 
         {
             var recent = consent == null || !read ? [] : await Visible(consent.Id, now)
                 .OrderByDescending(t => t.UpdatedUtc).Take(30)
-                .Select(t => new { t.Id, t.AgentId, t.UpdatedUtc, t.ExpiresUtc }).ToArrayAsync(ct);
-            return Results.Ok(new { enabled = consent != null, read, write, recent = recent.Select(t => new
-            {
-                t.Id, t.AgentId, updatedUtc = DateTime.SpecifyKind(t.UpdatedUtc, DateTimeKind.Utc),
-                expiresUtc = DateTime.SpecifyKind(t.ExpiresUtc, DateTimeKind.Utc)
-            }) });
+                .ToArrayAsync(ct);
+            return Results.Ok(new { enabled = consent != null, read, write, recent = recent.Select(Summary).ToArray() });
         }
         if (request.Action == "enable")
         {

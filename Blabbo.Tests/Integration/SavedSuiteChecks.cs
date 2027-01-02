@@ -38,6 +38,8 @@ public sealed partial class KnowledgePreviewTests
         var jobs = a.Db.SuiteRuns.AsNoTracking().Where(j => j.AgentId == agentA.Id);
         var selectedSuite = await ReviewSuite(false);
         StringAssert.Contains(selectedSuite, "2 turns");
+        StringAssert.Contains(selectedSuite, "Knowledge retrieval");
+        StringAssert.Contains(selectedSuite, "Historical benchmark");
         var ticket = WebHelpers.FieldValue(selectedSuite, "ticket");
         Assert.IsFalse(await jobs.AnyAsync());
         Assert.AreEqual(HttpStatusCode.NotFound, (await ownerB.GetAsync(cases)).StatusCode);

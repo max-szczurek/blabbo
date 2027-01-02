@@ -5,8 +5,16 @@ namespace Blabbo.Web.Pages.Agents;
 public sealed record ReplayMetrics(string Outcome, long Milliseconds, long Tokens, decimal? Cost,
     int Sources, int Citations, string Intent)
 {
+    public string? Model { get; init; }
+    public int? Searches { get; init; }
+    public decimal? ModelCost { get; init; }
+    public string? Pricing { get; init; }
     public static ReplayMetrics From(TraceReport d) => new(d.Outcome, d.TotalMs,
-        d.Calls.Sum(c => (long)c.Input + c.Output), TracePanel.EstimateFor(d), d.Sources, d.Citations, d.Intent);
+        d.Calls.Sum(c => (long)c.Input + c.Output), TracePanel.EstimateFor(d), d.Sources, d.Citations, d.Intent)
+    {
+        Model = d.Calls.Count > 0 && d.Calls.All(c => c.Model == d.Calls[0].Model) ? d.Calls[0].Model : null,
+        Searches = d.Searches, ModelCost = TracePanel.ModelCost(d), Pricing = ComparisonPrice.Version
+    };
 }
 
 public sealed record ReplayStep(Guid Turn, string Question, ReplayMetrics? Baseline);
@@ -15,6 +23,7 @@ public sealed record ReplayDefinition(string Name, Guid Conversation, ReplayStep
 public sealed record ReplayResult(DateTime RanUtc, string Revision, ReplayMetrics[] Metrics, string[] Failures,
     string[] Changes)
 {
+    public string? UsageSummary { get; init; }
     public string? Snapshot { get; init; }
     public string Status => Failures.Length > 0 ? "Failed" : Changes.Length > 0 ? "Review" : "Passed";
 

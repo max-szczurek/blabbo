@@ -32,11 +32,11 @@ public sealed partial class SavedReplay(BlabboDbContext db, IDataProtectionProvi
     private static ReplayOutcome Error(string message) => new(null, [], message);
 
     public async Task<ReplayOutcome> RunAsync(ReplayDefinition test, Blabbo.Core.Data.Account account,
-        Agent target, string origin, string? ip, CancellationToken ct, Func<int, Task>? checkpoint = null)
+        Agent target, string origin, string? ip, CancellationToken ct, Func<int, Task>? checkpoint = null, string? reviewedModel = null)
     {
         var session = (await sessions.CreateAsync(target, "Preview", origin, ip, ct: ct)).Session;
         var chat = await conversations.CreateAsync(session, ct);
-        var replay = new KnowledgeReplay(chat.Id);
+        var replay = new KnowledgeReplay(chat.Id) { ReviewedModel = reviewedModel };
         var reports = new List<TraceReport>();
         var answers = new List<KnowledgeReply>();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);

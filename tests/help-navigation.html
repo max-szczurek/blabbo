@@ -116,6 +116,8 @@ async function run() {
   check(!window.historyEnabled,'history enabled by default');
   historyButton('Turn on history').click();
   await until(()=>historyButton('Open chat'),'missing saved chat');
+  const previewText = doc().querySelector('.help-archive section').innerText;
+  check(previewText.includes('What did I spend?') && previewText.includes('Model spending') && previewText.includes('2 exchanges') && !doc().querySelector('.help-archive img'),'unsafe chat preview');
   historyButton('Open chat').click();
   await until(()=>doc().body.innerText.includes('Historical reply'),'chat was not restored');
   check(!doc().querySelector('.msgs img,.msgs .approve') && !JSON.stringify(sessionStorage).includes('Historical question'),'unsafe history');
@@ -220,7 +222,7 @@ async function run() {
   await until(()=>guidedButton('Review comparison'), 'missing comparison');
   guidedButton('Review comparison').click();
   await until(()=>guidedButton('Approve paid run'), 'missing paid review');
-  check(guide().textContent.includes('Cost unknown'), 'missing cost');
+  check(guide().textContent.includes('Knowledge retrieval USD 0.001000') && guide().textContent.includes('0 of 1 test turns priced'), 'missing cost');
   guidedButton('Cancel').click();
   await until(()=>window.cancelledRun && guide()?.textContent.includes('Cancelled.') && !planButton('Abandon').disabled,'cancel run');
   guidedButton('Recheck').click();

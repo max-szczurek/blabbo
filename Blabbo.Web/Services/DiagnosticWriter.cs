@@ -83,6 +83,8 @@ public sealed class DiagnosticWriter(IDataProtectionProvider protection, IServic
                         .SetProperty(t => t.ProtectedEvidence, (string?)null)
                         .SetProperty(t => t.EvidenceExpiresUtc, (DateTime?)null), ct) == 100)
                     await Task.Delay(100, ct);
+                if (db.Database.IsSqlServer())
+                    await db.Database.ExecuteSqlRawAsync("DELETE FROM dbo.ComparisonReceipt WHERE CreatedUtc < DATEADD(day, -1, SYSUTCDATETIME())", ct);
                 var cutoff = now.AddDays(-Days);
                 while (await db.SuiteRuns.Where(x => !x.Active && x.UpdatedUtc < cutoff).OrderBy(x => x.UpdatedUtc).Take(500).ExecuteDeleteAsync(ct) == 500)
                     await Task.Delay(100, ct);

@@ -9,7 +9,7 @@ namespace Blabbo.Web.Help;
 internal static partial class HelpPlans
 {
     internal sealed record TestReview(Guid Id, Guid Owner, Guid Agent, Guid Version, string Kind,
-        Guid TestId, ReplayDefinition Definition, string Stamp, DateTime Expires);
+        Guid TestId, ReplayDefinition Definition, string Stamp, DateTime Expires, string? PriceBinding);
 
     // Only one synthetic turn. Conversation-derived tests and batches stay in the full test editor.
     private static async Task<IResult> TestAsync(HttpContext ctx, BlabboDbContext db, HelpSessions.Entry entry,
@@ -48,6 +48,16 @@ internal static partial class HelpPlans
             return Results.Ok(new { tests = rows.Select(t => new { t.Id, name = Read(t)?.Name }).Where(t => t.name != null) });
         }
 
+        async Task<ComparisonPrice?> Quote(ReplayDefinition definition, Guid key)
+        {
+            var row = await cases.Where(t => t.Id == key).WithoutEvidence().SingleOrDefaultAsync(ct);
+            if (row == null) return null;
+            var previous = replay.Read<ReplayResult>(row, row.ProtectedResult);
+            var stamp = await SavedSuites.FingerprintAsync(db, target, options, ct);
+            return await ComparisonPrice.ReviewAsync(db, target, [(definition, previous)], stamp,
+                services.GetRequiredService<DiagnosticWriter>().Days, ct);
+        }
+
         if (body.Action == "testReview" && body.Approve == null)
         {
             ReplayDefinition definition;
@@ -64,10 +74,12 @@ internal static partial class HelpPlans
                 definition = saved;
             }
             else return Results.BadRequest();
+            var estimate = current == "compare" ? await Quote(definition, id) : null;
+            if (current == "compare" && estimate == null) return Results.Conflict();
             var review = new TestReview(Guid.NewGuid(), owner, root.Id, plan.Version, current, id, definition,
-                await StampAsync(db, root, draft, options, ct), now.AddMinutes(10));
+                await StampAsync(db, root, draft, options, ct), now.AddMinutes(10), estimate?.Binding);
             Interlocked.Exchange(ref entry.Test, review);
-            return Results.Ok(new { review.Id, review.Expires, definition.Name, definition.Expect,
+            return Results.Ok(new { review.Id, review.Expires, definition.Name, definition.Expect, cost = estimate?.Summary, basis = estimate?.Detail,
                 question = definition.Steps[0].Question, paid = current == "compare", model = target.DefaultModelFamily,
                 configuration = draft == null ? "published configuration" : "private draft" });
         }
@@ -101,6 +113,8 @@ internal static partial class HelpPlans
                 a.AccountId == owner && a.DraftOfId == root.Id && a.DeletedUtc == null, ct) : live;
             return ticket.Stamp == await StampAsync(db, live, revision, options, ct) && await Ready();
         }
+        var price = await Quote(ticket.Definition, ticket.TestId);
+        if (price == null || price.Binding != ticket.PriceBinding) return Results.Conflict();
         var snapshot = await SavedSuites.FingerprintAsync(db, target, options, ct);
         if (!await Current()) return Results.Conflict();
         ReplayOutcome outcome;
@@ -110,17 +124,17 @@ internal static partial class HelpPlans
                 ctx.Connection.RemoteIpAddress?.ToString(), ct, async _ =>
                 {
                     if (!await Current()) throw new StaleTestException();
-                });
+                }, price.Model);
         }
         catch (StaleTestException) { return Results.Conflict(); }
         if (outcome.Result == null) return Results.UnprocessableEntity();
         if (!await Current() || snapshot != await SavedSuites.FingerprintAsync(db, target, options, ct))
             return Results.Conflict();
-        var result = outcome.Result with { Snapshot = snapshot };
+        var result = outcome.Result with { Snapshot = snapshot, UsageSummary = ComparisonPrice.Usage(outcome.Result.Metrics, price) };
         var stored = new RegressionCase { Id = ticket.TestId, AccountId = owner, AgentId = root.Id };
         if (!await replay.SaveResultAsync(stored, result, outcome.Answers, ct)) return Results.Conflict();
         var answer = outcome.Answers.LastOrDefault();
-        return Results.Ok(new { result.Status, result.Failures, result.Changes, stored.Id,
+        return Results.Ok(new { result.Status, result.Failures, result.Changes, result.UsageSummary, stored.Id,
             answer = answer?.DisplayText, citations = answer?.Sources.Select(ReplayCitation.Public) });
     }
 

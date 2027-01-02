@@ -257,6 +257,10 @@ public sealed partial class ManagementWriteTests
             Assert.IsTrue(thread.ExpiresUtc > DateTime.UtcNow.AddDays(29));
             var listingJson = await History("list");
             StringAssert.Contains(listingJson, thread.Id.ToString());
+            var preview = JsonDocument.Parse(listingJson).RootElement.GetProperty("recent")[0];
+            Assert.AreEqual(cost, preview.GetProperty("title").GetString());
+            StringAssert.Contains(preview.GetProperty("excerpt").GetString()!, "Estimated model cost");
+            Assert.AreEqual(1, preview.GetProperty("exchanges").GetInt32());
             Assert.IsFalse(listingJson.Contains("Estimate unavailable"));
             var fresh = Reference(site.Id);
             StringAssert.Contains(await History("open", thread.Id, reference: fresh), "Estimate unavailable");
@@ -299,6 +303,11 @@ public sealed partial class ManagementWriteTests
             await Request(200, fresh, cookie, own.Id, question: "Is the launcher blue?");
             Assert.AreEqual(2, gateway.Requests.Count);
             Assert.AreEqual(2, await db.HelpThreads.CountAsync());
+            var chats = JsonDocument.Parse(await History("list")).RootElement.GetProperty("recent");
+            var continued = chats.EnumerateArray().Single(t => t.GetProperty("id").GetGuid() == modelChat.Id);
+            Assert.AreEqual("Which model is selected?", continued.GetProperty("title").GetString());
+            Assert.AreEqual(2, continued.GetProperty("exchanges").GetInt32());
+            StringAssert.Contains(continued.GetProperty("excerpt").GetString()!, "Estimated model cost");
             Assert.AreEqual(1, gateway.Requests.Last().Messages.Count);
             Assert.IsFalse(gateway.Requests.Last().Messages.Single().ToJsonString().Contains("Which model is selected?"));
             await History("disable");
@@ -500,6 +509,8 @@ public sealed partial class ManagementWriteTests
             var run = new { action = "testReview", version, reviewId = testSaved.GetProperty("id") };
             var paid = await Plan(own.Id, run);
             Assert.IsTrue(paid.GetProperty("paid").GetBoolean());
+            StringAssert.Contains(paid.GetProperty("cost").GetString()!, "Knowledge retrieval");
+            StringAssert.Contains(paid.GetProperty("basis").GetString()!, "Historical benchmark");
             var confirm = new { action = "testDecision", version, reviewId = paid.GetProperty("id"), approve = false };
             await Plan(own.Id, confirm);
             await Plan(own.Id, confirm with { approve = true }, 409);
@@ -514,6 +525,7 @@ public sealed partial class ManagementWriteTests
             var execute = confirm with { approve = true, reviewId = fresh.GetProperty("id") };
             var comparison = await Plan(own.Id, execute);
             Assert.AreEqual("Failed", comparison.GetProperty("status").GetString());
+            StringAssert.Contains(comparison.GetProperty("usageSummary").GetString()!, "Recorded usage");
             await Plan(own.Id, execute, 409);
             Assert.AreEqual(1, turns.Count);
             Assert.IsNotNull((await db.RegressionCases.AsNoTracking().SingleAsync()).ProtectedResult);

@@ -76,6 +76,8 @@ public sealed class SuiteQueue(BlabboDbContext db, SavedSuites suites, SavedRepl
             if (await suites.TargetAsync(run.AccountId, run.AgentId, ct) is not { } current ||
                 !await cases.AnyAsync(t => t.Id == key, ct) || run.Snapshot != await suites.FingerprintAsync(current, ct))
                 throw new Stopped("Stale");
+            if (client.Pricing != ComparisonPrice.Version || client.Model != await ComparisonPrice.ModelAsync(db, current, ct))
+                throw new Stopped("Stale");
             return current;
         }
 
@@ -98,10 +100,10 @@ public sealed class SuiteQueue(BlabboDbContext db, SavedSuites suites, SavedRepl
                 await CheckAsync(key);
                 items[i] = items[i] with { Status = "Attempted", Started = n + 1 };
                 await SaveAsync();
-            });
+            }, client.Model);
             await CheckAsync(key);
             if (outcome.Result is not { } result) throw new Stopped("Interrupted");
-            replay.SetResult(row, result with { Snapshot = run.Snapshot }, outcome.Answers);
+            replay.SetResult(row, result with { Snapshot = run.Snapshot, UsageSummary = ComparisonPrice.Usage(result.Metrics) }, outcome.Answers);
             items[i] = items[i] with { Status = result.Status };
             await SaveAsync();
         }

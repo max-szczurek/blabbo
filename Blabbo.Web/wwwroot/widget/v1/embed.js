@@ -993,14 +993,16 @@
       panel.replaceChildren(el('strong',null,data.name),el('div',null,data.question),
         el('div',null,data.expect === 'cited' ? 'Expect an answer with citations.' : 'Expect a fallback without an answer.'),
         el('small',null,data.paid ? 'One isolated turn on the ' + data.configuration + ' (' + data.model +
-          '). Sends the question to configured knowledge and model providers. Cost unknown. Replaces the last result. Private answers and excerpts may be kept for up to 30 days. No tools.' :
+          '). Sends the question to configured knowledge and model providers. Replaces the last result. Private answers and excerpts may be kept for up to 30 days. No tools.' :
           'Save only this private question and expectation. No provider request.'));
+      if (data.paid) panel.append(el('div',null,data.cost || 'Cost unknown'),el('small',null,data.basis || ''));
       function decide(approve) {
         panel.replaceChildren(planStatus(!approve ? 'Cancelling…' : data.paid ? 'Running once…' : 'Saving…'));
         planCall({action:'testDecision',version:version,reviewId:data.id,approve:approve},function (result) {
           if (result.declined) return panel.replaceChildren(planStatus('Cancelled. Recheck to start again.'));
           panel.replaceChildren(el('strong',null,result.saved ? 'Test saved. Mark done to compare.' : result.status));
           (result.failures || []).concat(result.changes || []).forEach(function (line) { panel.append(el('div',null,line)); });
+          if (result.usageSummary) panel.append(el('small',null,result.usageSummary));
           if (result.answer) {
             var reply = el('div');
             window.renderComparison(reply, result.answer, result.citations);
@@ -1502,7 +1504,10 @@
         var agent = Array.from(picker.options).find(function (item) { return item.value === row.agentId; });
         if (!agent) return;
         var item = el('section');
-        item.append(el('strong',null,agent.text),el('div',null,new Date(row.updatedUtc).toLocaleString()),
+        item.append(el('small',null,agent.text), el('strong',null,row.title || 'Saved Help chat'));
+        if (row.excerpt) item.append(el('div','help-excerpt',row.excerpt));
+        item.append(el('div',null,new Date(row.updatedUtc).toLocaleString() +
+          (row.exchanges ? ' · ' + row.exchanges + (row.exchanges === 1 ? ' exchange' : ' exchanges') : '')),
           planButton('Open chat',function () { reopenThread(row.id); }),
           planButton('Delete',function () { recentChats('delete',row.id); }));
         archiveDialog.append(item);
