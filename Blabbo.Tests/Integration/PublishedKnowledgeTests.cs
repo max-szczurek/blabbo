@@ -492,13 +492,18 @@ public sealed partial class KnowledgePreviewTests
             Assert.IsNotNull(stored.ProtectedEvidence);
             Assert.IsFalse(stored.ProtectedEvidence.Contains("damaged"));
             Assert.IsTrue(stored.EvidenceExpiresUtc > DateTime.UtcNow.AddDays(29));
-            StringAssert.Contains(reopened, "Pending draft / docs.example.com");
+            // The source picker and the original conversation remain independently visible.
+            static string[] ResultCards(string page) => page.Split("<h3>Test result</h3>").Skip(1)
+                .Select(part => part.Split("</section>")[0]).ToArray();
+            Assert.AreEqual(2, ResultCards(reopened).Length);
+            Assert.IsTrue(ResultCards(reopened).Any(card => card.Contains("Pending draft / docs.example.com")));
             var sourceId = next.Sources.Single().Id;
             var sourceRow = a.Db.KnowledgeSources.Where(s => s.Id == sourceId && s.AccountId == a.AccountId);
             await sourceRow.ExecuteUpdateAsync(u => u.SetProperty(s => s.ApprovalVersion, s => s.ApprovalVersion + 1));
             var stalePage = await ownerA.GetStringAsync(savedUrl);
             StringAssert.Contains(stalePage, "Answer hidden");
-            Assert.IsFalse(stalePage.Contains("Pending draft / docs.example.com"));
+            Assert.AreEqual(2, ResultCards(stalePage).Length);
+            Assert.IsTrue(ResultCards(stalePage).All(card => card.Contains("Answer unavailable.") && !card.Contains("data-citations=")));
             await sourceRow.ExecuteUpdateAsync(u => u.SetProperty(s => s.ApprovalVersion, s => s.ApprovalVersion - 1));
             var match = a.Db.RegressionCases.Where(x => x.Id == test.Id);
             await match.ExecuteUpdateAsync(u => u.SetProperty(t => t.ProtectedEvidence, "corrupt"));
