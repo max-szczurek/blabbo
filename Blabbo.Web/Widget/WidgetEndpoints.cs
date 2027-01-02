@@ -71,10 +71,11 @@ public static class WidgetEndpoints
         var html = $$"""
             <!DOCTYPE html>
             <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Chat</title><link rel="stylesheet" href="/widget/v1/embed.css"></head>
+            <title>Chat</title><link rel="stylesheet" href="/widget/v1/embed.css"><link rel="stylesheet" href="/widget/v1/comparison.css"></head>
             <body><div id="app" data-agent-id="{{agentId}}" data-preview="{{(isPreview ? "1" : "0")}}" data-page-session="{{(pageSession == true && !isPreview ? "1" : "0")}}"></div>
             <script src="/widget/v1/vendor/marked.min.js"></script>
             <script src="/widget/v1/vendor/purify.min.js"></script>
+            <script src="/widget/v1/comparison.js"></script>
             <script src="/widget/v1/embed.js"></script></body></html>
             """;
         return Results.Content(html, "text/html", Encoding.UTF8);

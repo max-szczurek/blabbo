@@ -184,6 +184,7 @@ async function run() {
     plan().textContent.includes('Check coverage first') && !window.workflow, 'unsafe evidence or automatic save');
   planButton('Cancel').click();
   await until(()=>window.improvementDeclined && !plan().open, 'decline improvement');
+  check(!parseFloat(doc().querySelector('.msgs').style.getPropertyValue('--reply-space')), 'extra space after decline');
   doc().querySelector('.improvement').click();
   await until(()=>planButton('Approve checklist only'), 'second review');
   planButton('Approve checklist only').click();
@@ -205,6 +206,24 @@ async function run() {
   check(guide().textContent.includes('Cost unknown'), 'missing cost');
   guidedButton('Cancel').click();
   await until(()=>window.cancelledRun && guide()?.textContent.includes('Cancelled.') && !planButton('Abandon').disabled,'cancel run');
+  guidedButton('Recheck').click();
+  await until(()=>guidedButton('Review comparison'), 'review after cancellation');
+  guidedButton('Review comparison').click();
+  await until(()=>guidedButton('Approve paid run'), 'missing second review');
+  guidedButton('Approve paid run').click();
+  await until(()=>guide()?.querySelector('.comparison-cite'), 'no comparison footnotes');
+  const output = guide().querySelector('.comparison-text'), sourceList = guide().querySelector('.comparison-sources');
+  check(output.querySelector('strong')?.textContent==='Juniper' && output.querySelector('code')?.textContent==='⟦1⟧' &&
+    output.textContent.includes('source unavailable') && !output.querySelector('a,img') && !sourceList.querySelector('a,b'),
+    'unsafe Markdown or source');
+  const refs = output.querySelectorAll('.comparison-cite');
+  check(refs.length===3 && refs[0].textContent==='2' && sourceList.querySelectorAll('details').length===2, 'marker ordering');
+  refs[1].click();
+  const open = sourceList.querySelector('details[open]');
+  check(open?.textContent.includes('notes.txt') && open.textContent.includes('Tuesday <b>literal</b>'), 'wrong excerpt');
+  open.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  check(!open.open && doc().activeElement===refs[1], 'focus did not return');
+
   guidedButton('Exit guidance').click();
   plan().open=true;
   planButton('Abandon').click();

@@ -1,5 +1,7 @@
 @page "/Agents/Tests/{id:guid}"
 @model Blabbo.Web.Pages.Agents.TestsModel
+@using Blabbo.Web.Pages.Agents
+<link rel="stylesheet" href="~/widget/v1/comparison.css" asp-append-version="true" />
 @{
     ViewData["Title"] = "Knowledge tests";
     var id = Model.Root.Id;
@@ -94,6 +96,7 @@ else
     var target = Model.Target.DraftOfId != null ? "Draft" : "Saved settings";
     <p><a href="/Agents/Tests/@id">Saved tests</a> · <a href="/Agents/Edit/@id#knowledge">Review knowledge</a></p>
     @if (Model.Problem != null) { <p class="error" role="alert">@Model.Problem</p> }
+    <p class="muted">Saved tests can retain the latest private answers and excerpts for up to 30 days. Use sample questions without secrets.</p>
     <form method="post" asp-route-id="@id" class="card wide replay-form">
         @if (Model.Saved is { } saved)
         {
@@ -154,7 +157,7 @@ else
     @if (Model.Result is { } result)
     {
         <section class="card wide" id="comparison">
-            <h2>@result.Status · @(Model.Replies.Count == 0 ? "Last completed run" : "Comparison")</h2>
+            <h2>@result.Status · @(Model.Fresh ? "Comparison" : "Last completed run")</h2>
             <p class="muted">@result.RanUtc.ToString("u") · Revision @result.Revision</p>
             @foreach (var reason in result.Failures.Concat(result.Changes)) { <p>@reason</p> }
             @if (result.Revision != Convert.ToHexString(Model.Target.ConcurrencyStamp))
@@ -162,7 +165,7 @@ else
                 <p class="trace-warning">The agent configuration changed since this run. Run again before publishing.</p>
             }
             <p>Checks apply to the final reply. Review flags show lost citations or increases over 25% in latency or estimated cost. Estimates use the response inspector’s pricing. Missing values are unavailable.</p>
-            @if (Model.Replies.Count == 0) { <p>Run again to see fresh answers. Test results keep metrics only.</p> }
+            @if (Model.EvidenceNotice != null) { <p class="muted">@Model.EvidenceNotice</p> }
         </section>
     }
     @for (int i = 0; i < test.Steps.Length; i++)
@@ -177,7 +180,7 @@ else
             var fresh = Model.Replies.ElementAtOrDefault(i);
             var citations = side == 0 ? original?.Citations : fresh?.Sources;
             <section class="card">
-                <h3>@(side == 0 ? "Original" : Model.Replies.Count > 0 ? target : "Test result")</h3>
+                <h3>@(side == 0 ? "Original" : Model.Fresh ? target : "Test result")</h3>
                 @if (metrics != null)
                 {
                     <p>@TracePanel.Explain(metrics.Outcome).Title · @metrics.Intent</p>
@@ -189,14 +192,24 @@ else
                         <div><dt>Estimated cost</dt><dd>@(metrics.Cost is decimal usd ? $"USD {usd:F6}" : "Unavailable")</dd></div>
                     </dl>
                 }
-                <p class="replay-answer">@(side == 0 ? original?.Text ?? "Original answer unavailable." : fresh?.DisplayText ?? "Run comparison to see the answer.")</p>
-                @if (citations?.Count > 0)
+                @if ((side == 0 ? original?.Text : fresh?.DisplayText) is { } answer)
                 {
-                    <ol>@foreach (var citation in citations) { <li>@citation.Title @citation.Url</li> }</ol>
+                    <div class="replay-answer" data-citations="@System.Text.Json.JsonSerializer.Serialize(citations?.Select(ReplayCitation.Public), System.Text.Json.JsonSerializerOptions.Web)">@answer</div>
+                    @if (citations?.Count > 0)
+                    {
+                        <noscript><ol>@foreach (var citation in citations) { <li>@citation.Title — @citation.CitedText</li> }</ol></noscript>
+                    }
+                }
+                else
+                {
+                    <p class="muted">@(side == 0 ? "Original answer unavailable." : Model.Result == null ? "Run comparison to see the answer." : "Answer unavailable.")</p>
                 }
             </section>
         }
         </div>
     }
+    <script src="~/widget/v1/vendor/marked.min.js" asp-append-version="true" defer></script>
+    <script src="~/widget/v1/vendor/purify.min.js" asp-append-version="true" defer></script>
+    <script src="~/widget/v1/comparison.js" asp-append-version="true" defer></script>
     <script src="~/js/replay.js" asp-append-version="true" defer></script>
 }

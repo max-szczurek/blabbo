@@ -523,7 +523,7 @@
         rememberPosition();
       updateJump();
     });
-    list.addEventListener('toggle', updateJump, true);
+    list.addEventListener('toggle', function () { if (reading) scroll(); }, true);
     new ResizeObserver(function () {
       if (reading && list.clientHeight) scroll();
     }).observe(list);
@@ -571,6 +571,7 @@
   function beginReply(progress) {
     // Capture the pending slot synchronously, before any network work. Neither
     // first text nor returning to the bottom should start following the stream.
+    els.msgs.style.removeProperty('--reply-space');
     reading = { pending: true, opening: progress };
     scroll();
   }
@@ -603,7 +604,11 @@
     // consumes it as it arrives. It never counts as unread content.
     var end = list.lastElementChild.getBoundingClientRect().bottom - viewport.top + list.scrollTop;
     var padding = parseFloat(getComputedStyle(list).paddingBottom);
-    var reserve = Math.max(0, Math.ceil(position + list.clientHeight - end - padding));
+    // Plan cards can resize the viewport several times per response. Drop
+    // their temporary spacer on completion. Preserve the public widget's
+    // short-reply anchor but never restore a position past real content.
+    if (reading.complete) position = Math.min(position, Math.max(0, end - list.clientHeight / 4));
+    var reserve = reading.complete && (privateMode || !reading.opening?.isConnected) ? 0 : Math.max(0, Math.ceil(position + list.clientHeight - end - padding));
     list.style.setProperty('--reply-space', reserve + 'px');
     if (list.scrollTop !== position) list.scrollTop = position;
     reading.pending = false;
@@ -988,7 +993,7 @@
       panel.replaceChildren(el('strong',null,data.name),el('div',null,data.question),
         el('div',null,data.expect === 'cited' ? 'Expect an answer with citations.' : 'Expect a fallback without an answer.'),
         el('small',null,data.paid ? 'One isolated turn on the ' + data.configuration + ' (' + data.model +
-          '). Sends the question to configured knowledge and model providers. Cost unknown. Replaces the last test result. No tools.' :
+          '). Sends the question to configured knowledge and model providers. Cost unknown. Replaces the last result. Private answers and excerpts may be kept for up to 30 days. No tools.' :
           'Save only this private question and expectation. No provider request.'));
       function decide(approve) {
         panel.replaceChildren(planStatus(!approve ? 'Cancelling…' : data.paid ? 'Running once…' : 'Saving…'));
@@ -996,12 +1001,17 @@
           if (result.declined) return panel.replaceChildren(planStatus('Cancelled. Recheck to start again.'));
           panel.replaceChildren(el('strong',null,result.saved ? 'Test saved. Mark done to compare.' : result.status));
           (result.failures || []).concat(result.changes || []).forEach(function (line) { panel.append(el('div',null,line)); });
-          if (result.answer) panel.append(el('div',null,result.answer));
+          if (result.answer) {
+            var reply = el('div');
+            window.renderComparison(reply, result.answer, result.citations);
+            panel.append(reply);
+          }
           var link = el('a',null,'Open saved test');
           link.href = '/Agents/Tests/' + encodeURIComponent(picker.value) + '?testId=' + encodeURIComponent(result.id);
           link.target = '_blank';
           link.rel = 'noopener noreferrer';
           panel.append(link);
+          panel.scrollIntoView({block:'nearest'});
         });
       }
       panel.append(planButton(action,function () { decide(true); }),planButton('Cancel',function () { decide(false); }));
@@ -1982,6 +1992,7 @@
       }
       if (botEl) { botEl.classList.remove('streaming'); if (opts && opts.incomplete) botEl.classList.add('incomplete'); }
       setBusy(false);
+      if (reading) reading.complete = true;
       scroll(position);
       var last = reading?.action || els.msgs.lastElementChild;
       els.status.textContent = last?.classList.contains('err') ? last.textContent :

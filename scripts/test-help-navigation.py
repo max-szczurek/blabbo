@@ -10,6 +10,7 @@ from threading import Thread
 root = Path(__file__).resolve().parents[1]
 web = root / "Blabbo.Web/wwwroot"
 frame = b"""<!doctype html>
+<link rel="stylesheet" href="/widget/v1/comparison.css">
 <div id="app" data-agent-id="test" data-page-session="1"></div>
 <script>
 window.fetch = async (url, options) => {
@@ -43,6 +44,10 @@ window.fetch = async (url, options) => {
     if (input.action === 'testDecision') {
       if (input.reviewId==='save' && input.approve) { parent.savedExample=true;return Response.json({saved:true,id:'example'}); }
       if (input.reviewId==='run' && !input.approve) { parent.cancelledRun=true;return Response.json({declined:true}); }
+      if (input.reviewId==='run' && input.approve && parent.cancelledRun) return Response.json({
+        id:'example',status:'Passed',answer:'**Juniper** \\u27e62\\u27e7 \\u27e61\\u27e7 \\u27e62\\u27e7 \\u27e69\\u27e7 `\\u27e61\\u27e7` [bad](javascript:alert) <img src=x>',
+        citations:[{index:1,title:'notes.txt',kind:'knowledge-file',url:'https://secret.invalid',citedText:'Tuesday <b>literal</b>'},
+          {index:2,title:'Reference',url:'javascript:alert(1)',citedText:'Excerpt'}]});
       throw Error('unexpected test execution');
     }
     if (input.action === 'corrections') return Response.json({options:{model:'Check saved catalog',publish:'Draft pending'}});
@@ -179,6 +184,9 @@ window.fetch = async (url, options) => {
   return Response.json({token:'fixture',id:'test',appearance:{title:'Fixture'}});
 };
 </script>
+<script src="/widget/v1/vendor/marked.min.js"></script>
+<script src="/widget/v1/vendor/purify.min.js"></script>
+<script src="/widget/v1/comparison.js"></script>
 <script src="/widget/v1/embed.js"></script>"""
 reading = b"""<!doctype html>
 <link rel="stylesheet" href="/widget/v1/embed.css">
@@ -192,7 +200,7 @@ files = {"/reading": (root / "tests/widget-reading.html").read_bytes(),
          "/embed/docked": reading, "/embed/fullscreen": reading,
          "/": (root / "tests/help-navigation.html").read_bytes(),
          "/embed/help": frame, "/embed/customer": frame}
-for asset in ["js/console.js", "js/help-navigation.js", "widget/v1/embed.js", "widget/v1/blabbo.js",
+for asset in ["widget/v1/comparison.js", "widget/v1/comparison.css", "js/console.js", "js/help-navigation.js", "widget/v1/embed.js", "widget/v1/blabbo.js",
               "widget/v1/embed.css", "widget/v1/vendor/marked.min.js", "widget/v1/vendor/purify.min.js"]:
     files["/" + asset] = (web / asset).read_bytes()
 

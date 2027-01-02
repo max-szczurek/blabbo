@@ -1,0 +1,8 @@
+.comparison-text, .comparison-sources { min-width:0; overflow-wrap:anywhere; line-height:1.55; white-space:normal; }
+.comparison-text > :first-child { margin-top:0; }
+.comparison-text pre, .comparison-text table { display:block; overflow-x:auto; max-width:100%; }
+.comparison-text button.comparison-cite { display:inline; vertical-align:super; font:inherit; font-size:.8em; font-weight:700; color:inherit; text-decoration:underline; border:0; background:none; padding:0 .25em; min-width:1.4em; cursor:pointer; }
+.comparison-sources { border-top:1px solid color-mix(in srgb,currentColor 22%,transparent); margin-top:.75em; padding-top:.75em; }
+.comparison-sources summary { cursor:pointer; padding:.4em 0; font-weight:600; }
+.comparison-sources details p { white-space:pre-wrap; margin:.25em 0 .75em; padding-left:.8em; border-left:3px solid color-mix(in srgb,currentColor 35%,transparent); }
+.comparison-sources summary:focus-visible, .comparison-text button:focus-visible { outline:2px solid currentColor; outline-offset:2px; }

@@ -12,9 +12,9 @@ namespace Blabbo.Web.Pages.Agents;
 
 public sealed record ReplayOutcome(ReplayResult? Result, List<KnowledgeReply> Answers, string? Error);
 
-public sealed class SavedReplay(BlabboDbContext db, IDataProtectionProvider protection,
+public sealed partial class SavedReplay(BlabboDbContext db, IDataProtectionProvider protection,
     IConversationService conversations, IVisitorSessionService sessions, IChatTurnService turns,
-    KnowledgeRetrieval retrieval)
+    KnowledgeRetrieval retrieval, IConfiguration config)
 {
     private IDataProtector Protector(RegressionCase row, string part) =>
         protection.CreateProtector("Blabbo.Regression.v1", $"{row.AccountId}/{row.AgentId}/{row.Id}/{part}");
@@ -63,6 +63,18 @@ public sealed class SavedReplay(BlabboDbContext db, IDataProtectionProvider prot
 
             if (!await retrieval.IsCurrentAsync(new(target, "", session, chat, account.OwnerUserId), replay.Reads, ct))
                 return Error("The draft or its sources changed. Run again with the latest settings.");
+            // Scope labels to this private comparison. Public replies keep their existing titles.
+            var ids = answers.SelectMany(a => a.Sources).Select(s => s.KnowledgeSourceId).OfType<Guid>().Distinct().ToArray();
+            if (ids.Length > 0)
+            {
+                var labels = await (from s in db.KnowledgeSources
+                    join l in db.KnowledgeLibraries on s.LibraryId equals l.Id
+                    where s.AccountId == account.Id && l.AccountId == account.Id && ids.Contains(s.Id)
+                    select new { s.Id, l.Name }).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+                if (labels.Count != ids.Length) return Error("A cited source is no longer available.");
+                answers = answers.Select(a => a with { Sources = a.Sources.Select(s =>
+                    s.KnowledgeSourceId is Guid id ? s with { Title = $"{labels[id]} / {s.Title}" } : s).ToArray() }).ToList();
+            }
             var last = answers[^1];
             var result = ReplayResult.Evaluate(test, reports.ToArray(), last.Text,
                 last.Sources.Select(x => x.KnowledgeSourceId).OfType<Guid>().ToArray());
