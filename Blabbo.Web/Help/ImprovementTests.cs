@@ -44,7 +44,7 @@ internal static partial class HelpPlans
 
         if (body.Action == "samples" && current == "compare")
         {
-            var rows = await cases.OrderByDescending(t => t.CreatedUtc).Take(100).ToListAsync(ct);
+            var rows = await cases.OrderByDescending(t => t.CreatedUtc).Take(100).WithoutEvidence().ToListAsync(ct);
             return Results.Ok(new { tests = rows.Select(t => new { t.Id, name = Read(t)?.Name }).Where(t => t.name != null) });
         }
 
@@ -101,6 +101,7 @@ internal static partial class HelpPlans
                 a.AccountId == owner && a.DraftOfId == root.Id && a.DeletedUtc == null, ct) : live;
             return ticket.Stamp == await StampAsync(db, live, revision, options, ct) && await Ready();
         }
+        var snapshot = await SavedSuites.FingerprintAsync(db, target, options, ct);
         if (!await Current()) return Results.Conflict();
         ReplayOutcome outcome;
         try
@@ -113,13 +114,14 @@ internal static partial class HelpPlans
         }
         catch (StaleTestException) { return Results.Conflict(); }
         if (outcome.Result == null) return Results.UnprocessableEntity();
-        if (!await Current()) return Results.Conflict();
-        var result = outcome.Result with { Snapshot = await SavedSuites.FingerprintAsync(db, target, options, ct) };
-        var stored = new RegressionCase { Id = ticket.TestId, AccountId = owner, AgentId = root.Id };
-        var value = replay.Protect(stored, result);
-        if (await cases.Where(t => t.Id == stored.Id).ExecuteUpdateAsync(u => u.SetProperty(t => t.ProtectedResult, value), ct) != 1)
+        if (!await Current() || snapshot != await SavedSuites.FingerprintAsync(db, target, options, ct))
             return Results.Conflict();
-        return Results.Ok(new { result.Status, result.Failures, result.Changes, stored.Id, answer = outcome.Answers.LastOrDefault()?.DisplayText });
+        var result = outcome.Result with { Snapshot = snapshot };
+        var stored = new RegressionCase { Id = ticket.TestId, AccountId = owner, AgentId = root.Id };
+        if (!await replay.SaveResultAsync(stored, result, outcome.Answers, ct)) return Results.Conflict();
+        var answer = outcome.Answers.LastOrDefault();
+        return Results.Ok(new { result.Status, result.Failures, result.Changes, stored.Id,
+            answer = answer?.DisplayText, citations = answer?.Sources.Select(ReplayCitation.Public) });
     }
 
     private sealed class StaleTestException : Exception;

@@ -101,7 +101,7 @@ public sealed class SuiteQueue(BlabboDbContext db, SavedSuites suites, SavedRepl
             });
             await CheckAsync(key);
             if (outcome.Result is not { } result) throw new Stopped("Interrupted");
-            row.ProtectedResult = replay.Protect(row, result with { Snapshot = run.Snapshot });
+            replay.SetResult(row, result with { Snapshot = run.Snapshot }, outcome.Answers);
             items[i] = items[i] with { Status = result.Status };
             await SaveAsync();
         }

@@ -96,6 +96,7 @@ public sealed partial class KnowledgePreviewTests
         Assert.AreEqual(5, metrics.Rows.Skip(measured).Count(m => m.Traffic == "regression" && m.Accepted == 1));
         Assert.IsTrue(claude.Requests.Skip(calls).All(q => q.Tools == null));
         StringAssert.Contains(await ownerA.GetStringAsync(cases), "4/4 complete");
+        Assert.AreEqual(4, await a.Db.RegressionCases.CountAsync(t => t.AgentId == agentA.Id && t.ProtectedEvidence != null));
         StringAssert.Contains(await ownerA.GetStringAsync($"/Agents/Edit/{agentA.Id}"), "Latest private suite");
         await a.Db.UsageDailies.Where(x => x.AgentId == draftId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Turns, 999999));
         StringAssert.Contains(await ReviewSuite(true), "exceed the available budget");
@@ -149,6 +150,8 @@ public sealed partial class KnowledgePreviewTests
         Assert.IsTrue(await Dispatch());
         Assert.AreEqual(2, await jobs.CountAsync(j => j.State == "Stale"));
         Assert.AreEqual(beforeStale, await Charges());
-        StringAssert.Contains(await ownerA.GetStringAsync(savedUrl), "Stale");
+        var stalePage = await ownerA.GetStringAsync(savedUrl);
+        StringAssert.Contains(stalePage, "Stale");
+        StringAssert.Contains(stalePage, "Answer hidden");
     }
 }

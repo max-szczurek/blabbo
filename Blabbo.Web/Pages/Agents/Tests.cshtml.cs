@@ -56,6 +56,8 @@ public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IA
     public List<(Guid Id, string Name, ReplayResult? Last)> Cases { get; } = [];
     public Dictionary<Guid, string> Sources { get; private set; } = [];
     public Dictionary<Guid, MessageView> Originals { get; } = [];
+    public bool Fresh { get; private set; }
+    public string? EvidenceNotice { get; private set; }
     public List<KnowledgeReply> Replies { get; } = [];
     public string? Problem { get; private set; }
     public int Available { get; private set; }
@@ -89,11 +91,17 @@ public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IA
             if (Test == null) return false;
             Result = replay.Read<ReplayResult>(Saved, Saved.ProtectedResult);
             chat = Test.Conversation;
+            if (HttpMethods.IsGet(Request.Method) && Result != null && writer.Enabled && options.Allows(account.Id))
+            {
+                var evidence = await replay.RestoreAsync(Saved, Result, Target, Snapshot, ct);
+                EvidenceNotice = evidence.Notice;
+                Replies.AddRange(evidence.Answers);
+            }
         }
         if (chat == null)
         {
             Latest = await suites.LatestAsync(account.Id, id, Snapshot, ct);
-            foreach (var row in await Owned.OrderByDescending(x => x.CreatedUtc).ToListAsync(ct))
+            foreach (var row in await Owned.OrderByDescending(x => x.CreatedUtc).WithoutEvidence().ToListAsync(ct))
                 Cases.Add((row.Id, replay.Read<ReplayDefinition>(row, row.ProtectedDefinition)?.Name ?? "Unreadable test",
                     replay.Read<ReplayResult>(row, row.ProtectedResult)));
             return true;
@@ -196,10 +204,10 @@ public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IA
         Result = outcome.Result with { Snapshot = Snapshot };
         if (Saved != null)
         {
-            var protectedResult = replay.Protect(Saved, Result);
-            if (await Owned.Where(t => t.Id == Saved.Id).ExecuteUpdateAsync(
-                updates => updates.SetProperty(x => x.ProtectedResult, protectedResult), ct) != 1) return NotFound();
+            if (Snapshot != await suites.FingerprintAsync(Target, ct) ||
+                !await replay.SaveResultAsync(Saved, Result, outcome.Answers, ct)) return NotFound();
         }
+        Fresh = true;
         Replies.AddRange(outcome.Answers);
         return Page();
     }

@@ -11,4 +11,8 @@ window.addEventListener('pageshow', () => {
         replay.querySelector('[role=status]').textContent = '';
     }
 });
+document.querySelectorAll('.replay-answer[data-citations]').forEach(node => {
+    window.renderComparison(node, node.textContent, JSON.parse(node.dataset.citations));
+    node.removeAttribute('data-citations');
+});
 document.querySelector('#comparison')?.scrollIntoView({block: 'start'});

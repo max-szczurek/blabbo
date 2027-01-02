@@ -114,6 +114,10 @@ async function exercise(mode) {
   check(close(y(oneLine),slot), 'short stream moved');
   await finish();
   check(close(y(oneLine),slot) && jump.hidden, 'short completion moved '+y(oneLine)+' vs '+slot);
+  const savedTop = list.scrollTop;
+  list.scrollTop = list.scrollHeight;
+  check(oneLine.getBoundingClientRect().bottom > list.getBoundingClientRect().top, 'blank viewport beneath short reply');
+  list.scrollTop = savedTop;
   await ask('Check the manual');
   list.scrollTop -= 250;
   const waiting = list.scrollTop;

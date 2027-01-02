@@ -84,7 +84,7 @@ public sealed class SavedSuites(BlabboDbContext db, SavedReplay replay, IAgentSe
         var account = target.AccountId;
         if (!Enabled(account, agent)) return null;
         var rows = await db.RegressionCases.AsNoTracking().Where(x => x.AccountId == account && x.AgentId == agent)
-            .OrderByDescending(x => x.CreatedUtc).ThenBy(x => x.Id).ToListAsync(ct);
+            .OrderByDescending(x => x.CreatedUtc).ThenBy(x => x.Id).WithoutEvidence().ToListAsync(ct);
         if (ids != null) rows.RemoveAll(x => !ids.Contains(x.Id));
         if (rows.Count is 0 or > 100 || ids != null && rows.Count != ids.Length) return null;
         var tests = new List<ReplayDefinition>();
@@ -135,7 +135,7 @@ public sealed class SavedSuites(BlabboDbContext db, SavedReplay replay, IAgentSe
             await ReviewAsync(target, agent, ticket.Tests, ct) is not { Problem: null }) return false;
 
         var rows = await db.RegressionCases.AsNoTracking().Where(x => x.AccountId == ticket.Account && x.AgentId == agent)
-            .ToDictionaryAsync(x => x.Id, ct);
+            .WithoutEvidence().ToDictionaryAsync(x => x.Id, ct);
         var items = new List<SuiteItem>();
         foreach (var key in ticket.Tests)
         {
