@@ -150,6 +150,9 @@ public sealed class ChatTurnService(
             var model = ResolveModel(r.Agent, r.ModelFamily, access?.Catalog);
             if (model == null || access == null) return Reject(503, "agent_unavailable", "This assistant is temporarily unavailable.");
 
+            if (r.Replay?.ReviewedModel is string reviewed && reviewed != model.ModelId)
+                return Reject(409, "model_changed", "The model changed. Review the estimated cost again.");
+
             var policy = (limits.Attachments ?? new()).Narrow(r.AttachmentOverride);
             ManagedAttachmentTurn files;
             try
@@ -642,7 +645,7 @@ public sealed class ChatTurnService(
             CitationsJson = acc.UsedSources.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(acc.UsedSources),
         }, CancellationToken.None);
 
-    internal static ResolvedModel? ResolveModel(Agent agent, string? requestedFamily, CatalogView? catalog)
+    public static ResolvedModel? ResolveModel(Agent agent, string? requestedFamily, CatalogView? catalog)
     {
         if (catalog is not { Available: true }) return null;
         if (agent.LockModelFamily)

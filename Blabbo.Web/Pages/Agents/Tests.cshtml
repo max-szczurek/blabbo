@@ -25,8 +25,9 @@
             <h2>Review private run · @(Model.Target.DraftOfId == null ? "Saved settings" : "Saved draft")</h2>
             <ol>@foreach (var name in review.Names) { <li>@name</li> }</ol>
             <p><strong>@review.Turns @(review.Turns == 1 ? "turn" : "turns")</strong> of @review.Remaining remaining today · up to @review.Searches @(review.Searches == 1 ? "search" : "searches") of @review.Available available across assigned libraries.</p>
-            <p>Estimated model cost from original turns · @(review.Cost is decimal cost ? cost.ToString("C6", System.Globalization.CultureInfo.GetCultureInfo("en-US")) : "Unknown")</p>
-            <p>Actual charges vary. Search fees are separate. Capacity is shared and hourly limits still apply. Each test starts a new private preview with all assigned sources. No tools or publishing. Passing does not confirm visitor access.</p>
+            <p>@review.Price.Summary</p>
+            <p class="muted">@review.Price.Detail</p>
+            <p>Capacity is shared and hourly limits still apply. Each test starts a new private preview with all assigned sources. No tools or publishing. Passing does not confirm visitor access.</p>
             @if (review.Problem != null) { <p role="alert">@review.Problem</p> }
             else
             {
@@ -151,7 +152,17 @@ else
             <button type="submit" name="action" value="save" class="secondary">Save test</button>
         }
         <p><strong>@target · @test.Steps.Length @(test.Steps.Length == 1 ? "turn" : "turns")</strong>. Runs in a private preview with all assigned sources, including private material. Uses your normal model and search limits. No tools, attachments or publishing. Visitor conversations stay unchanged. Each turn uses fresh replies from this run.</p>
-        <button name="action" value="run" type="submit">Run comparison</button>
+        @if (Model.Approval != null && Model.Price is { } price)
+        {
+            <p>@price.Summary</p>
+            <p class="muted">@price.Detail</p>
+            <input type="hidden" name="approval" value="@Model.Approval" />
+            <button name="action" value="run" type="submit">Run comparison</button>
+        }
+        else if (Model.Fresh)
+        {
+            <a asp-route-id="@id" asp-route-testId="@Model.Saved?.Id" asp-route-chat="@test.Conversation" asp-route-through="@through" asp-route-count="@test.Steps.Length">Review another run</a>
+        }
         <span role="status"></span>
     </form>
     @if (Model.Result != null && Model.Result.Snapshot != Model.Snapshot) { <p>Stale · Review the current settings and sources before running again.</p> }
@@ -166,6 +177,7 @@ else
                 <p class="trace-warning">The agent configuration changed since this run. Run again before publishing.</p>
             }
             <p>Checks apply to the final reply. Review flags show lost citations or increases over 25% in latency or estimated cost. Estimates use the response inspector’s pricing. Missing values are unavailable.</p>
+            @if (result.UsageSummary != null) { <p>@result.UsageSummary</p> }
             @if (Model.EvidenceNotice != null) { <p class="muted">@Model.EvidenceNotice</p> }
         </section>
     }
@@ -190,7 +202,7 @@ else
                         <div><dt>Citations</dt><dd>@metrics.Citations</dd></div>
                         <div><dt>Time</dt><dd>@metrics.Milliseconds.ToString("N0") ms</dd></div>
                         <div><dt>Input + output tokens</dt><dd>@metrics.Tokens.ToString("N0")</dd></div>
-                        <div><dt>Estimated cost</dt><dd>@(metrics.Cost is decimal usd ? $"USD {usd:F6}" : "Unavailable")</dd></div>
+                        <div><dt>Estimated cost</dt><dd>@(metrics.Cost is decimal usd ? ComparisonPrice.Usd(usd) : "Unavailable")</dd></div>
                     </dl>
                 }
                 @if ((side == 0 ? original?.Text : fresh?.DisplayText) is { } answer)

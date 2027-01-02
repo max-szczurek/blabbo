@@ -14,6 +14,9 @@ public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IA
     AgentDraftService drafts, KnowledgeOptions options, DiagnosticWriter writer,
     SavedReplay replay, IConversationService conversations, SavedSuites suites) : PageModel
 {
+    public ComparisonPrice? Price { get; private set; }
+    public string? Approval { get; private set; }
+    private string? scope;
     public string Snapshot { get; private set; } = "";
     public SuiteStatus? Latest { get; private set; }
     public SuiteReview? Review { get; private set; }
@@ -115,7 +118,12 @@ public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IA
             select new { s.Id, l.Name, s.DocumentName, s.SeedUrl }).ToListAsync(ct);
         Sources = sourceRows.ToDictionary(s => s.Id, s => s.Name + " / " + (s.DocumentName ??
             (Uri.TryCreate(s.SeedUrl, UriKind.Absolute, out var u) ? u.Host + u.AbsolutePath : "Website")));
-        return await LoadOriginalAsync(chat.Value, through, count, ct);
+        if (!await LoadOriginalAsync(chat.Value, through, count, ct) || Test == null) return false;
+        Price = await ComparisonPrice.ReviewAsync(db, Target, [(Test, Result)], Snapshot, writer.Days, ct);
+        scope = ComparisonPrice.Hash(new { account.Id, Agent = id, testId, chat, Snapshot, Price.Binding,
+            Questions = Test.Steps.Select(s => new { s.Turn, s.Question }), Definition = Saved?.ProtectedDefinition });
+        Approval = suites.Issue(scope);
+        return true;
     }
 
     private async Task<bool> LoadOriginalAsync(Guid chat, Guid? through, int count, CancellationToken ct)
@@ -160,7 +168,7 @@ public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IA
     private IActionResult Error(string reason) { Problem = reason; return Page(); }
 
     public async Task<IActionResult> OnPostAsync(Guid id, Guid? testId, Guid? chat, Guid? through,
-        int count, string action, CancellationToken ct)
+        int count, string action, string? approval, CancellationToken ct)
     {
         if (!ModelState.IsValid || action is not ("save" or "run") || (testId == null && chat == null))
             return BadRequest();
@@ -192,21 +200,25 @@ public class TestsModel(BlabboDbContext db, ICurrentAccountAccessor accounts, IA
         if (Sources.Count == 0) return Error("Assign a knowledge source before running this test.");
         if (Test.Required.Any(x => !Sources.ContainsKey(x)))
             return Error("A required source is no longer assigned. Review Knowledge before running.");
+        if (!await suites.ClaimAsync(approval, scope!, ct))
+            return Error("This review expired, changed or was already used. Check the latest estimate before running again.");
         return await RunAsync(ct);
     }
 
     private async Task<IActionResult> RunAsync(CancellationToken ct)
     {
         var outcome = await replay.RunAsync(Test!, account, Target, $"{Request.Scheme}://{Request.Host}",
-            HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
+            HttpContext.Connection.RemoteIpAddress?.ToString(), ct, reviewedModel: Price?.Model);
         if (outcome.Result == null) return Error(outcome.Error!);
         await LoadOriginalAsync(Test!.Conversation, null, 0, ct);
-        Result = outcome.Result with { Snapshot = Snapshot };
+        Result = outcome.Result with { Snapshot = Snapshot, UsageSummary = ComparisonPrice.Usage(outcome.Result.Metrics, Price) };
         if (Saved != null)
         {
             if (Snapshot != await suites.FingerprintAsync(Target, ct) ||
                 !await replay.SaveResultAsync(Saved, Result, outcome.Answers, ct)) return NotFound();
         }
+        // A new GET obtains a new approval. Refreshing this POST must never run twice.
+        Approval = null;
         Fresh = true;
         Replies.AddRange(outcome.Answers);
         return Page();

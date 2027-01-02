@@ -194,3 +194,6 @@ body { font: 14px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans
 .help-archive button:first-child { float:right; margin:0; }
 .help-archive p, .help-archive section div { color:var(--muted); font-size:13px; }
 .help-history button:hover, .help-archive button:hover { background:var(--inset); }
+.help-archive section strong { display:block; margin:.2em 0; }
+.help-archive section small { font-weight:600; color:var(--muted); }
+.help-archive section .help-excerpt { margin-bottom:.5em; color:var(--fg); }

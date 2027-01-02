@@ -12,7 +12,7 @@ namespace Blabbo.Web.Pages.Agents;
 
 public record SuiteItem(Guid Id, int Turns, string Status = "Waiting", int Started = 0);
 public record SuiteReview(string[] Names, int Turns, int Remaining, int Searches, int Available,
-    decimal? Cost, string? Problem, string Ticket);
+    ComparisonPrice Price, string? Problem, string Ticket, string Scope);
 public record SuiteStatus(Guid Id, string State, bool Active, bool Stale, SuiteItem[] Items)
 {
     public string Summary => $"{State} · {Items.Count(i => i.Status is "Passed" or "Review" or "Failed")}/{Items.Length} complete · " +
@@ -24,8 +24,30 @@ public sealed class SavedSuites(BlabboDbContext db, SavedReplay replay, IAgentSe
     AgentDraftService drafts, KnowledgeOptions options, DiagnosticWriter writer, IConfiguration config,
     IDataProtectionProvider protection, ILogger<SavedSuites> logger)
 {
-    private record Ticket(Guid Id, Guid Account, Guid Agent, Guid[] Tests, string Snapshot);
-    internal record Client(string Origin, string? Ip);
+    private record Ticket(Guid Id, Guid Account, Guid Agent, Guid[] Tests, string Snapshot, string Scope);
+    internal record Client(string Origin, string? Ip, string? Model, string Pricing);
+    private record Approval(Guid Id, string Scope);
+    private readonly ITimeLimitedDataProtector single = protection.CreateProtector("Blabbo.Comparison.v1").ToTimeLimitedDataProtector();
+    internal string Issue(string scope) => single.Protect(JsonSerializer.Serialize(new Approval(Guid.NewGuid(), scope)), TimeSpan.FromMinutes(10));
+
+    internal async Task<bool> ClaimAsync(string? token, string scope, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(token)) return false;
+        Approval? approval;
+        try { approval = JsonSerializer.Deserialize<Approval>(single.Unprotect(token)); }
+        catch (Exception ex) when (ex is CryptographicException or FormatException or JsonException) { return false; }
+        if (approval == null || approval.Scope != scope) return false;
+        try
+        {
+            return await db.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                INSERT dbo.ComparisonReceipt(Id)
+                SELECT {approval.Id} WHERE NOT EXISTS (
+                    SELECT 1 FROM dbo.ComparisonReceipt WITH (UPDLOCK, HOLDLOCK) WHERE Id = {approval.Id})
+                """, ct) == 1;
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627) { return false; }
+    }
     private readonly ITimeLimitedDataProtector tickets = protection.CreateProtector("Blabbo.Suite.review.v1").ToTimeLimitedDataProtector();
     private IDataProtector ClientKey(Guid id) => protection.CreateProtector("Blabbo.Suite.client.v1", id.ToString());
     internal Client ReadClient(SuiteRun run) =>
@@ -118,11 +140,13 @@ public sealed class SavedSuites(BlabboDbContext db, SavedReplay replay, IAgentSe
         else if (steps.Length > remaining || searches > available || steps.Length > limits.TurnsPerIpPerHour ||
             tests.Any(t => t.Steps.Length > limits.TurnsPerSessionPerHour) || steps.Any(s => s.Question.Length > limits.MaxMessageChars))
             problem = "These tests exceed the available budget or message limits. Select fewer or shorter tests.";
-        var ticket = new Ticket(Guid.CreateVersion7(), account, agent, rows.Select(x => x.Id).ToArray(),
-            await FingerprintAsync(target, ct));
+        var snapshot = await FingerprintAsync(target, ct);
+        var price = await ComparisonPrice.ReviewAsync(db, target, rows.Select((row,i) =>
+            (tests[i], replay.Read<ReplayResult>(row, row.ProtectedResult))), snapshot, writer.Days, ct);
+        var scope = ComparisonPrice.Hash(new { price.Binding, Definitions = rows.Select(r => r.ProtectedDefinition) });
+        var ticket = new Ticket(Guid.CreateVersion7(), account, agent, rows.Select(x => x.Id).ToArray(), snapshot, scope);
         return new(tests.Select(t => t.Name).ToArray(), steps.Length, remaining, searches, available,
-            steps.All(s => s.Baseline?.Cost != null) ? steps.Sum(s => s.Baseline!.Cost) : null,
-            problem, tickets.Protect(JsonSerializer.Serialize(ticket), TimeSpan.FromMinutes(10)));
+            price, problem, tickets.Protect(JsonSerializer.Serialize(ticket), TimeSpan.FromMinutes(10)), scope);
     }
 
     public async Task<bool> StartAsync(Agent target, Guid agent, string token, HttpContext http, CancellationToken ct)
@@ -132,7 +156,7 @@ public sealed class SavedSuites(BlabboDbContext db, SavedReplay replay, IAgentSe
         catch (Exception ex) when (ex is CryptographicException or FormatException or JsonException) { return false; }
         if (ticket.Account != target.AccountId || ticket.Agent != agent ||
             ticket.Snapshot != await FingerprintAsync(target, ct) ||
-            await ReviewAsync(target, agent, ticket.Tests, ct) is not { Problem: null }) return false;
+            await ReviewAsync(target, agent, ticket.Tests, ct) is not { Problem: null } review || review.Scope != ticket.Scope) return false;
 
         var rows = await db.RegressionCases.AsNoTracking().Where(x => x.AccountId == ticket.Account && x.AgentId == agent)
             .WithoutEvidence().ToDictionaryAsync(x => x.Id, ct);
@@ -143,7 +167,7 @@ public sealed class SavedSuites(BlabboDbContext db, SavedReplay replay, IAgentSe
                 return false;
             items.Add(new(key, test.Steps.Length));
         }
-        var client = new Client($"{http.Request.Scheme}://{http.Request.Host}", http.Connection.RemoteIpAddress?.ToString());
+        var client = new Client($"{http.Request.Scheme}://{http.Request.Host}", http.Connection.RemoteIpAddress?.ToString(), review.Price.Model, ComparisonPrice.Version);
         db.SuiteRuns.Add(new() { Id = ticket.Id, AgentId = agent, AccountId = ticket.Account, Snapshot = ticket.Snapshot,
             Progress = JsonSerializer.Serialize(items), ProtectedClient = ClientKey(ticket.Id).Protect(JsonSerializer.Serialize(client)) });
         try { await db.SaveChangesAsync(ct); return true; }

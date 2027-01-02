@@ -5,6 +5,7 @@ namespace Blabbo.Core.Knowledge;
 // Created for a single owner request. No provider blocks or original answers are replayed.
 public sealed class KnowledgeReplay(Guid conversationId)
 {
+    public string? ReviewedModel { get; init; }
     internal Guid ConversationId { get; } = conversationId;
     internal List<Exchange> History { get; } = [];
     public KnowledgeRead[] Reads => History.SelectMany(x => x.Reads ?? []).Distinct().ToArray();

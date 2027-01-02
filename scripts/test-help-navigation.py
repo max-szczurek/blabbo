@@ -25,7 +25,7 @@ window.fetch = async (url, options) => {
     if (body.action === 'open') return Response.json({agentId:'one', expiresUtc:'2099-02-01T00:00:00Z',
       turns:[{question:'Historical question',answer:'<img src=x> Historical reply',test:'sample'}]});
     return Response.json({enabled:!!parent.historyEnabled,read:true,write:true,
-      recent:parent.historyEnabled ? [{agentId:'one',id:'abc',updatedUtc:'2027-01-01T00:00:00Z'}] : []});
+      recent:parent.historyEnabled ? [{agentId:'one',id:'abc',title:'What did I spend?',excerpt:'<img src=x> Model spending',exchanges:2,updatedUtc:'2027-01-01T00:00:00Z'}] : []});
   }
   if (url.endsWith('/help/agents') && options.headers.Authorization === 'Help opaque')
     return Response.json({items:parent.duplicates ?
@@ -48,7 +48,7 @@ window.fetch = async (url, options) => {
     }
     if (input.action === 'samples') return Response.json({tests:[{name:'Guide',id:'example'}]});
     if (input.action === 'testReview') return Response.json({name:'Guide',question:input.test?.question || 'How?',expect:'cited',
-      paid:input.reviewId==='example',model:'haiku',configuration:'private draft',id:input.test?'save':'run'});
+      paid:input.reviewId==='example',cost:'Model unknown. Knowledge retrieval USD 0.001000',basis:'Historical benchmark 0 of 1 test turns priced.',model:'haiku',configuration:'private draft',id:input.test?'save':'run'});
     if (input.action === 'testDecision') {
       if (input.reviewId==='save' && input.approve) { parent.savedExample=true;return Response.json({saved:true,id:'example'}); }
       if (input.reviewId==='run' && !input.approve) { parent.cancelledRun=true;return Response.json({declined:true}); }
